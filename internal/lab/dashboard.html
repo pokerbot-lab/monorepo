@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokerLab · Spin &amp; Gold ×4</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background:#10171d; color:#edf2f6 }
+  body { max-width:1000px; margin:2rem auto; padding:0 1rem }
+  h1 { margin:.4rem 0 } h2 { margin:0 0 .75rem; font-size:1rem }
+  small, .dim { color:#a8b7c5 } article { background:#18232c; padding:1rem; margin:1rem 0; border-radius:12px }
+  #summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:.7rem }
+  #summary div { background:#263541; border-radius:8px; padding:.7rem }
+  strong { display:block; margin-top:.2rem } progress { width:100%; accent-color:#65d4ae; margin:.6rem 0 }
+  .scroll { overflow:auto } table { border-collapse:collapse; width:100%; white-space:nowrap }
+  td, th { text-align:left; padding:.45rem; border-bottom:1px solid #35444f }
+  #error { color:#ffa399; white-space:pre-wrap } code { overflow-wrap:anywhere }
+  svg { width:100%; height:140px } polyline { fill:none; stroke-width:2px; vector-effect:non-scaling-stroke }
+</style>
+<small id="connection">Подключение…</small>
+<h1>PokerLab · Spin &amp; Gold ×4</h1>
+<p class="dim">Офлайн-песочница / 3 → 2 → 1</p>
+<article>
+  <h2 id="stage">Статус</h2>
+  <div id="detail"></div>
+  <progress id="progress" max="1" value="0"></progress>
+  <p id="error" hidden></p>
+  <div id="summary"></div>
+</article>
+<article>
+  <h2>Обучение</h2>
+  <p id="loss" class="dim">Нет данных</p>
+  <svg viewBox="0 0 600 130" preserveAspectRatio="none" aria-label="История лоссов">
+    <polyline id="adv" stroke="#65d4ae"></polyline><polyline id="policy" stroke="#80b0ff"></polyline><polyline id="value" stroke="#ffc685"></polyline>
+  </svg>
+  <small>Advantage — зелёный, Policy — синий, Value — оранжевый. Шкалы независимы.</small>
+</article>
+<article id="dataset-stages-report" class="scroll" hidden>
+  <h2>Сбор данных: батчинг по фазам</h2>
+  <table><thead><tr><th>Итерация</th><th>Фаза</th><th>Корней</th><th>Время</th><th>Версий</th><th>GPU-запросов</th><th>Батч типичного запроса / макс.</th><th>Запросов в батчах ≥ 1 024</th><th>Параллельных продолжений</th><th>Шардов из БД</th><th>Сценарные соперники</th><th>Новых строк в replay / всего</th></tr></thead><tbody id="dataset-stages-results"></tbody></table>
+</article>
+<article id="policy-validation-report" class="scroll" hidden>
+  <h2>Policy на отложенных турнирах учителя</h2>
+  <p class="dim">CE, KL и TV: меньше — лучше. Интервал разницы CE считается по турнирам, не отдельным решениям.</p>
+  <table><thead><tr><th>Итерация</th><th>Режим</th><th>Решений</th><th>CE Policy / uniform</th><th>Δ CE (95% ДИ)</th><th>KL</th><th>TV</th><th>Батч / корзина p95</th></tr></thead><tbody id="policy-validation-results"></tbody></table>
+</article>
+<article id="batch-profile-report" class="scroll" hidden>
+  <h2>Батчинг: одни и те же запросы, без кэша</h2>
+  <p class="dim" id="batch-profile-details"></p>
+  <table><thead><tr><th>Воркеров</th><th>Окно (мс)</th><th>Запросов / с</th><th>p95 запроса (мс)</th><th>Средний батч</th><th>Макс. Δ логита</th></tr></thead><tbody id="batch-profile-results"></tbody></table>
+</article>
+<article id="value-report" class="scroll" hidden>
+  <h2>Value: отложенные турниры и сравнение с rollout</h2>
+  <table><thead><tr><th>Итерация</th><th>Режим</th><th>Границ</th><th>Brier Value / доля фишек</th><th>Подготовка</th><th>Rollout / Value</th><th>Δ в корне (MAE)</th></tr></thead><tbody id="value-results"></tbody></table>
+</article>
+<article class="scroll">
+  <h2>Модели и арена</h2>
+  <table><thead><tr><th>Итерация</th><th>Состав</th><th>Матчей на модель</th><th>1-е место</th><th>Δ п.п. (95% ДИ)</th><th>Δ EV₄</th><th>Учитель</th><th>Отбор Policy</th></tr></thead><tbody id="models"></tbody></table>
+</article>
+<article id="league-report" class="scroll" hidden>
+  <h2>Лига замороженных моделей</h2>
+  <table><thead><tr><th>Итерация</th><th>Пул до обхода</th><th>Пары лиги до подмены</th><th>Пул после оценки</th></tr></thead><tbody id="league-pool"></tbody></table>
+  <h3>Матчапы: новая модель против предыдущей</h3>
+  <table><thead><tr><th>Кандидат</th><th>Соперники</th><th>Матчей на модель</th><th>Победы новая / предыдущая</th><th>Δ п.п. (95% ДИ)</th></tr></thead><tbody id="league-matches"></tbody></table>
+</article>
+<article id="population-report" class="scroll" hidden>
+  <h2>Популяция: замороженный вход, отбор и потомки</h2>
+  <table><thead><tr><th>Поколение</th><th>Прежняя элита</th><th>Текущие победители</th><th>Гибриды</th><th>Следующие слоты</th><th>Чемпион</th></tr></thead><tbody id="population-pools"></tbody></table>
+  <h3>Оценки кандидатов по составам</h3>
+  <table><thead><tr><th>Агент</th><th>Оценка</th><th>Состав</th><th>Δ п.п. (95% ДИ)</th><th>Regret / Policy примеров</th><th>Теневой Brier / фишки</th></tr></thead><tbody id="population-scores"></tbody></table>
+</article>
+<article id="crossover-report" class="scroll" hidden>
+  <h2>Кроссовер Policy: замена блока против обычного дообучения</h2>
+  <table><thead><tr><th>Итерация</th><th>Блок (с 0)</th><th>Состав</th><th>Матчей на модель</th><th>Победы кроссовер / контроль</th><th>Δ п.п. (95% ДИ)</th></tr></thead><tbody id="crossover-results"></tbody></table>
+</article>
+<article id="river-report" class="scroll" hidden>
+  <h2>HU-ривер: A/B с поиском и без</h2>
+  <table><thead><tr><th>Итерация</th><th>Матчей на режим</th><th>Победы A / B</th><th>Δ п.п. (95% ДИ)</th><th>Решения</th><th>Средний расчёт</th></tr></thead><tbody id="river-results"></tbody></table>
+</article>
+<article id="river-audit-report" class="scroll" hidden>
+  <h2>Аудит HU: диапазоны и продолжение турнира</h2>
+  <p class="dim">NLL: меньше — лучше. RMSE показана до вычета шума rollout.</p>
+  <table><thead><tr><th>Итерация</th><th>Дошли до ривера</th><th>Доля фишек / шанс победы</th><th>RMSE</th><th>Диапазоны: NLL Policy / известный / uniform</th><th>Повторы</th></tr></thead><tbody id="river-audit-results"></tbody></table>
+</article>
+<script>
+  const byId = id => document.getElementById(id);
+  const fmt = (x, digits=2) => Number.isFinite(x) ? x.toFixed(digits) : '—';
+  const seatLabel = it => it === 0 ? 'текущая' : `#${it}`;
+  const leagueRow = cells => {
+    const tr = document.createElement('tr');
+    for (const text of cells) {
+      const td = document.createElement('td'); td.textContent = text; tr.append(td);
+    }
+    return tr;
+  };
+  function render(s) {
+    byId('stage').textContent = `${s.stage} · итерация ${s.iteration}/${s.iterations}`;
+    byId('detail').textContent = `${s.detail}  ${s.total ? `${s.done}/${s.total} ${s.unit}` : ''}`;
+    byId('progress').max = s.total || 1;
+    byId('progress').value = s.total ? s.done : Number(s.stage === 'complete');
+    byId('error').hidden = !s.error;
+    byId('error').textContent = s.error || '';
+    const n = s.inference || {};
+    const cuda = (s.models || []).flatMap(g => [g.advantage, g.policy, g.value?.checkpoint,
+       g.policy_crossover?.child, g.policy_crossover?.control,
+       ...[...(g.population?.candidates || []), ...(g.population?.births || [])]
+         .flatMap(({member:m}) => [m.advantage, m.policy, m.shadow_value?.checkpoint])])
+      .map(m => m?.cuda_memory).filter(Boolean);
+    const peakMiB = key => fmt(cuda.reduce((peak, m) => Math.max(peak, m[key] || 0), 0) / (1 << 20), 1);
+    const items = [
+      ['Run',s.run], ['Устройство',s.device || '—'], ['Узлов / с',fmt(s.nodes_per_second,0)],
+      ['Траверсер',s.traverser || 'inline'], ['Шарды gRPC',s.traversal ? `${s.traversal.leases} выдач / ${s.traversal.retries} повторов` : '—'],
+      ...(s.traversal ? [['Запросы от корней',`${s.traversal.inference_in_flight || 0} сейчас / ${s.traversal.peak_inference_in_flight || 0} пик`]] : []),
+      ['Состояние запуска', s.storage || 'filesystem'],
+      ['Артефакты', s.artifact_storage || 'filesystem'],
+      ['gRPC воркеров', s.worker_transport || 'loopback'],
+      ...(cuda.length ? [['CUDA: пик обучения', `${peakMiB('peak_allocated_bytes')} / ${peakMiB('peak_reserved_bytes')} МиБ (занято / зарезервировано)`]] : []),
+      ...(s.resumed ? [['Восстановлено',`${s.recovered_generations || 0} поколений / ${s.reused_tasks || 0} задач`]] : []),
+      ['Примеров в фазе',s.examples], ['Завершено турниров',s.completed_tournaments],
+      ['Батч: средний / пик',`${fmt(n.mean_batch_size,1)} / ${n.max_batch_size || 0}`], ['p95 до отправки',`${n.queue_p95_ms_bucket || 0} мс`],
+      ...(n.max_batch_size >= 1024 ? [['Запросы в батчах ≥ 1 024', `${fmt(100*n.rows_in_batches_ge_1024/n.neural_queries,1)}%`]] : []),
+      ['Кэш',`${n.hits || 0} hit / ${n.coalesced || 0} joined / ${n.misses || 0} miss`],
+      ['Время',`${fmt(s.elapsed_seconds,0)} с`],
+    ];
+    byId('summary').replaceChildren(...items.map(([name,val]) => {
+      const box = document.createElement('div'), label = document.createElement('small'), value = document.createElement('strong');
+      label.textContent = name; value.textContent = val; box.append(label,value); return box;
+    }));
+    const losses = s.losses || [];
+    const tail = losses.at(-1);
+    byId('loss').textContent = tail ? `${tail.head}: ${fmt(tail.loss,5)} (шаг ${tail.step})` : 'Нет данных';
+    for (const [head,id] of [['advantage','adv'],['policy','policy'],['value','value']]) {
+      const p = losses.filter(x => x.head === head || x.head.endsWith(`-${head}`)).map(x => x.loss);
+      const lo = Math.min(...p), hi = Math.max(...p);
+      byId(id).setAttribute('points',p.map((x,i) => `${10+580*i/Math.max(1,p.length-1)},${120-110*(x-lo)/Math.max(1e-8,hi-lo)}`).join(' '));
+    }
+    byId('models').replaceChildren(...(s.models || []).flatMap(g => (g.results || []).map(r => {
+      const tr = document.createElement('tr'), ci = r.delta_pct_points_ci95;
+      const teacher = g.teacher_gate ? (g.teacher_gate.rejected ? 'отклонён' : 'допущен') : '—';
+      for(const text of [g.iteration,r.lineup,r.games_per_side,`${fmt(r.win_pct)}%`,`${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`,fmt(r.delta_ev4_buyins,3),teacher,g.promoted ? 'принята' : 'кандидат']) {
+        const td = document.createElement('td'); td.textContent = text; tr.append(td);
+      }
+      return tr;
+    })));
+    const datasets = (s.models || []).flatMap(g => {
+      const pop = g.population;
+      const stages = pop
+        ? [...pop.candidates, ...(pop.births || [])].flatMap(({member:m}) =>
+            (m.dataset_stages || []).map(p => [p, `${m.id} / ${p.kind}`]))
+        : (g.dataset_stages || []).map(p => [p, p.kind]);
+      return stages.map(([p, label]) => {
+        const q = p.inference;
+        const scripted = p.kind === 'regret' ? g.training_opponents : null;
+        const cap = g.advantage?.advantage_replay_cap;
+        const replay = p.kind === 'regret' ? `${Math.min(p.examples, cap?.max_rows ?? p.examples)} / ${p.examples}` : '—';
+        return leagueRow([g.iteration, label, p.roots, `${fmt(p.seconds,1)} с`, q.models?.length || 0, q.queries,
+          q.queries ? `${q.query_weighted_median_batch_size} / ${q.max_batch_size}` : '—',
+          q.queries ? `${fmt(100*q.rows_in_batches_ge_1024/q.queries,1)}%` : '—',
+          p.continuation_leaves ? `${p.parallel_rollouts || 0} / ${p.continuation_leaves}` : '—', p.reused_shards || 0,
+          scripted ? `${scripted.roots_with_scripted_opponents} корней / ${scripted.scripted_seats} мест` : '—', replay]);
+      });
+    });
+    byId('dataset-stages-report').hidden = datasets.length === 0;
+    byId('dataset-stages-results').replaceChildren(...datasets);
+    const holdout = (s.models || []).filter(g => g.policy_validation);
+    byId('policy-validation-report').hidden = holdout.length === 0;
+    byId('policy-validation-results').replaceChildren(...holdout.flatMap(g => {
+      const v = g.policy_validation, i = v.inference;
+      return [['Все', v.overall], ['3-Max', v.three_max], ['HU', v.heads_up]]
+        .filter(([, q]) => q).map(([group, q]) => {
+          const ci = q.policy_minus_uniform_ce_ci95;
+          return leagueRow([g.iteration, group, q.decisions,
+            `${fmt(q.policy_cross_entropy,4)} / ${fmt(q.uniform_legal_cross_entropy,4)}`,
+            `${fmt(q.policy_cross_entropy-q.uniform_legal_cross_entropy,4)} ${ci ? `[${fmt(ci[0],4)}; ${fmt(ci[1],4)}]` : ''}`,
+            fmt(q.teacher_to_policy_kl,4), fmt(q.total_variation,4),
+            group === 'Все' ? `${fmt(i.mean_batch_size,1)} / ${i.queue_p95_ms_bucket} мс` : '—']);
+        });
+    }));
+    const profile = holdout.at(-1)?.policy_validation.batch_profile;
+    byId('batch-profile-report').hidden = !profile;
+    if (profile) {
+      byId('batch-profile-details').textContent = `${profile.requests} запросов, ${profile.models} версий моделей; медианы двух повторов.`;
+      byId('batch-profile-results').replaceChildren(...profile.cases.map(c => leagueRow([
+        c.workers, fmt(c.batch_wait_ns/1e6,2), fmt(c.median_requests_per_second,0),
+        fmt(c.median_request_p95_ms,2), fmt(c.median_batch_size,1), fmt(c.max_abs_logit_delta,7),
+      ])));
+    }
+    const value = (s.models || []).filter(g => g.value);
+    byId('value-report').hidden = value.length === 0;
+    byId('value-results').replaceChildren(...value.map(g => {
+      const v = g.value, q = v.validation.overall, ab = v.cutoff_probe;
+      const tr = document.createElement('tr');
+      for (const text of [g.iteration,g.continuation,q.boundaries,`${fmt(q.value_brier,4)} / ${fmt(q.chip_share_brier,4)}`,`${fmt(v.setup_seconds,3)} с`,ab ? `${fmt(ab.rollout.seconds,3)} / ${fmt(ab.value.seconds,3)} с` : '—',fmt(ab?.root_value_mae,4)]) {
+        const td = document.createElement('td'); td.textContent = text; tr.append(td);
+      }
+      return tr;
+    }));
+    const league = (s.models || []).filter(g => g.league);
+    byId('league-report').hidden = league.length === 0;
+    const roster = m => (m || []).map(e => seatLabel(e.iteration)).join(', ') || '—';
+    byId('league-pool').replaceChildren(...league.map(g => leagueRow([
+      g.iteration,
+      roster(g.league.before),
+      g.league.traverse_draws.map(d => `${d.opponent_iterations.map(seatLabel).join('+')}: ${d.roots}`).join(' · '),
+      roster(g.league.after),
+    ])));
+    byId('league-matches').replaceChildren(...league.flatMap(g => (g.league.matches || []).map(m => {
+      const r = m.score, ci = r.delta_pct_points_ci95;
+      return leagueRow([`#${g.iteration} / #${g.iteration-1}`,m.opponent_iterations.map(seatLabel).join(' + '),
+        r.games_per_side,`${fmt(r.win_pct)}% / ${fmt(r.base_win_pct)}%`,
+        `${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`]);
+    })));
+    const population = (s.models || []).filter(g => g.population);
+    byId('population-report').hidden = population.length === 0;
+    byId('population-pools').replaceChildren(...population.map(g => {
+      const p = g.population;
+      return leagueRow([g.iteration, p.previous_elite || '—', (p.current_survivors || []).join(', '),
+        (p.births || []).map(b => `${b.member.origin}: ${b.accepted ? 'допущен' : 'отклонён'}`).join(' · ') || '—',
+        p.next_slots.join(', '), p.fixed_cohort ? 'без отбора' : p.champion]);
+    }));
+    const popRows = (m, mode, scores) => (scores || []).map(r => {
+      const ci = r.delta_pct_points_ci95, q = m.shadow_value?.validation.overall;
+      return leagueRow([m.id, mode, r.lineup, `${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`,
+        `${m.advantage?.seen ?? '—'} / ${m.policy?.seen ?? '—'}`,
+        q ? `${fmt(q.value_brier,4)} / ${fmt(q.chip_share_brier,4)}` : '—']);
+    });
+    byId('population-scores').replaceChildren(...population.flatMap(g => {
+      const p = g.population;
+      return [...p.candidates.flatMap(c => popRows(c.member, p.fixed_cohort ? 'замер / ит. 1' : 'отбор', c.selection_scores)),
+        ...(p.births || []).flatMap(b => [
+          ...popRows(b.member, `${b.member.origin} / элита`, b.scores_vs_elite),
+          ...popRows(b.member, 'замена блока / контроль', b.scores_vs_unmodified_parent),
+        ])];
+    }));
+    const crosses = (s.models || []).filter(g => g.policy_crossover);
+    byId('crossover-report').hidden = crosses.length === 0;
+    byId('crossover-results').replaceChildren(...crosses.flatMap(g => g.policy_crossover.results.map(r => {
+      const ci = r.delta_pct_points_ci95;
+      return leagueRow([g.iteration, g.policy_crossover.block, r.lineup, r.games_per_side,
+        `${fmt(r.win_pct)}% / ${fmt(r.base_win_pct)}%`,
+        `${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`]);
+    })));
+    const river = (s.models || []).filter(g => g.river);
+    byId('river-report').hidden = river.length === 0;
+    byId('river-results').replaceChildren(...river.map(g => {
+      const {score: r, search: q} = g.river, ci = r.delta_pct_points_ci95;
+      const timing = q.resolved ?
+        `${fmt(q.mean_resolve_ms,0)} мс (диапазоны ${fmt(q.mean_likelihood_ms,0)}, CFR ${fmt(q.mean_cfr_ms,0)})` : '—';
+      return leagueRow([g.iteration, r.games_per_side, `${fmt(r.win_pct)}% / ${fmt(r.base_win_pct)}%`,
+        `${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`,
+        `${q.resolved}/${q.eligible} (лимит дерева: ${q.node_limit}, лимит строк: ${q.query_limit}, вне сетки: ${q.off_grid}, нет диапазона: ${q.empty_reach})`,
+        timing]);
+    }));
+    const audits = (s.models || []).filter(g => g.river_audit);
+    byId('river-audit-report').hidden = audits.length === 0;
+    byId('river-audit-results').replaceChildren(...audits.map(g => {
+      const a = g.river_audit, f = a.leaf, p = a.range;
+      return leagueRow([g.iteration, `${a.reached_river}/${a.starting_hands}`,
+        f ? `${fmt(f.mean_chip_share*100)}% / ${fmt(f.mean_rollout_win*100)}%` : '—',
+        f ? `${fmt(f.observed_rmse*100,1)} п.п.` : '—',
+        p ? `${fmt(p.blueprint_nll,3)} / ${fmt(p.known_opponent_nll,3)} / ${fmt(p.uniform_nll,3)}` : '—',
+        f ? `${f.nonterminal_settlements} × ${f.replays_per_settlement}` : '—']);
+    }));
+  }
+  function connect() {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws.onopen = () => byId('connection').textContent = 'Сервер подключён';
+    ws.onmessage = e => render(JSON.parse(e.data));
+    ws.onclose = () => { byId('connection').textContent = 'Нет связи. Переподключение…'; setTimeout(connect,1500) };
+  }
+  connect();
+</script>
+</html>

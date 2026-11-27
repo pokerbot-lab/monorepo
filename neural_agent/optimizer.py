@@ -1,0 +1,69 @@
+from contextlib import contextmanager
+import math
+import os
+from pathlib import Path
+import tempfile
+
+import torch
+
+from .artifacts import digest
+from .cancellation import ensure_active
+
+
+@contextmanager
+def checkpoint_file(directory, payload, cancel):
+    ensure_active(cancel)
+    fd, name = tempfile.mkstemp(prefix=".weights-", dir=directory)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            torch.save(payload, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        yield path, digest(path, cancel)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+class OptimizerState:
+    def __init__(self, plan, device, net, optimizer, rng, retained, seen):
+        self.plan = plan
+        self.device = device
+        self.net = net
+        self.optimizer = optimizer
+        self.rng = rng
+        self.observations = (retained, seen)
+        self.runtime = (str(torch.__version__), device.type, torch.get_num_threads())
+        if device.type == "cuda":
+            self.runtime += torch.cuda.get_device_capability(device)
+
+    def snapshot(self, step, loss_sum):
+        return {
+            "schema": "optimizer-v1",
+            "plan": self.plan,
+            "runtime": self.runtime,
+            "observations": self.observations,
+            "step": step,
+            "loss_sum": loss_sum,
+            "weights": self.net.state_dict(),
+            "adamw": self.optimizer.state_dict(),
+            "python_rng": self.rng.getstate(),
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
+        }
+
+    def restore(self, path, step):
+        data = torch.load(path, map_location="cpu", weights_only=True)
+        if data.get("schema") != "optimizer-v1" or data.get("plan") != self.plan or data.get("step") != step:
+            raise ValueError("optimizer checkpoint does not match the immutable training plan and step")
+        if data.get("runtime") != self.runtime:
+            raise ValueError("optimizer checkpoint requires the original PyTorch version, device class and worker thread count")
+        if data.get("observations") != self.observations or not math.isfinite(data["loss_sum"]):
+            raise ValueError("optimizer checkpoint does not match the rebuilt reservoir or loss history")
+        self.net.load_state_dict(data["weights"])
+        self.optimizer.load_state_dict(data["adamw"])
+        self.rng.setstate(data["python_rng"])
+        torch.set_rng_state(data["torch_rng"])
+        if self.device.type == "cuda":
+            torch.cuda.set_rng_state(data["cuda_rng"], self.device)
+        return data["loss_sum"]

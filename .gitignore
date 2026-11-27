@@ -1,0 +1,10 @@
+.venv/
+.venv-cuda/
+__pycache__/
+*.pyc
+/runs/
+/bin/
+/pki/
+/.env
+/.env.*
+!/.env.example

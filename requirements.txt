@@ -1,0 +1,5 @@
+# Install the appropriate torch wheel separately; see README.md.
+grpcio==1.85.4
+numpy==2.4.2
+protobuf==6.33.6
+pyarrow==23.0.1

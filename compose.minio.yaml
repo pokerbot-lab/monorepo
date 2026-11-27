@@ -1,0 +1,21 @@
+name: pokerlab
+services:
+  minio:
+    image: quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${POKERLAB_S3_ACCESS_KEY:-pokerlab}
+      MINIO_ROOT_PASSWORD: ${POKERLAB_S3_SECRET_KEY:-pokerlab-minio-local}
+    ports:
+      - "127.0.0.1:${POKERLAB_MINIO_PORT:-59000}:9000"
+      - "127.0.0.1:${POKERLAB_MINIO_CONSOLE_PORT:-59001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  minio-data:
