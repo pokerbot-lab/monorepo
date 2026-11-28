@@ -39,6 +39,11 @@ type datasetPlan struct {
 	commonRolloutRNG     bool
 	fullTournamentRegret bool
 	handChipRegret       bool
+	matchedHandLeaf      string
+	matchedRoster        []*wire.Model
+	matchedHeroPolicy    *wire.Model
+	matchedValue         *wire.Model
+	matchedWarmStart     bool
 	fullRegretLimits     cfr.FullRegretLimits
 	// Optional admission order. The shard ID still determines its descriptor
 	// and the order in which its Parquet is read.
@@ -60,6 +65,7 @@ type DatasetStage struct {
 	CommonRolloutRNG   bool                 `json:"common_rollout_rng,omitempty"`
 	FullRegret         *cfr.FullRegretStats `json:"full_tournament_regret,omitempty"`
 	ChipRegret         *ChipRegretStats     `json:"hand_chip_regret,omitempty"`
+	MatchedHand        *MatchedHandStats    `json:"matched_hand_regret,omitempty"`
 }
 
 type ChipRegretStats struct {
@@ -144,6 +150,13 @@ func (p datasetPlan) job(name, kind string, rules []byte, iteration, start, end 
 		return m.Id
 	}
 	j.ValueModelId = add(p.value)
+	j.MatchedHandLeaf = p.matchedHandLeaf
+	j.MatchedWarmStart = p.matchedWarmStart
+	j.MatchedHeroPolicyId = add(p.matchedHeroPolicy)
+	j.MatchedValueModelId = add(p.matchedValue)
+	for _, m := range p.matchedRoster {
+		j.MatchedPolicyRoster = append(j.MatchedPolicyRoster, add(m))
+	}
 	j.StrategyLabelModelId = add(p.strategyLabel)
 	for _, t := range p.teachers {
 		j.Teachers = append(j.Teachers, &wire.TraverseTeacher{ModelId: add(t.model), Weight: int32(t.weight)})

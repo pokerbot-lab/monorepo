@@ -33,11 +33,27 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 	for i, parent := range parents {
 		plan := r.populationPlan(it, i, 850, populationTrainingModel(parent), roster, nil)
 		plan.exactBlindClock = r.rules.ExactBlindClock
-		plan.wideRegretHands, plan.handChipRegret, plan.lateRegretCoverage = true, true, o.PopulationLateCoverage
+		plan.wideRegretHands, plan.handChipRegret, plan.lateRegretCoverage = true, o.HandChipRegret, o.PopulationLateCoverage
+		plan.matchedHandLeaf = o.MatchedHandLeaf
+		if o.MatchedHandLeaf != "" && o.hasCohortParent(it) {
+			plan.matchedWarmStart = it == 1
+			plan.matchedRoster, plan.matchedHeroPolicy = roster, parent.Policy.GetModel()
+			if o.MatchedHandLeaf == cfr.MatchedValue {
+				plan.matchedValue = memberValue(parent)
+				profile, err := o.cohortValueProfile(r.rules, plan.matchedHeroPolicy, roster)
+				if err != nil || plan.matchedValue.GetProfileId() != profile {
+					return fmt.Errorf("line %d: previous Value model does not match the frozen rollout roster", i)
+				}
+			}
+		}
 		plans[i] = plan
 	}
 	counts := &cfr.Counters{}
-	r.monitor.Stage(it, "cohort-chip-regret", "frozen lines, hand Chip EV", "shards", len(receipts), counts)
+	if o.MatchedHandLeaf != "" {
+		r.monitor.Stage(it, "cohort-matched-regret", "frozen lines, "+o.MatchedHandLeaf+" hand leaves", "shards", len(receipts), counts)
+	} else {
+		r.monitor.Stage(it, "cohort-chip-regret", "frozen lines, hand Chip EV", "shards", len(receipts), counts)
+	}
 	t0 := time.Now()
 	window := r.batcher.StartWindowWithTimeline(o.inferenceInterval())
 	err = cfr.Parallel(ctx, len(receipts), o.Workers, func(ctx context.Context, index int) error {
@@ -50,7 +66,10 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if err := traverse.CheckChipRegretReceipt(true, s); err != nil {
+		if err := traverse.CheckChipRegretReceipt(o.HandChipRegret, s); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if err := traverse.CheckMatchedHandReceipt(j, s); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if s.Roots != uint64(end-start) || len(s.RegretHandRoots) != 3 || len(s.RegretHandExamples) != 3 {
@@ -83,7 +102,12 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 		return err
 	}
 	for i, c := range pop.Candidates {
-		s := DatasetStage{Kind: "regret", Seconds: pop.RegretSeconds, ChipRegret: &ChipRegretStats{}, RegretHands: &RegretHandStats{}}
+		s := DatasetStage{Kind: "regret", Seconds: pop.RegretSeconds, RegretHands: &RegretHandStats{}}
+		if o.HandChipRegret {
+			s.ChipRegret = &ChipRegretStats{}
+		} else {
+			s.MatchedHand = &MatchedHandStats{Leaf: o.MatchedHandLeaf}
+		}
 		if o.PopulationLateCoverage {
 			s.LateCoverage = &LateRegretStats{}
 		}
@@ -95,8 +119,12 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 			s.Nodes += x.Nodes
 			s.Examples += x.Examples
 			s.Roots += x.Roots
-			s.ChipRegret.Settled += x.ChipRegret.SettledLeaves
-			s.ChipRegret.Aborted += x.ChipRegret.AbortedRoots
+			if s.ChipRegret != nil {
+				s.ChipRegret.Settled += x.ChipRegret.SettledLeaves
+				s.ChipRegret.Aborted += x.ChipRegret.AbortedRoots
+			} else {
+				s.MatchedHand.merge(x.MatchedHand)
+			}
 			for k := range s.RegretHands.Roots {
 				s.RegretHands.Roots[k] += x.RegretHandRoots[k]
 				s.RegretHands.Reached[k] += x.RegretHandReached[k]
@@ -111,17 +139,23 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 			}
 		}
 		m := c.Member
-		if !s.validFixedRegret(o) {
-			return fmt.Errorf("%s: invalid Chip-EV receipts or too many depth aborts", m.ID)
+		if !s.validFixedRegret(o, it) {
+			return fmt.Errorf("%s: invalid hand-tree receipts or too many depth aborts", m.ID)
 		}
 		m.Stages = append(m.Stages, s)
 		replay := append(slices.Clone(parents[i].Replay), PopulationReplay{it, s.Examples, paths})
 		m.Replay = replay[max(0, len(replay)-terminalReplayWindow):]
-		log.Printf("%s settled hand regret: %d/%d reached, %d leaves, %d examples, %d depth aborts", m.ID,
-			s.RegretHands.Reached[0]+s.RegretHands.Reached[1]+s.RegretHands.Reached[2], s.Roots,
-			s.ChipRegret.Settled, s.Examples, s.ChipRegret.Aborted)
+		if s.MatchedHand != nil {
+			log.Printf("%s matched %s: %d leaves, %d rollouts (%d nodes), %d Value calls, %d rows, %d depth aborts",
+				m.ID, s.MatchedHand.Leaf, s.MatchedHand.Settled, s.MatchedHand.Rollouts, s.MatchedHand.TailNodes,
+				s.MatchedHand.Values, s.Examples, s.MatchedHand.Aborted)
+		} else {
+			log.Printf("%s settled hand regret: %d/%d reached, %d leaves, %d examples, %d depth aborts", m.ID,
+				s.RegretHands.Reached[0]+s.RegretHands.Reached[1]+s.RegretHands.Reached[2], s.Roots,
+				s.ChipRegret.Settled, s.Examples, s.ChipRegret.Aborted)
+		}
 	}
-	log.Printf("cohort hand Chip EV %d: %d roots, %d nodes, %d rows, %.3fs, inference median batch %d",
+	log.Printf("cohort hand regret %d: %d roots, %d nodes, %d rows, %.3fs, inference median batch %d",
 		it, counts.Roots.Load(), counts.Nodes.Load(), counts.Examples.Load(), pop.RegretSeconds, infer.MedianRowBatch)
 	return nil
 }

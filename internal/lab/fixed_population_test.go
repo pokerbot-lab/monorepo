@@ -38,16 +38,16 @@ func TestFullTournamentRequiresItsOwnTraversalReceipt(t *testing.T) {
 	s := DatasetStage{Roots: 2, Nodes: 20, Examples: 8,
 		FullRegret: &cfr.FullRegretStats{ExamplesByHand: [3]uint64{5, 3, 0},
 			MaxLabelHand: 2, DealtHands: 10, WinLeaves: 3, LossLeaves: 5}}
-	if !s.validFixedRegret(o) || s.validFixedRegret(Options{}) {
+	if !s.validFixedRegret(o, 1) || s.validFixedRegret(Options{}, 1) {
 		t.Fatal("full tournament receipt was not isolated from hand-targeted replay")
 	}
 	s.ContinuationLeaves = 1
-	if s.validFixedRegret(o) {
+	if s.validFixedRegret(o, 1) {
 		t.Fatal("accepted a cutoff in a complete tournament")
 	}
 	s.ContinuationLeaves = 0
 	s.FullRegret.ExamplesByHand[1]--
-	if s.validFixedRegret(o) || recoveryVersionFor(o) == recoveryVersionFor(Options{}) {
+	if s.validFixedRegret(o, 1) || recoveryVersionFor(o) == recoveryVersionFor(Options{}) {
 		t.Fatal("accepted inconsistent data or forgot to pin the recovery recipe")
 	}
 }

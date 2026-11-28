@@ -15,10 +15,20 @@ import (
 )
 
 type ValueQuality struct {
-	Boundaries int         `json:"boundaries"`
-	ValueBrier float64     `json:"value_brier"`
-	ChipsBrier float64     `json:"chip_share_brier"`
-	DeltaCI95  *[2]float64 `json:"value_minus_chips_ci95,omitempty"`
+	Boundaries      int                   `json:"boundaries"`
+	ValueBrier      float64               `json:"value_brier"`
+	ChipsBrier      float64               `json:"chip_share_brier"`
+	DeltaCI95       *[2]float64           `json:"value_minus_chips_ci95,omitempty"`
+	WinnerTop1      *float64              `json:"winner_top1,omitempty"`
+	LogLoss         *float64              `json:"log_loss,omitempty"`
+	ProbabilityBins []ValueProbabilityBin `json:"probability_bins,omitempty"`
+}
+
+type ValueProbabilityBin struct {
+	Bin            int     `json:"bin"`
+	Seats          int     `json:"seats"`
+	ProbabilitySum float64 `json:"probability_sum"`
+	Wins           int     `json:"wins"`
 }
 
 type ValueValidation struct {
@@ -99,6 +109,32 @@ func (r *run) prepareValue(ctx context.Context, it int, teacher *wire.Model, tab
 type boundaryErrors struct {
 	count       int
 	model, chip float64
+	correct     int
+	logLoss     float64
+	bins        [10]ValueProbabilityBin
+}
+
+func (b *boundaryErrors) recordValue(p [poker.Seats]float64, sample cfr.ValueSample) {
+	winner := sample.Winner
+	best := -1
+	for i, prob := range p {
+		if sample.Live&(1<<i) == 0 {
+			continue
+		}
+		if best < 0 || prob > p[best] {
+			best = i
+		}
+		bin := &b.bins[min(9, max(0, int(10*prob)))]
+		bin.Seats++
+		bin.ProbabilitySum += prob
+		if i == winner {
+			bin.Wins++
+		}
+	}
+	if best == winner {
+		b.correct++
+	}
+	b.logLoss -= math.Log(max(p[winner], 1e-15))
 }
 
 type tournamentErrors [poker.Seats + 1]boundaryErrors
@@ -127,6 +163,7 @@ func (r *run) validateValueTables(ctx context.Context, it int, root func(int) (u
 				row.count++
 				row.model += modelError
 				row.chip += baseline
+				row.recordValue(p, sample)
 			}
 			return nil
 		})
@@ -146,11 +183,22 @@ func (r *run) validateValueTables(ctx context.Context, it int, root func(int) (u
 func summarizeQuality(blocks []tournamentErrors, group int) *ValueQuality {
 	var q ValueQuality
 	withBoundaries := 0
+	var correct int
+	var nll float64
+	var bins [10]ValueProbabilityBin
 	for _, b := range blocks {
 		row := b[group]
 		q.Boundaries += row.count
 		q.ValueBrier += row.model
 		q.ChipsBrier += row.chip
+		correct += row.correct
+		nll += row.logLoss
+		for i, x := range row.bins {
+			bins[i].Bin = i
+			bins[i].Seats += x.Seats
+			bins[i].ProbabilitySum += x.ProbabilitySum
+			bins[i].Wins += x.Wins
+		}
 		if row.count > 0 {
 			withBoundaries++
 		}
@@ -161,6 +209,11 @@ func summarizeQuality(blocks []tournamentErrors, group int) *ValueQuality {
 	n := float64(q.Boundaries)
 	q.ValueBrier /= n
 	q.ChipsBrier /= n
+	if slicesHaveValueBins(bins) {
+		accuracy := float64(correct) / n
+		nll /= n
+		q.WinnerTop1, q.LogLoss, q.ProbabilityBins = &accuracy, &nll, bins[:]
+	}
 	if withBoundaries >= 2 {
 		delta := q.ValueBrier - q.ChipsBrier
 		var squares float64
@@ -175,6 +228,15 @@ func summarizeQuality(blocks []tournamentErrors, group int) *ValueQuality {
 		q.DeltaCI95 = &[2]float64{delta - half, delta + half}
 	}
 	return &q
+}
+
+func slicesHaveValueBins(bins [10]ValueProbabilityBin) bool {
+	for _, b := range bins {
+		if b.Seats != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *run) probeCutoff(ctx context.Context, it int, teacher, value *wire.Model, profileID string) (*CutoffProbe, error) {

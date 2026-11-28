@@ -127,6 +127,65 @@ func (l Lineup) table(seat, block int) (t Table) {
 
 type pairedWins struct{ candidate, base int }
 
+// ArenaOutcomes records the absolute winner in each hero rotation. HU uses
+// only columns 0 and 1; its third column is -1. Keep the original seed
+// blocks so two separately trained arms can be paired after weight expiry.
+func ArenaOutcomes(ctx context.Context, rules poker.Rules, seed uint64, blocks, workers int, c *Counters,
+	hero Agent, lineup Lineup,
+) ([][3]int, error) {
+	out := make([][3]int, blocks)
+	err := Parallel(ctx, blocks, workers, func(ctx context.Context, i int) error {
+		deal := poker.Seed(seed, 40, uint64(i))
+		start, err := lineup.deal(rules, deal, i)
+		if err != nil {
+			return err
+		}
+		out[i] = [3]int{-1, -1, -1}
+		for seat := range lineup.placements() {
+			table := lineup.table(seat, i)
+			table[seat] = hero
+			end, err := Play(ctx, start, table, poker.Seed(deal, 41, uint64(seat)), c)
+			if err != nil {
+				return err
+			}
+			out[i][seat] = end.Winner()
+		}
+		c.Roots.Add(1)
+		return nil
+	})
+	return out, err
+}
+
+// CompareArenaOutcomes pairs published winner rotations by shared seed block.
+// Each outer element is a different line/lineup on those same blocks.
+func CompareArenaOutcomes(name string, hu bool, candidate, baseline [][][3]int) (Score, error) {
+	if len(candidate) == 0 || len(candidate) != len(baseline) || len(candidate[0]) < 2 {
+		return Score{}, fmt.Errorf("no comparable frozen outcome blocks")
+	}
+	slots := 3
+	if hu {
+		slots = 2
+	}
+	out := make([]pairedWins, len(candidate[0]))
+	for i, a := range candidate {
+		b := baseline[i]
+		if len(a) != len(out) || len(b) != len(out) {
+			return Score{}, fmt.Errorf("paired outcomes use different block counts")
+		}
+		for n := range out {
+			for h := range slots {
+				if a[n][h] == h {
+					out[n].candidate++
+				}
+				if b[n][h] == h {
+					out[n].base++
+				}
+			}
+		}
+	}
+	return summarizePaired(name, hu, slots*len(candidate), out), nil
+}
+
 // PairedArena retains the seed blocks so several fixed pairs/lineups can be
 // summarized without treating repeated deals as independent observations.
 type PairedArena struct {

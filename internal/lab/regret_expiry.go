@@ -54,8 +54,8 @@ func retiredRegretArtifacts(o Options, history []Generation, dir string, objects
 }
 
 func removeLocalRetired(dir, name string) (int64, error) {
-	if filepath.Base(name) != name || !strings.HasSuffix(name, ".parquet") {
-		return 0, fmt.Errorf("unsafe local regret retirement path %q", name)
+	if filepath.Base(name) != name || (!strings.HasSuffix(name, ".parquet") && !strings.HasSuffix(name, ".pt")) {
+		return 0, fmt.Errorf("unsafe local retirement path %q", name)
 	}
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)

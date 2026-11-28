@@ -34,6 +34,7 @@ type ObservedAction struct {
 	Seat, Street, Players int
 	Legal                 uint8
 	Slot                  int
+	ToCall                int
 }
 
 func actObserved(ctx context.Context, s poker.State, table Table, r *rand.Rand, c *Counters,
@@ -53,7 +54,7 @@ func actObserved(ctx context.Context, s poker.State, table Table, r *rand.Rand, 
 		return s, fmt.Errorf("agent sampled an invalid action")
 	}
 	if observe != nil {
-		observe(ObservedAction{Seat: s.Actor, Street: s.Street, Players: s.Active(), Legal: mask, Slot: i})
+		observe(ObservedAction{Seat: s.Actor, Street: s.Street, Players: s.Active(), Legal: mask, Slot: i, ToCall: s.ToCall()})
 	}
 	return s.Next(grid[i])
 }
@@ -67,13 +68,24 @@ func Play(ctx context.Context, s poker.State, table Table, seed uint64, c *Count
 func PlayUntil(ctx context.Context, s poker.State, table Table, seed uint64, c *Counters,
 	stop func(poker.State) bool,
 ) (poker.State, error) {
+	return playObserved(ctx, s, table, seed, c, stop, nil)
+}
+
+// PlayObserved records only actions actually sampled on this trajectory.
+func PlayObserved(ctx context.Context, s poker.State, table Table, seed uint64, c *Counters, observe func(ObservedAction)) (poker.State, error) {
+	return playObserved(ctx, s, table, seed, c, nil, observe)
+}
+
+func playObserved(ctx context.Context, s poker.State, table Table, seed uint64, c *Counters,
+	stop func(poker.State) bool, observe func(ObservedAction),
+) (poker.State, error) {
 	r := poker.RNG(seed)
 	var err error
 	for !s.Terminal() {
 		if stop != nil && stop(s) {
 			return s, nil
 		}
-		s, err = act(ctx, s, table, r, c)
+		s, err = actObserved(ctx, s, table, r, c, observe)
 		if err != nil {
 			return s, err
 		}

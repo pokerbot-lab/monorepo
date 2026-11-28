@@ -21,7 +21,7 @@ import (
 func main() {
 	log.SetFlags(log.Ltime)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: pokerlab run [flags] | pokerlab fork-run [flags] | pokerlab arena [flags] | pokerlab audit-policy [flags] | pokerlab audit-policy-scale [flags] | pokerlab audit-advantage-scale [flags] | pokerlab audit-policy-tune [flags] | pokerlab audit-policy-transfer [flags] | pokerlab audit-population-breeding [flags] | pokerlab audit-population-holdout [flags] | pokerlab audit-population-gates [flags] | pokerlab audit-search [flags] | pokerlab audit-leaf-value [flags] | pokerlab forecast-river [flags] | pokerlab bench-regret [flags] | pokerlab bench-strategy [flags] | pokerlab traverser [flags]")
+		fmt.Fprintln(os.Stderr, "usage: pokerlab run [flags] | pokerlab fork-run [flags] | pokerlab arena [flags] | pokerlab audit-policy [flags] | pokerlab audit-policy-scale [flags] | pokerlab audit-advantage-scale [flags] | pokerlab audit-policy-tune [flags] | pokerlab audit-policy-transfer [flags] | pokerlab audit-population-breeding [flags] | pokerlab audit-population-holdout [flags] | pokerlab audit-population-gates [flags] | pokerlab audit-decisions [flags] | pokerlab audit-search [flags] | pokerlab audit-leaf-value [flags] | pokerlab forecast-river [flags] | pokerlab bench-regret [flags] | pokerlab bench-strategy [flags] | pokerlab traverser [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -30,6 +30,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		err = run(ctx, os.Args[2:])
+	case "monitor":
+		err = serveArchiveMonitor(ctx, os.Args[2:])
 	case "fork-run":
 		err = forkRun(ctx, os.Args[2:])
 	case "arena":
@@ -56,6 +58,8 @@ func main() {
 		err = auditCohortStability(ctx, os.Args[2:])
 	case "audit-cohort-holdout":
 		err = auditFixedHoldout(ctx, os.Args[2:])
+	case "audit-decisions":
+		err = auditDecisions(ctx, os.Args[2:])
 	case "audit-cohort-length":
 		err = auditTournamentLength(ctx, os.Args[2:])
 	case "audit-cohort-replay":
@@ -81,7 +85,7 @@ func main() {
 		_ = f.Parse(os.Args[2:])
 		err = traverse.Worker(ctx, *address, *slots, tls)
 	default:
-		err = fmt.Errorf("unknown command %q; use run, fork-run, arena, audit-policy, audit-policy-scale, audit-advantage-scale, audit-policy-tune, audit-policy-transfer, audit-population-breeding, audit-population-holdout, audit-population-gates, audit-population-labels, audit-cohort-stability, audit-cohort-holdout, audit-cohort-replay, audit-cohort-prefix, audit-search, audit-leaf-value, forecast-river, bench-regret, bench-strategy or traverser", os.Args[1])
+		err = fmt.Errorf("unknown command %q; use run, fork-run, arena, audit-policy, audit-policy-scale, audit-advantage-scale, audit-policy-tune, audit-policy-transfer, audit-population-breeding, audit-population-holdout, audit-population-gates, audit-population-labels, audit-cohort-stability, audit-cohort-holdout, audit-cohort-replay, audit-cohort-prefix, audit-decisions, audit-search, audit-leaf-value, forecast-river, bench-regret, bench-strategy or traverser", os.Args[1])
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -90,6 +94,8 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	var opt lab.Options
+	var matchedArena lab.MatchedArenaOptions
+	var warm lab.MatchedWarmStart
 	f := flag.NewFlagSet("run", flag.ExitOnError)
 	f.StringVar(&opt.Directory, "out", "runs", "parent directory for local run artifacts")
 	f.StringVar(&opt.Resume, "resume", "", "resume a PostgreSQL run ID from its committed tasks")
@@ -110,6 +116,7 @@ func run(ctx context.Context, args []string) error {
 	f.BoolVar(&opt.TeacherGatePrior, "teacher-gate-prior", false, "from generation 2, compare the proposed mixture to the prior mixture even without an incumbent")
 	f.IntVar(&opt.BatchProfileRoots, "batch-profile-roots", 0, "record this many final holdout tournaments for a fixed inference replay")
 	f.IntVar(&opt.EvalSeeds, "eval-seeds", 16, "paired seed blocks per arena lineup")
+	f.IntVar(&opt.MonitorSampleRoots, "monitor-sample-roots", 0, "read-only held-out telemetry roots per line; 0 disables Policy/Advantage probes")
 	f.IntVar(&opt.ProbeRoots, "probe-roots", 0, "run an optional cache on/off comparison after first update")
 	f.StringVar(&opt.Continuation, "continuation", "rollout", "tournament continuation: rollout or experimental value")
 	f.IntVar(&opt.ValueRoots, "value-roots", 256, "self-play tournaments for each fitted Value head")
@@ -131,6 +138,14 @@ func run(ctx context.Context, args []string) error {
 	f.BoolVar(&opt.CommonRolloutRNG, "common-rollout-rng", false, "couple action draws across continuation rollouts of a fixed-cohort regret root")
 	f.BoolVar(&opt.FullTournamentRegret, "full-tournament-regret", false, "experimental whole-tournament tree; use =false for legacy rollout controls")
 	f.BoolVar(&opt.HandChipRegret, "hand-chip-regret", false, "default for new fixed cohorts: settle the target hand for chip EV")
+	f.StringVar(&opt.MatchedHandLeaf, "matched-hand-leaf", "", "matched hand-tree experiment: chip, rollout, or value")
+	f.StringVar(&warm.Run, "matched-warm-start-run", "", "warm rollout fork from a finished matched Chip EV run (weights only)")
+	f.IntVar(&warm.Generation, "matched-warm-start-generation", 0, "latest committed source generation to pin")
+	f.StringVar(&matchedArena.RivalManifest, "matched-arena-rival-manifest", "", "pinned independent rival manifest; enables G2/G4/G8 raw arena receipts")
+	f.StringVar(&matchedArena.RivalSHA, "matched-arena-rival-sha256", "", "pinned independent Policy digest for matched milestones")
+	f.IntVar(&matchedArena.RivalIteration, "matched-arena-rival-iteration", 2, "rival Policy generation")
+	f.IntVar(&matchedArena.Workers, "matched-arena-workers", 96, "bounded concurrent seed blocks on matched milestones")
+	f.Uint64Var(&matchedArena.Seed, "matched-arena-seed", 1234243859744999839, "independent arena master seed")
 	f.IntVar(&opt.FullRegretMaxHands, "full-regret-max-hands", 0, "full-tree depth guard; default 512 at new fixed runs")
 	f.IntVar(&opt.FullRegretMaxActions, "full-regret-max-actions", 0, "full-tree actions-per-path guard; default 2048 at new fixed runs")
 	f.BoolVar(&opt.ArchiveExpiredRegret, "archive-expired-regret", false, "keep historical regret payloads for audit without using them in the two-generation replay")
@@ -175,6 +190,12 @@ func run(ctx context.Context, args []string) error {
 	timeout := f.Duration("timeout", 0, "overall time budget; zero disables")
 	restarts := f.Int("api-restarts", 0, "automatically resume a PostgreSQL run after API failure, up to 8 times")
 	_ = f.Parse(args)
+	if matchedArena.RivalManifest != "" || matchedArena.RivalSHA != "" {
+		opt.MatchedArena = &matchedArena
+	}
+	if warm.Run != "" || warm.Generation != 0 {
+		opt.MatchedWarmStart = &warm
+	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional argument: %s", f.Arg(0))
 	}

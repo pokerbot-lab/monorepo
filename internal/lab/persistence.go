@@ -84,6 +84,15 @@ func recoveryVersionFor(o Options) string {
 	if o.HandChipRegret {
 		v += ":hand-chip-regret-two-round-replay-v1"
 	}
+	if o.MatchedHandLeaf != "" {
+		v += ":matched-hand-leaves-v1:" + o.MatchedHandLeaf
+	}
+	if o.MatchedArena != nil {
+		v += ":" + matchedArenaProtocol
+	}
+	if o.MatchedWarmStart != nil {
+		v += ":" + matchedWarmProtocol
+	}
 	if o.ExpireRegretPayloads {
 		v += ":expire-committed-regret-payload-v1"
 	}
@@ -148,6 +157,10 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 		return out, err
 	}
 	out.rules.ExactBlindClock = opt.ExactBlindClock
+	if err := pinMatchedWarmStart(ctx, &opt, out.rules); err != nil {
+		return out, err
+	}
+	out.options = opt
 	base, err := filepath.Abs(opt.Directory)
 	if err != nil {
 		return out, err
@@ -215,6 +228,22 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	if requested.HandChipRegret && !o.options.HandChipRegret {
 		return fmt.Errorf("cannot switch to hand Chip EV when resuming")
 	}
+	if requested.MatchedHandLeaf != "" && requested.MatchedHandLeaf != o.options.MatchedHandLeaf {
+		return fmt.Errorf("cannot switch matched hand leaf when resuming")
+	}
+	if requested.MatchedArena != nil && (o.options.MatchedArena == nil || *requested.MatchedArena != *o.options.MatchedArena) {
+		return fmt.Errorf("cannot change the frozen matched arena plan when resuming")
+	}
+	if requested.MatchedWarmStart != nil {
+		a, b := requested.MatchedWarmStart, o.options.MatchedWarmStart
+		if b == nil || a.Run != b.Run || a.Generation != b.Generation {
+			return fmt.Errorf("cannot change the warm source when resuming")
+		}
+	}
+	if requested.ValueWidth != 0 && requested.ValueWidth != o.options.ValueWidth ||
+		requested.ValueBlocks != 0 && requested.ValueBlocks != o.options.ValueBlocks {
+		return fmt.Errorf("cannot change Value architecture when resuming")
+	}
 	if requested.guardedFullRegret() && (requested.FullRegretMaxHands != o.options.FullRegretMaxHands ||
 		requested.FullRegretMaxActions != o.options.FullRegretMaxActions) {
 		return fmt.Errorf("cannot change full tournament depth guards when resuming")
@@ -234,6 +263,12 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	}
 	if err := o.options.validate(); err != nil {
 		return err
+	}
+	if err := o.options.validatePinnedWarmStart(); err != nil {
+		return err
+	}
+	if o.options.MatchedWarmStart != nil && o.options.MatchedWarmStart.Run == run.ID {
+		return fmt.Errorf("run cannot be its own warm source")
 	}
 	if err := json.Unmarshal(run.Rules, &o.rules); err != nil {
 		return err
@@ -298,6 +333,13 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	retired, err := retiredRegretArtifacts(o.options, o.history, o.dir, o.objects)
 	if err != nil {
 		return err
+	}
+	other, err := retiredMatchedArtifacts(o.options, o.history, o.objects)
+	if err != nil {
+		return err
+	}
+	for name := range other {
+		retired[name] = true
 	}
 	for _, a := range artifacts {
 		if retired[a.Name] {

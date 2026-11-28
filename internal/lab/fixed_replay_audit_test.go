@@ -62,3 +62,18 @@ func TestFreshRegretAuditCountsLegalSignalAndTies(t *testing.T) {
 		t.Fatalf("missed the expired v2 clock: %+v %v", l.Total, err)
 	}
 }
+
+func TestMatchedReplayAuditCountsCounterfactualLeaves(t *testing.T) {
+	l := FixedReplayLine{MatchedHand: &MatchedHandStats{Leaf: cfr.MatchedValue}}
+	rules := poker.Rules{Levels: [][2]int{{10, 20}}}
+	raw, err := proto.Marshal(&wire.Observation{Legal: 0b101101, Globals: []int32{0, 3, 1, 0, 0, 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.observe(cfr.Example{Observation: raw, Target: make([]float32, 6), Iteration: 3}, 3, rules); err != nil {
+		t.Fatal(err)
+	}
+	if l.additionalLeaves != 3 {
+		t.Fatalf("four legal actions add three leaves, got %d", l.additionalLeaves)
+	}
+}

@@ -2,7 +2,7 @@ package lab
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -26,6 +26,9 @@ type LossPoint struct {
 	Head      string  `json:"head"`
 	Step      int32   `json:"step"`
 	Loss      float64 `json:"loss"`
+	Sequence  uint64  `json:"sequence,omitempty"`
+	Line      string  `json:"line,omitempty"`
+	Network   string  `json:"network,omitempty"`
 }
 
 type Generation struct {
@@ -66,6 +69,8 @@ type Status struct {
 	ReusedTasks          uint64          `json:"reused_tasks,omitempty"`
 	RecoveredGenerations int             `json:"recovered_generations,omitempty"`
 	Run                  string          `json:"run"`
+	Arm                  string          `json:"arm,omitempty"`
+	Source               string          `json:"source,omitempty"`
 	Stage                string          `json:"stage"`
 	Detail               string          `json:"detail"`
 	Device               string          `json:"device"`
@@ -97,12 +102,16 @@ type Monitor struct {
 	counts    *cfr.Counters
 	batcher   *neural.Batcher
 	traversal *traverse.Server
+	models    map[modelSignalKey]ModelSignal
+	lossSeq   uint64
+	instance  string
 }
 
 func NewMonitor(run string, iterations int, batcher *neural.Batcher) *Monitor {
 	t := time.Now()
 	return &Monitor{view: Status{Run: run, Iterations: iterations, StartedAt: t, Storage: "filesystem",
-		ArtifactStorage: "filesystem", WorkerTransport: "loopback"}, since: t, batcher: batcher}
+		ArtifactStorage: "filesystem", WorkerTransport: "loopback", Source: "live", Arm: "legacy"},
+		since: t, batcher: batcher, models: make(map[modelSignalKey]ModelSignal), instance: t.UTC().Format(time.RFC3339Nano)}
 }
 
 func (m *Monitor) SetArtifactStorage(storage string) {
@@ -152,11 +161,24 @@ func (m *Monitor) SetTraverser(mode string, server *traverse.Server) {
 	m.view.Traverser, m.traversal = mode, server
 }
 
-func (m *Monitor) Loss(head string, p *wire.Progress) {
+func (m *Monitor) Loss(label, head string, p *wire.Progress) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !validLoss(p.GetLoss()) {
+		return
+	}
 	m.view.Done = int(p.Step)
-	m.view.Losses = append(m.view.Losses, LossPoint{m.view.Iteration, head, p.Step, p.Loss})
+	m.lossSeq++
+	line := fitLine(label)
+	m.view.Losses = append(m.view.Losses, LossPoint{
+		Iteration: m.view.Iteration, Head: label, Step: p.Step, Loss: p.Loss, Sequence: m.lossSeq, Line: line, Network: head,
+	})
+	key := modelSignalKey{line, head}
+	signal := m.models[key]
+	signal.Line, signal.Head, signal.Iteration, signal.Step, signal.Steps = line, head, m.view.Iteration, p.Step, p.Steps
+	loss := p.Loss
+	signal.Loss = &loss
+	m.models[key] = signal
 	if len(m.view.Losses) > 2048 {
 		m.view.Losses = append([]LossPoint(nil), m.view.Losses[len(m.view.Losses)-2048:]...)
 	}
@@ -166,6 +188,7 @@ func (m *Monitor) Add(g Generation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.view.History = append(m.view.History, g)
+	m.recordGenerationSignals(g)
 }
 
 func (m *Monitor) AddProbe(p Probe) {
@@ -185,9 +208,13 @@ func (m *Monitor) Finish(err error) {
 	}
 }
 
-func (m *Monitor) Snapshot() Status {
+func (m *Monitor) snapshot(history bool) Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked(history)
+}
+
+func (m *Monitor) snapshotLocked(history bool) Status {
 	v := m.view
 	now := time.Now()
 	if !m.stopped.IsZero() {
@@ -202,55 +229,90 @@ func (m *Monitor) Snapshot() Status {
 		v.Nodes, v.Examples, v.Tournaments = c.Nodes.Load(), c.Examples.Load(), c.Games.Load()
 		v.NodesPerSec = float64(v.Nodes) / max(0.001, now.Sub(m.since).Seconds())
 	}
-	v.Inference = m.batcher.Stats()
+	if m.batcher != nil {
+		v.Inference = m.batcher.Stats()
+	}
 	if m.traversal != nil {
 		x := m.traversal.Stats()
 		v.Traversal = &x
 	}
-	v.History = append([]Generation(nil), v.History...)
-	v.Losses = append([]LossPoint(nil), v.Losses...)
-	v.Probes = append([]Probe(nil), v.Probes...)
+	if history {
+		v.History = append([]Generation(nil), v.History...)
+		v.Losses = append([]LossPoint(nil), v.Losses...)
+		v.Probes = append([]Probe(nil), v.Probes...)
+	} else {
+		v.History, v.Losses, v.Probes = nil, nil, nil
+	}
 	return v
 }
+
+func (m *Monitor) Snapshot() Status { return m.snapshot(true) }
+
+//go:embed dashboard_v2/*
+var dashboardV2 embed.FS
 
 func (m *Monitor) HTTP() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		raw, _ := dashboardV2.ReadFile("dashboard_v2/index.html")
+		_, _ = w.Write(raw)
+	})
+	mux.HandleFunc("GET /legacy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(dashboard)
 	})
+	mux.HandleFunc("GET /ui/{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		switch file {
+		case "app.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		case "style.css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		raw, _ := dashboardV2.ReadFile("dashboard_v2/" + file)
+		_, _ = w.Write(raw)
+	})
+	m.installMonitoringAPI(mux)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m.Snapshot())
 	})
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, nil)
+		serveMonitorWS(w, r, func() any { return m.Snapshot() })
+	})
+	return mux
+}
+
+func serveMonitorWS(w http.ResponseWriter, r *http.Request, snapshot func() any) {
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	ctx := ws.CloseRead(r.Context())
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		msg, err := json.Marshal(snapshot())
 		if err != nil {
 			return
 		}
-		defer ws.CloseNow()
-		ctx := ws.CloseRead(r.Context())
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		for {
-			msg, err := json.Marshal(m.Snapshot())
-			if err != nil {
-				return
-			}
-			write, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err = ws.Write(write, websocket.MessageText, msg)
-			cancel()
-			if err != nil {
-				return
-			}
-			select {
-			case <-tick.C:
-			case <-ctx.Done():
-				return
-			}
+		write, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = ws.Write(write, websocket.MessageText, msg)
+		cancel()
+		if err != nil {
+			return
 		}
-	})
-	return mux
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 func writeJSON(path string, value any) error {

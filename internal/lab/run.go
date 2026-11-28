@@ -39,29 +39,34 @@ type Options struct {
 	ShardRetries                                                           int
 	Iterations, Roots, StrategyRoots, EvalSeeds, ProbeRoots                int
 	PolicyValidationRoots                                                  int  `json:"policy_validation_roots,omitempty"`
+	MonitorSampleRoots                                                     int  `json:"monitor_sample_roots,omitempty"`
 	TeacherGateSeeds                                                       int  `json:"teacher_gate_seeds,omitempty"`
 	TeacherGatePrior                                                       bool `json:"teacher_gate_prior,omitempty"`
 	BatchProfileRoots                                                      int  `json:"batch_profile_roots,omitempty"`
 	ValueRoots, ValueValidationRoots, ValueProbeRoots, ValueStartIteration int
 	LeagueSize, LeagueEvalSeeds, LeagueReplay                              int
-	PopulationSize                                                         int  `json:"population_size,omitempty"`
-	PopulationReplay                                                       int  `json:"population_replay,omitempty"`
-	PopulationValues                                                       bool `json:"population_shadow_values,omitempty"`
-	PopulationSoloTeacher                                                  bool `json:"population_solo_teacher,omitempty"`
-	PopulationFixedLines                                                   bool `json:"population_fixed_lines,omitempty"`
-	PopulationValueSteps                                                   int  `json:"population_value_steps,omitempty"`
-	PopulationLateCoverage                                                 bool `json:"population_late_coverage,omitempty"`
-	PopulationAveragePolicy                                                bool `json:"population_average_policy,omitempty"`
-	ExactBlindClock                                                        bool `json:"exact_blind_clock,omitempty"`
-	StableAdvantageInference                                               bool `json:"stable_advantage_inference,omitempty"`
-	CommonRolloutRNG                                                       bool `json:"common_rollout_rng,omitempty"`
-	FullTournamentRegret                                                   bool `json:"full_tournament_regret,omitempty"`
-	HandChipRegret                                                         bool `json:"hand_chip_regret,omitempty"`
-	FullRegretMaxHands                                                     int  `json:"full_regret_max_hands,omitempty"`
-	FullRegretMaxActions                                                   int  `json:"full_regret_max_actions,omitempty"`
-	ArchiveExpiredRegret                                                   bool `json:"archive_expired_regret,omitempty"`
-	ExpireRegretPayloads                                                   bool `json:"expire_regret_payloads,omitempty"`
-	CrossoverSeeds                                                         int  `json:"policy_crossover_seeds,omitempty"`
+	PopulationSize                                                         int                  `json:"population_size,omitempty"`
+	PopulationReplay                                                       int                  `json:"population_replay,omitempty"`
+	PopulationValues                                                       bool                 `json:"population_shadow_values,omitempty"`
+	PopulationSoloTeacher                                                  bool                 `json:"population_solo_teacher,omitempty"`
+	PopulationFixedLines                                                   bool                 `json:"population_fixed_lines,omitempty"`
+	PopulationValueSteps                                                   int                  `json:"population_value_steps,omitempty"`
+	PopulationLateCoverage                                                 bool                 `json:"population_late_coverage,omitempty"`
+	PopulationAveragePolicy                                                bool                 `json:"population_average_policy,omitempty"`
+	ExactBlindClock                                                        bool                 `json:"exact_blind_clock,omitempty"`
+	StableAdvantageInference                                               bool                 `json:"stable_advantage_inference,omitempty"`
+	CommonRolloutRNG                                                       bool                 `json:"common_rollout_rng,omitempty"`
+	FullTournamentRegret                                                   bool                 `json:"full_tournament_regret,omitempty"`
+	HandChipRegret                                                         bool                 `json:"hand_chip_regret,omitempty"`
+	MatchedHandLeaf                                                        string               `json:"matched_hand_leaf,omitempty"`
+	MatchedWarmup                                                          bool                 `json:"matched_warmup,omitempty"`
+	MatchedWarmStart                                                       *MatchedWarmStart    `json:"matched_warm_start,omitempty"`
+	MatchedArena                                                           *MatchedArenaOptions `json:"matched_arena,omitempty"`
+	FullRegretMaxHands                                                     int                  `json:"full_regret_max_hands,omitempty"`
+	FullRegretMaxActions                                                   int                  `json:"full_regret_max_actions,omitempty"`
+	ArchiveExpiredRegret                                                   bool                 `json:"archive_expired_regret,omitempty"`
+	ExpireRegretPayloads                                                   bool                 `json:"expire_regret_payloads,omitempty"`
+	CrossoverSeeds                                                         int                  `json:"policy_crossover_seeds,omitempty"`
 	LeagueCurrentShare                                                     float64
 	TrainingOpponentShare                                                  float64       `json:"training_opponent_share,omitempty"`
 	TrainingOpponentStart                                                  int           `json:"training_opponent_start,omitempty"`
@@ -124,6 +129,9 @@ func (o Options) validate() error {
 	}
 	if o.PolicyValidationRoots < 0 || o.PolicyValidationRoots > 100000 {
 		return fmt.Errorf("--policy-validation-roots must be in 0..100000")
+	}
+	if o.MonitorSampleRoots < 0 || o.MonitorSampleRoots > 64 || o.MonitorSampleRoots > 0 && o.MatchedHandLeaf == "" {
+		return fmt.Errorf("--monitor-sample-roots requires a matched cohort and 0..64 roots")
 	}
 	if o.TeacherGateSeeds != 0 && (o.TeacherGateSeeds < 100 || o.TeacherGateSeeds > 100000 || o.Continuation != "rollout") {
 		return fmt.Errorf("--teacher-gate-seeds requires rollout mode and 100..100000 seed blocks, or 0 to disable")
@@ -250,6 +258,17 @@ func (o Options) applyValuePlan(m *wire.Training) {
 	}
 }
 
+func (o Options) valueShape() (w, b int) {
+	w, b = o.Width, o.Blocks
+	if o.ValueWidth != 0 {
+		w = o.ValueWidth
+	}
+	if o.ValueBlocks != 0 {
+		b = o.ValueBlocks
+	}
+	return w, b
+}
+
 func (o Options) policyShape() (width, blocks int) {
 	width, blocks = o.Width, o.Blocks
 	if o.PolicyWidth > 0 {
@@ -345,6 +364,8 @@ type run struct {
 	artifacts     map[string]ledger.Artifact
 	objects       *objectstore.Store
 	datasetStages []DatasetStage
+	matchedArena  *matchedArenaSource
+	warmStart     *matchedWarmSource
 }
 
 type manifest struct {
@@ -390,17 +411,34 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 		return dir, err
 	}
 	hub := neural.NewHub()
+	arena, err := prepareMatchedArena(ctx, opt, setup.rules)
+	if err != nil {
+		return dir, err
+	}
+	warm, err := openMatchedWarm(ctx, opt)
+	if err != nil {
+		return dir, err
+	}
 	if setup.objects != nil {
-		hub.SetCheckpointSource(setup.objects.Download)
+		hub.SetCheckpointSource(func(ctx context.Context, ref string) (*wire.ArtifactLink, error) {
+			if arena != nil && ref == arena.rival.GetPath() {
+				return arena.objects.Download(ctx, ref)
+			}
+			if warm != nil && warm.refs[ref] {
+				return warm.objects.Download(ctx, ref)
+			}
+			return setup.objects.Download(ctx, ref)
+		})
 	}
 	b := neural.NewBatcher(ctx, opt.batcherConfig(), hub.Infer)
 	defer b.Close()
 	m := NewMonitor(filepath.Base(dir), opt.Iterations, b)
+	m.setArm(opt.MatchedHandLeaf)
 	if opt.WorkerTLS.Enabled() {
 		m.view.WorkerTransport = "mtls"
 	}
 	r := &run{options: opt, rules: setup.rules, dir: dir, hub: hub, batcher: b, monitor: m,
-		store: setup.store, history: setup.history, artifacts: setup.artifacts, objects: setup.objects}
+		store: setup.store, history: setup.history, artifacts: setup.artifacts, objects: setup.objects, matchedArena: arena, warmStart: warm}
 	if r.objects != nil {
 		m.SetArtifactStorage("minio")
 	}
@@ -806,6 +844,9 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		CheckpointEvery: int32(opt.OptimizerEvery), PolicyInit: init, LineageParent: parent}
 	opt.applyPolicyPlan(m)
 	opt.applyValuePlan(m)
+	if opt.MatchedWarmup && it <= 5 {
+		m.Steps = max(1, m.Steps/2)
+	}
 	r.monitor.Stage(it, "train", label, "steps", int(m.Steps), nil)
 	if head == "advantage" {
 		m.StableAdvantageInference = opt.StableAdvantageInference
@@ -851,7 +892,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 				}
 			}
 			if parent != nil && r.objects != nil && m.ResumeStep == 0 {
-				link, err := r.objects.Download(ctx, parent.Path)
+				link, err := r.downloadLineageParent(ctx, parent.Path)
 				if err != nil {
 					return nil, err
 				}
@@ -859,7 +900,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 			}
 			log.Printf("train %s %d started", label, it)
 			trained, err := r.hub.Train(ctx, m, func(p *wire.Progress) {
-				r.monitor.Loss(label, p)
+				r.monitor.Loss(label, head, p)
 				if p.GetStep() == 1 {
 					log.Printf("train %s %d: first optimizer step confirmed by worker", label, it)
 				}

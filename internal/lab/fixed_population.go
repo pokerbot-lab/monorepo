@@ -11,6 +11,7 @@ import (
 
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
+	"pokerlab/internal/neural"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
 )
@@ -54,7 +55,7 @@ func fixedCohortTeachers(history []Generation, slot int, current *wire.Model, av
 func (r *run) fitCohortHead(ctx context.Context, it int, label, head, profile string, paths []string,
 	parent *wire.Model, seed uint64, rows uint64,
 ) (*wire.Trained, error) {
-	if rows < uint64(r.options.TrainBatch) || (parent != nil) != (it > 1) ||
+	if rows < uint64(r.options.TrainBatch) || (parent != nil) != r.options.hasCohortParent(it) ||
 		parent != nil && parent.GetHead() != head {
 		return nil, fmt.Errorf("%s: cannot fit a fixed cohort head without its own replay and parent", label)
 	}
@@ -79,7 +80,7 @@ func (r *run) writeFixedCohort(pop []*PopulationMember) error {
 }
 
 func (r *run) executeFixedCohort(ctx context.Context) error {
-	pool := fixedFounders(r.options.PopulationSize)
+	pool := r.options.cohortFounders()
 	for _, g := range r.history {
 		var err error
 		pool, _, err = g.Population.resolve(pool)
@@ -142,6 +143,9 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 		if err := r.expireCommittedRegrets(ctx, byName); err != nil {
 			return err
 		}
+		if err := r.expireCommittedMatchedPayloads(ctx, byName); err != nil {
+			return err
+		}
 		pool = next
 		log.Printf("fixed cohort %d: %d complete same-lineage triples, no promotions", it, len(pool))
 	}
@@ -154,7 +158,7 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 	for i, parent := range pool {
 		m := &PopulationMember{ID: memberID(it, fmt.Sprintf("learner-%02d", i)), Lineage: parent.Lineage,
 			Origin: "fit", Parents: []string{parent.ID}}
-		if !r.options.HandChipRegret {
+		if !r.options.jointHandRegret() {
 			if err := r.collectPopulationRegrets(ctx, it, m, parent, i, roster); err != nil {
 				return nil, err
 			}
@@ -163,7 +167,7 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 			TableDraws: populationDrawCounts(r.options.Seed, it, i, r.options.Roots, roster)})
 		p.Next = append(p.Next, m.ID)
 	}
-	if r.options.HandChipRegret {
+	if r.options.jointHandRegret() {
 		if err := r.collectCohortChipRegrets(ctx, it, p, pool, roster); err != nil {
 			return nil, err
 		}
@@ -185,7 +189,7 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 	}
 	for i, c := range p.Candidates {
 		m := c.Member
-		teachers := fixedCohortTeachers(r.history, i, m.Advantage.Model, r.options.PopulationAveragePolicy)
+		teachers := r.options.cohortTeachers(r.history, i, m.Advantage.Model)
 		c.Teachers = describePopulationTeachers(teachers)
 		var err error
 		m.Strategy, m.StrategyRows, err = r.populationData(ctx, it, m, m.ID, "strategy", r.options.StrategyRoots,
@@ -198,11 +202,33 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 		if err != nil {
 			return nil, err
 		}
-		if err := r.populationShadowValueFrom(ctx, it, i, m, roster, memberValue(pool[i])); err != nil {
-			return nil, err
+		if r.options.MatchedHandLeaf == "" {
+			if err := r.populationShadowValueFrom(ctx, it, i, m, roster, memberValue(pool[i])); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if fixedMilestone(it) {
+	if r.options.MatchedHandLeaf != "" {
+		// A Value trained at g is used with Policy(g) in the next round.
+		// No fit may see an incomplete Policy roster.
+		currentRoster := make([]*wire.Model, len(p.Candidates))
+		for i, c := range p.Candidates {
+			currentRoster[i] = c.Member.Policy.GetModel()
+		}
+		for i, c := range p.Candidates {
+			if err := r.populationShadowValueFrom(ctx, it, i, c.Member, currentRoster, memberValue(pool[i])); err != nil {
+				return nil, err
+			}
+		}
+		if r.options.MonitorSampleRoots > 0 {
+			r.monitor.Stage(it, "monitor-holdout", "Отложенные решения и частоты действий", "", 0, nil)
+			b := neural.NewBatcher(ctx, auditBatchConfig(), r.hub.Infer)
+			probe := run{options: r.options, rules: r.rules, history: r.history, batcher: b}
+			probe.collectModelObservations(ctx, it, p, pool, roster)
+			b.Close()
+		}
+	}
+	if r.options.MatchedHandLeaf == "" && fixedMilestone(it) {
 		frozen := r.history[0].Population.Candidates
 		refs := make([]*wire.Model, len(frozen))
 		for i, c := range frozen {
@@ -214,6 +240,11 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 			if err != nil {
 				return nil, err
 			}
+		}
+	}
+	if r.options.MatchedArena != nil && fixedMilestone(it) {
+		if err := r.runMatchedArena(ctx, it, p); err != nil {
+			return nil, fmt.Errorf("independent matched arena: %w", err)
 		}
 	}
 	return p, nil
@@ -229,14 +260,17 @@ func fixedTaskArtifact(name, key, ext string) bool {
 func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string) error {
 	p := g.Population
 	if p == nil || !p.FixedCohort || p.Champion != "" || p.EliteIn != "" || len(p.Survivors) != 0 || len(p.Births) != 0 ||
-		(p.RegretInference != nil) != o.options.HandChipRegret || (p.RegretSeconds > 0) != o.options.HandChipRegret ||
+		(p.RegretInference != nil) != o.options.jointHandRegret() || (p.RegretSeconds > 0) != o.options.jointHandRegret() ||
 		len(p.Candidates) != o.options.PopulationSize || len(p.Next) != o.options.PopulationSize ||
 		g.Policy != nil || g.Advantage != nil || g.Value != nil || g.Promoted || g.Continuation != "rollout" ||
 		len(g.RegretShards) != 0 || len(g.StrategyShards) != 0 || len(g.Results) != 0 || len(g.DatasetStages) != 0 ||
 		g.Iteration != len(o.history)+1 {
 		return fmt.Errorf("fixed cohort must commit every triple without selection or split heads")
 	}
-	pool := fixedFounders(o.options.PopulationSize)
+	if !validMatchedArena(o.options, g.Iteration, p) {
+		return fmt.Errorf("invalid or missing independent matched arena receipt")
+	}
+	pool := o.options.cohortFounders()
 	if it := g.Iteration; it > 1 {
 		for i, c := range o.history[it-2].Population.Candidates {
 			pool[i] = c.Member
@@ -271,6 +305,16 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 	}
 	lineups := append(cfr.Baselines(), cfr.Lineup{Name: populationCrossplayName})
 	roster := populationPolicies(pool)
+	valueRoster := roster
+	if o.options.MatchedHandLeaf != "" {
+		valueRoster = make([]*wire.Model, len(p.Candidates))
+		for i, c := range p.Candidates {
+			if c == nil || c.Member == nil || c.Member.Policy.GetModel() == nil {
+				return fmt.Errorf("missing matched Value profile Policy")
+			}
+			valueRoster[i] = c.Member.Policy.GetModel()
+		}
+	}
 	for i, c := range p.Candidates {
 		if c == nil || c.Member == nil {
 			return fmt.Errorf("missing fixed cohort slot")
@@ -280,11 +324,10 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 			m.Origin != "fit" || !slices.Equal(m.Parents, []string{parent.ID}) || m.LabelTeacher != nil ||
 			len(c.TeacherVsParent) != 0 || len(c.Behavior) != 0 ||
 			!slices.Equal(c.TableDraws, populationDrawCounts(o.options.Seed, g.Iteration, i, o.options.Roots, roster)) ||
-			!slices.Equal(c.Teachers, describePopulationTeachers(fixedCohortTeachers(o.history, i,
-				m.Advantage.GetModel(), o.options.PopulationAveragePolicy))) {
+			!slices.Equal(c.Teachers, describePopulationTeachers(o.options.cohortTeachers(o.history, i, m.Advantage.GetModel()))) {
 			return fmt.Errorf("fixed cohort slot %d borrowed a teacher or changed its lineage", i)
 		}
-		if fixedMilestone(g.Iteration) {
+		if o.options.MatchedHandLeaf == "" && fixedMilestone(g.Iteration) {
 			if !validPopulationScores(c.Results, o.options.EvalSeeds, lineups) {
 				return fmt.Errorf("missing fixed cohort milestone measurements")
 			}
@@ -319,13 +362,14 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 			m.Stages[2].RegretHands != nil || m.Stages[2].LateCoverage != nil ||
 			m.Stages[1].FullRegret != nil || m.Stages[2].FullRegret != nil ||
 			m.Stages[1].ChipRegret != nil || m.Stages[2].ChipRegret != nil ||
+			m.Stages[1].MatchedHand != nil || m.Stages[2].MatchedHand != nil ||
 			m.Value == nil || m.Value.Validation.Tournaments != o.options.ValueValidationRoots {
 			return fmt.Errorf("invalid fixed cohort collection receipts")
 		}
-		if !m.Stages[0].validFixedRegret(o.options) {
+		if !m.Stages[0].validFixedRegret(o.options, g.Iteration) {
 			return fmt.Errorf("fixed cohort slot %d has an inconsistent regret traversal receipt", i)
 		}
-		profile, err := populationValueProfile(o.rules, m.Policy.GetModel(), roster)
+		profile, err := o.options.cohortValueProfile(o.rules, m.Policy.GetModel(), valueRoster)
 		if err != nil {
 			return err
 		}
@@ -343,7 +387,10 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 	return err
 }
 
-func (s DatasetStage) validFixedRegret(o Options) bool {
+func (s DatasetStage) validFixedRegret(o Options, it int) bool {
+	if (s.MatchedHand != nil) != (o.MatchedHandLeaf != "") {
+		return false
+	}
 	if o.FullTournamentRegret {
 		return s.RegretHands == nil && s.LateCoverage == nil && s.ChipRegret == nil && !s.CommonRolloutRNG &&
 			s.ContinuationLeaves == 0 && s.ParallelRollouts == 0 && s.FullRegret.Valid(s.Roots, s.Examples, s.Nodes) &&
@@ -351,6 +398,9 @@ func (s DatasetStage) validFixedRegret(o Options) bool {
 	}
 	hands, late := s.RegretHands, s.LateCoverage
 	if s.FullRegret != nil || !hands.valid(s.Roots, s.Examples) || (s.ChipRegret != nil) != o.HandChipRegret {
+		return false
+	}
+	if s.MatchedHand != nil && (s.CommonRolloutRNG || !s.MatchedHand.valid(o, it, s)) {
 		return false
 	}
 	if o.HandChipRegret && (s.ContinuationLeaves != 0 || s.ParallelRollouts != 0 || s.CommonRolloutRNG ||

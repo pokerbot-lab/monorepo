@@ -1,0 +1,102 @@
+{
+  "uid": "pokerlab-training",
+  "title": "PokerLab · обучение и действия",
+  "description": "Офлайн-метрики. Accuracy зависит от головы; действия — контрольные траектории, не ветки дерева.",
+  "tags": ["pokerlab", "offline"],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {"from": "now-1h", "to": "now"},
+  "templating": {
+    "list": [
+      {"name":"run","label":"Запуск","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-prom"},"query":"label_values(pokerlab_run_info, run)","refresh":2,"includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"arm","label":"Вариант","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-prom"},"query":"label_values(pokerlab_run_info{run=~\"${run:regex}\"}, arm)","refresh":2,"includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"origin","label":"Запись","type":"custom","query":"live,archive","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"line","label":"Линия","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-prom"},"query":"label_values(pokerlab_fit_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\"}, line)","refresh":2,"includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"head","label":"Сеть","type":"custom","query":"policy,advantage,value","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"format","label":"Формат","type":"custom","query":"3max,hu","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"street","label":"Улица","type":"custom","query":"preflop,flop,turn,river","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"actions","label":"Действия","type":"custom","query":"expected,sampled","current":{"text":"expected","value":"expected"}}
+    ]
+  },
+  "panels": [
+    {
+      "id":1,"type":"timeseries","title":"Loss фита",
+      "description":"Среднее с начала текущего фита. У голов разные функции потерь и шкалы.",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":0,"y":0,"w":12,"h":8},
+      "targets":[{"refId":"A","expr":"pokerlab_fit_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{run}} · {{line}} {{head}}"}]
+    },
+    {
+      "id":2,"type":"timeseries","title":"Accuracy на отложенных данных",
+      "description":"Policy: уникальное лучшее действие учителя. Advantage: лучшее действие по regret-метке без ничьих. Value: факт первого места. Это не win rate агента.",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":12,"y":0,"w":12,"h":8},
+      "fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1},"overrides":[]},
+      "targets":[{"refId":"A","expr":"pokerlab_accuracy{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{line}} · {{metric}}"}]
+    },
+    {
+      "id":3,"type":"timeseries","title":"Распределение действий",
+      "description":"Масса вероятности (expected) или число выбранных действий (sampled), делённые на число решений. При нескольких линиях доля взвешивается по числу решений. Check отделён от call; Value не выбирает действия.",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":0,"y":8,"w":17,"h":9},
+      "fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1},"overrides":[]},
+      "targets":[{"refId":"A","expr":"sum by(run,arm,run_source,head,action) (pokerlab_action_mass{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\",format=~\"${format:regex}\",street=~\"${street:regex}\",source=\"${actions}\"}) / on(run,arm,run_source,head) group_left sum by(run,arm,run_source,head) (pokerlab_action_decisions{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\",format=~\"${format:regex}\",street=~\"${street:regex}\",source=\"${actions}\"})","legendFormat":"{{run}} · {{head}} · {{action}}"}]
+    },
+    {
+      "id":4,"type":"timeseries","title":"Размер контрольной выборки",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":17,"y":8,"w":7,"h":9},
+      "targets":[
+        {"refId":"A","expr":"pokerlab_accuracy_eligible{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{line}} · N {{metric}}"},
+        {"refId":"B","expr":"sum by(run,arm,line,head,run_source) (pokerlab_action_decisions{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\",format=~\"${format:regex}\",street=~\"${street:regex}\",source=\"${actions}\"})","legendFormat":"{{line}} {{head}} · решений"}
+      ]
+    },
+    {
+      "id":5,"type":"timeseries","title":"Loss на отложенных данных",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":0,"y":17,"w":12,"h":8},
+      "targets":[{"refId":"A","expr":"pokerlab_validation_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{line}} · {{metric}}"}]
+    },
+    {
+      "id":6,"type":"timeseries","title":"Value · Brier и базовая доля фишек",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":12,"y":17,"w":12,"h":8},
+      "targets":[
+        {"refId":"A","expr":"pokerlab_value_brier{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}","legendFormat":"{{line}} Value"},
+        {"refId":"B","expr":"pokerlab_value_chip_baseline_brier{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}","legendFormat":"{{line}} baseline"}
+      ]
+    },
+    {
+      "id":7,"type":"table","title":"Value · прогноз и наблюдаемые победы по корзинам",
+      "description":"Учитываются только живые позиции. bin — нижняя граница интервала шириной 0,1.",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":0,"y":25,"w":14,"h":8},
+      "fieldConfig":{"defaults":{"custom":{"filterable":true}},"overrides":[]},
+      "targets":[{"refId":"A","instant":true,"range":false,"format":"table","expr":"{__name__=~\"pokerlab_value_probability_(mean|win_rate|seats)\",run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}"}]
+    },
+    {
+      "id":8,"type":"timeseries","title":"Батчинг / узлы в секунду",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":14,"y":25,"w":10,"h":8},
+      "targets":[
+        {"refId":"A","expr":"pokerlab_traversal_nodes_per_second{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\"}","legendFormat":"{{run}} · узлов/с"},
+        {"refId":"B","expr":"pokerlab_inference_mean_batch{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\"}","legendFormat":"{{run}} · средний батч"}
+      ]
+    },
+    {
+      "id":9,"type":"timeseries","title":"Пик GPU при фите",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":0,"y":33,"w":12,"h":7},
+      "fieldConfig":{"defaults":{"unit":"bytes"},"overrides":[]},
+      "targets":[{"refId":"A","expr":"pokerlab_fit_peak_gpu_bytes{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{line}} {{head}}"}]
+    },
+    {
+      "id":10,"type":"stat","title":"Доступность API",
+      "description":"Live может быть выключен до старта обучения. Архивный API не выполняет fit.",
+      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
+      "gridPos":{"x":12,"y":33,"w":12,"h":7},
+      "targets":[{"refId":"A","expr":"up{job=~\"pokerlab-live|pokerlab-archive\"}","legendFormat":"{{job}}"}]
+    }
+  ]
+}

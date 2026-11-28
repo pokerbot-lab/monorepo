@@ -172,6 +172,11 @@ message TraverseJob {
   int32 full_regret_max_hands = 15; // Both guards zero preserves the original serial experiment.
   int32 full_regret_max_actions = 16;
   bool hand_chip_regret = 17; // Expand through settlement of one sampled hand; reward is final chip share.
+  string matched_hand_leaf = 18; // Empty = legacy; chip, rollout, or value.
+  repeated string matched_policy_roster = 19; // Ordered frozen Policy IDs; empty in G1.
+  string matched_hero_policy_id = 20;
+  string matched_value_model_id = 21; // C only, starting in G2.
+  bool matched_warm_start = 22; // G1 of a warm rollout fork, never a uniform founder.
 }
 message TraverseExample {
   bytes observation = 1;
@@ -208,6 +213,17 @@ message TraverseCounts {
   bool common_rollout_rng = 11; // Echo only from a traversal that applied the recipe.
   FullRegretCounts full_regret = 12; // Only for completed full tournament trees.
   ChipRegretCounts chip_regret = 13;
+  MatchedHandCounts matched_hand = 14;
+}
+message MatchedHandCounts {
+  string leaf = 1;
+  uint64 settled_leaves = 2;
+  uint64 aborted_roots = 3;
+  uint64 rollout_leaves = 4;
+  uint64 rollout_nodes = 5;
+  uint64 value_leaves = 6;
+  uint64 exact_leaves = 7;
+  uint64 chip_leaves = 8;
 }
 message ChipRegretCounts {
   uint64 settled_leaves = 1;

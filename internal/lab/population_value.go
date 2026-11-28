@@ -37,7 +37,7 @@ func (r *run) populationShadowValueFrom(ctx context.Context, it, slot int, m *Po
 		return nil
 	}
 	start := time.Now()
-	profile, err := populationValueProfile(r.rules, m.Policy.Model, roster)
+	profile, err := r.options.cohortValueProfile(r.rules, m.Policy.Model, roster)
 	if err != nil {
 		return err
 	}

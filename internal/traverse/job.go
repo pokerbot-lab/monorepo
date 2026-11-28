@@ -112,6 +112,10 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 		continuation != nil || usesTrainingOpponents(j)) {
 		return nil, fmt.Errorf("hand Chip EV requires a scheduled hand without a continuation")
 	}
+	matched, err := bindMatchedHand(j, rules, models, agents, predictor)
+	if err != nil {
+		return nil, err
+	}
 	limits := cfr.FullRegretLimits{Hands: int(j.FullRegretMaxHands), Actions: int(j.FullRegretMaxActions)}
 	guarded := guardedFullRegret(j)
 	if guarded && (!j.FullTournamentRegret || !limits.Valid()) {
@@ -122,6 +126,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	rollouts := cfr.NewRolloutPool(rolloutWorkersFor(j, rolloutWorkers))
 	var full cfr.FullRegretStats   // Full trees stream serially within a shard.
 	var chip wire.ChipRegretCounts // One hand root per shard at a time.
+	matchedCounts := &wire.MatchedHandCounts{Leaf: j.GetMatchedHandLeaf()}
 	rootWork := func(ctx context.Context, i int, emit func(cfr.Example) error) error {
 		root := j.Roots[i]
 		if err := ctx.Err(); err != nil {
@@ -187,7 +192,32 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 				record := func(e cfr.Example) error { rows++; return emit(e) }
 				schedule := cfr.RegretSchedule{Wide: true, LateMode: late, CommonRolloutRNG: j.CommonRolloutRng}
 				var result cfr.RootEstimate
-				if j.HandChipRegret {
+				if j.GetMatchedHandLeaf() != "" {
+					var tail cfr.Counters
+					leaf, bindErr := matched.evaluator(root, j, &tail, agents, models)
+					if bindErr != nil {
+						return bindErr
+					}
+					target := cfr.MatchedHandTarget(root.Seed, seat)
+					result, err = cfr.HandRegretRoot(ctx, rules, root.Seed, seat, it, target, table, leaf, handFork, &c, record)
+					if errors.Is(err, cfr.ErrFullRegretDepth) {
+						matchedCounts.AbortedRoots++
+						err = nil
+					} else if err == nil {
+						matchedCounts.SettledLeaves += result.SettledHands
+						switch {
+						case leaf == nil:
+							matchedCounts.ChipLeaves += result.SettledHands
+						case j.MatchedHandLeaf == cfr.MatchedRollout:
+							matchedCounts.RolloutLeaves += tail.Cuts.Load()
+							matchedCounts.RolloutNodes += tail.Nodes.Load()
+							matchedCounts.ExactLeaves += result.SettledHands - tail.Cuts.Load()
+						default:
+							matchedCounts.ValueLeaves += tail.Cuts.Load()
+							matchedCounts.ExactLeaves += result.SettledHands - tail.Cuts.Load()
+						}
+					}
+				} else if j.HandChipRegret {
 					result, err = cfr.HandChipRegretRoot(ctx, rules, root.Seed, seat, it, table, late, handFork, &c, record)
 					if errors.Is(err, cfr.ErrFullRegretDepth) {
 						chip.AbortedRoots++
@@ -242,7 +272,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 		return nil
 	}
 	rootWorkers := rootWorkersFor(j, workers)
-	if j.FullTournamentRegret || j.HandChipRegret {
+	if j.FullTournamentRegret || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
 		rootWorkers = 1 // Parallelism in this shard is used by the top branches.
 	}
 	if err := orderedRoots(ctx, len(j.Roots), rootWorkers, rootWork, emit); err != nil {
@@ -275,7 +305,13 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	if j.HandChipRegret {
 		out.ChipRegret = &chip
 	}
+	if j.GetMatchedHandLeaf() != "" {
+		out.MatchedHand = matchedCounts
+	}
 	if err := CheckChipRegretReceipt(j.HandChipRegret, out); err != nil {
+		return nil, err
+	}
+	if err := CheckMatchedHandReceipt(j, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -332,14 +368,14 @@ func usesTrainingOpponents(j *wire.TraverseJob) bool {
 }
 
 func rolloutWorkersFor(j *wire.TraverseJob, workers int) int {
-	if j.Kind != "regret" || j.ValueModelId != "" || j.FullTournamentRegret || j.HandChipRegret {
+	if j.Kind != "regret" || j.ValueModelId != "" || j.FullTournamentRegret || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
 		return 0
 	}
 	return workers
 }
 
 func rootWorkersFor(j *wire.TraverseJob, workers int) int {
-	if guardedFullRegret(j) || j.HandChipRegret {
+	if guardedFullRegret(j) || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
 		return min(poker.ActionCount, workers)
 	}
 	if j.FullTournamentRegret {

@@ -56,6 +56,8 @@ type PopulationBirth struct {
 }
 
 type PopulationReport struct {
+	MatchedArena    *MatchedArenaReport    `json:"matched_arena,omitempty"`
+	Monitoring      []ModelObservation     `json:"monitoring,omitempty"`
 	RegretInference *neural.Workload       `json:"joint_regret_inference,omitempty"`
 	RegretSeconds   float64                `json:"joint_regret_seconds,omitempty"`
 	Input           []string               `json:"input_slots"`
@@ -74,11 +76,17 @@ func (o Options) guardedFullRegret() bool {
 	return o.FullRegretMaxHands != 0 || o.FullRegretMaxActions != 0
 }
 
-func (o Options) boundedRegretReplay() bool { return o.guardedFullRegret() || o.HandChipRegret }
+func (o Options) boundedRegretReplay() bool { return o.guardedFullRegret() || o.jointHandRegret() }
+
+func (o Options) jointHandRegret() bool { return o.HandChipRegret || o.MatchedHandLeaf != "" }
 
 // CLI defaults apply only to new runs. Persisted options on resume always
 // describe the original mode, including unguarded v10 full-tree experiments.
 func (o *Options) ApplyNewFixedCohortDefaults(explicit map[string]bool) {
+	if o.MatchedHandLeaf != "" {
+		o.applyMatchedHandDefaults(explicit)
+		return
+	}
 	if !o.PopulationFixedLines {
 		return
 	}
@@ -120,6 +128,9 @@ func (o *Options) ApplyNewFixedCohortDefaults(explicit map[string]bool) {
 }
 
 func (o Options) validatePopulation() error {
+	if err := o.validateMatchedHand(); err != nil {
+		return err
+	}
 	if o.HandChipRegret && (!o.PopulationFixedLines || o.FullTournamentRegret || o.guardedFullRegret() ||
 		o.CommonRolloutRNG || o.PopulationReplay != terminalReplayWindow || o.DatasetMiB <= 0) {
 		return fmt.Errorf("hand Chip EV requires fixed lines, two replay generations and a positive dataset budget, without tournament continuations")

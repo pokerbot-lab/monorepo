@@ -16,7 +16,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const Version = "pokerlab-traverser-v12"
+const Version = "pokerlab-traverser-v14"
+const matchedHandVersion = "pokerlab-traverser-v13"
+const handChipVersion = "pokerlab-traverser-v12"
 const guardedFullVersion = "pokerlab-traverser-v11"
 const fullTournamentVersion = "pokerlab-traverser-v10"
 const commonRolloutVersion = "pokerlab-traverser-v9"
@@ -104,7 +106,11 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 		return stream.Context().Err()
 	}
 	s.leases.Add(1)
-	if l.job.GetHandChipRegret() && protocol < 12 {
+	if l.job.GetMatchedWarmStart() && protocol < 14 {
+		err = fmt.Errorf("warm matched hand regret requires a v14 traverser; update the worker")
+	} else if l.job.GetMatchedHandLeaf() != "" && protocol < 13 {
+		err = fmt.Errorf("matched hand regret requires a v13 traverser; update the worker")
+	} else if l.job.GetHandChipRegret() && protocol < 12 {
 		err = fmt.Errorf("hand Chip EV requires a v12 traverser; update the worker")
 	} else if guardedFullRegret(l.job) && protocol < 11 {
 		err = fmt.Errorf("guarded full tournament regret requires a v11 traverser; update the worker")
@@ -138,7 +144,7 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 func protocolLevel(version string) int {
 	for i, known := range [...]string{legacyVersion, parallelRootVersion, parallelRolloutVersion,
 		trainingOpponentVersion, soloLabelVersion, wideRegretVersion, exactClockVersion, lateRegretVersion, commonRolloutVersion,
-		fullTournamentVersion, guardedFullVersion, Version} {
+		fullTournamentVersion, guardedFullVersion, handChipVersion, matchedHandVersion, Version} {
 		if version == known {
 			return i + 1
 		}
@@ -324,6 +330,9 @@ func (s *Server) Run(ctx context.Context, job *wire.TraverseJob, models map[stri
 					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
 				}
 				if err := CheckChipRegretReceipt(job.GetHandChipRegret(), u.stats); err != nil {
+					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
+				}
+				if err := CheckMatchedHandReceipt(job, u.stats); err != nil {
 					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
 				}
 				if !guardedFullRegret(job) && u.stats.GetFullRegret().GetAbortedRoots() != 0 {

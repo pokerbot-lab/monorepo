@@ -47,6 +47,7 @@ type FixedReplayLine struct {
 	LateCoverage      *LateRegretStats     `json:"targeted_late_regret_coverage,omitempty"`
 	FullRegret        *cfr.FullRegretStats `json:"full_tournament_regret,omitempty"`
 	ChipRegret        *ChipRegretStats     `json:"hand_chip_regret,omitempty"`
+	MatchedHand       *MatchedHandStats    `json:"matched_hand_regret,omitempty"`
 	Retired           bool                 `json:"retired_by_replay_window,omitempty"`
 	ObservationSample int                  `json:"ordered_observation_sample_rows,omitempty"`
 	UniqueSample      int                  `json:"unique_observations_in_sample,omitempty"`
@@ -101,7 +102,7 @@ func AuditFixedReplay(ctx context.Context, runID string, through int) (FixedRepl
 			line := FixedReplayLine{Line: m.Lineage, Advantage: m.Advantage.Model.Id,
 				Scanned: m.Advantage.Seen, Reservoir: m.Advantage.Examples, HandStats: m.Stages[0].RegretHands,
 				LateCoverage: m.Stages[0].LateCoverage, FullRegret: m.Stages[0].FullRegret,
-				ChipRegret: m.Stages[0].ChipRegret, Arena: c.Results}
+				ChipRegret: m.Stages[0].ChipRegret, MatchedHand: m.Stages[0].MatchedHand, Arena: c.Results}
 			if setup.options.ExpireRegretPayloads && g.Iteration <= setup.committed-terminalReplayWindow {
 				line.Retired = true
 				p.Members = append(p.Members, line)
@@ -142,6 +143,12 @@ func AuditFixedReplay(ctx context.Context, runID string, through int) (FixedRepl
 					return out, fmt.Errorf("%s: hand settlements do not match all legal branches in replay", m.ID)
 				}
 			}
+			if line.MatchedHand != nil {
+				r := line.HandStats.Reached
+				if line.MatchedHand.Settled != r[0]+r[1]+r[2]+line.additionalLeaves {
+					return out, fmt.Errorf("%s: matched settlements do not match all legal branches in replay", m.ID)
+				}
+			}
 			for i, band := range line.ByHandBand {
 				if band.Rows != want[i] {
 					return out, fmt.Errorf("%s: fresh regret band %d does not match the traversal receipt", m.ID, i)
@@ -178,6 +185,9 @@ func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, 
 	}
 	if !setup.options.PopulationFixedLines || setup.options.ArtifactBucket == "" || source.Version != recoveryVersionFor(setup.options) {
 		return setup, fmt.Errorf("source is not a durable fixed cohort")
+	}
+	if err := setup.options.validatePinnedWarmStart(); err != nil {
+		return setup, err
 	}
 	if setup.rules.ExactBlindClock != setup.options.ExactBlindClock {
 		return setup, fmt.Errorf("source clock schema does not match the run options")
@@ -264,7 +274,7 @@ func (l *FixedReplayLine) observe(row cfr.Example, iteration int, rules poker.Ru
 	_, gap := probeBest([poker.ActionCount]float32(row.Target), uint8(obs.Legal))
 	band, mode := cfr.RegretHandBand(int(obs.Globals[2])), obs.Globals[1]-2
 	l.maxHand = max(l.maxHand, uint64(obs.Globals[2]))
-	if l.FullRegret != nil || l.ChipRegret != nil {
+	if l.FullRegret != nil || l.ChipRegret != nil || l.MatchedHand != nil {
 		// Opponents contribute exactly one edge. Every focal decision
 		// contributes one additional leaf per legal action past the first.
 		l.additionalLeaves += uint64(bits.OnesCount32(obs.Legal) - 1)
