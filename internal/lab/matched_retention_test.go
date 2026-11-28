@@ -63,7 +63,7 @@ func TestMatchedProductionDefaultsAndDistinctRecoveryModes(t *testing.T) {
 	o := Options{ArtifactBucket: "fixture", DatasetMiB: 2048}
 	o.ApplyChipEVDefaults(nil)
 	if err := o.validateMatchedHand(); err != nil || !o.MatchedWarmup || o.Iterations != 8 ||
-		!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 2048 || o.StrategyRoots != 0 ||
+		!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 8192 || o.StrategyRoots != 0 ||
 		o.Width != 256 || o.Blocks != 5 || o.Steps != 12288 || o.TrainBatch != 128 {
 		t.Fatalf("unexpected production defaults: %+v / %v", o, err)
 	}

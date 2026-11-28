@@ -13,6 +13,9 @@ const retainedCohortWeights = 3
 // DirectAdvantageBatch is the minibatch size of new one-network runs.
 const DirectAdvantageBatch = 128
 
+// DirectAdvantageRoots is the default traversal attempts per line and generation.
+const DirectAdvantageRoots = 8192
+
 type MatchedHandStats struct {
 	Leaf    string `json:"leaf"`
 	Settled uint64 `json:"settled_leaves"`
@@ -85,6 +88,9 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.applyMatchedHandDefaults(explicit)
 	o.DirectAdvantage = true
 	o.StrategyRoots = 0
+	if !explicit["roots"] {
+		o.Roots = DirectAdvantageRoots
+	}
 	if !explicit["train-batch"] {
 		o.TrainBatch = DirectAdvantageBatch
 	}

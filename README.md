@@ -24,7 +24,7 @@ bin/pokerlab run --from-scratch --device cpu --iterations 1 --roots 64 \
   --width 32 --blocks 1 --steps 8 --optimizer-checkpoint-every 4 --monitor-sample-roots 0
 ```
 
-Обычный `bin/pokerlab run --device cuda --python .venv-cuda/bin/python` продолжает A/G9 и обучает G10 с batch 128. `--iterations` задаёт абсолютный номер последнего поколения. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
+Обычный `bin/pokerlab run --device cuda --python .venv-cuda/bin/python` продолжает A/G9 и обучает G10 с batch 128 и 8192 попытками regret-траверса на линию. `--iterations` задаёт абсолютный номер последнего поколения. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
 
 По умолчанию `run` запускает отдельный Go-траверсер и Python-воркер. Можно использовать `--traverser inline` для проверки или `--traverser attach` с отдельной командой `pokerlab traverser` из той же сборки (для прямой `Advantage` нужен протокол v16). Незащищённый gRPC доступен только на loopback; внешним воркерам нужен mTLS. Воркеры получают подписанные ссылки, без учётных данных хранилища.
 

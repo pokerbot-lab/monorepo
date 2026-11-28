@@ -106,7 +106,7 @@ func run(ctx context.Context, args []string) error {
 	f.StringVar(&opt.Traverser, "traverser", "process", "dataset traverser: process, attach or inline")
 	f.IntVar(&opt.ShardRetries, "shard-retries", 2, "retries for a disconnected traversal lease")
 	f.IntVar(&opt.Iterations, "iterations", 1, "final absolute generation (includes the parent generation number)")
-	f.IntVar(&opt.Roots, "roots", 128, "sampled regret roots per iteration")
+	f.IntVar(&opt.Roots, "roots", lab.DirectAdvantageRoots, "regret traversal attempts per line per generation")
 	f.IntVar(&opt.TeacherGateSeeds, "teacher-gate-seeds", 0, "independent paired seed blocks for testing new teacher mixtures against the incumbent; zero disables")
 	f.BoolVar(&opt.TeacherGatePrior, "teacher-gate-prior", false, "from generation 2, compare the proposed mixture to the prior mixture even without an incumbent")
 	f.IntVar(&opt.BatchProfileRoots, "batch-profile-roots", 0, "record this many final holdout tournaments for a fixed inference replay")
