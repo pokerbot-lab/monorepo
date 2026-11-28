@@ -28,7 +28,6 @@ let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
 let trendHand = "all", trendStreet = "total";
-let redrawCoverage, coverageResizeFrame;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -263,14 +262,27 @@ function coverageHue(n, peak) {
   return peak > 0 ? 120 * Math.log1p(n) / Math.log1p(peak) : 0;
 }
 
+function coverageDelta(n, attempts, old, previousAttempts) {
+  return 100 * (n * previousAttempts - old * attempts) / (attempts * previousAttempts);
+}
+
+function coverageDeltaColor(pp, peak) {
+  if (!pp || !peak) return "";
+  const strength = Math.log1p(100 * Math.abs(pp)) / Math.log1p(100 * peak);
+  return `hsl(${pp > 0 ? 120 : 0} 69% 25% / ${strength})`;
+}
+
 function coverageCell(n, report, old, previous, peak) {
   const cell = el("span", undefined, "coverage-cell");
   cell.append(el("strong", int(n)), el("small", fmtShare(n, report.total.attempts), "coverage-share"));
-  if (peak !== undefined) cell.style.setProperty("--coverage-heat", `hsl(${coverageHue(n, peak)} 69% 25%)`);
   if (previous) {
-    const pp = 100 * (n / report.total.attempts - old / previous.total.attempts);
+    const pp = coverageDelta(n, report.total.attempts, old, previous.total.attempts);
+    const color = peak === undefined ? "" : coverageDeltaColor(pp, peak);
+    if (color) cell.style.setProperty("--coverage-heat", color);
     cell.append(el("small", `Δ ${plus(n - old)}`, "coverage-change"),
       el("small", `${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change"));
+  } else if (peak !== undefined) {
+    cell.style.setProperty("--coverage-heat", `hsl(${coverageHue(n, peak)} 69% 25%)`);
   }
   return cell;
 }
@@ -286,43 +298,41 @@ function wholeCoverage(report) {
   return { decision_trees: report?.total.decision_trees || 0, street_trees };
 }
 
-function coverageColumns(lastHand, width, comparing) {
-  const gutter = width < 420 ? 140 : 180;
-  const columns = Math.max(1, Math.floor((width - gutter) / (comparing ? 90 : 67)));
-  return Math.ceil(lastHand / Math.max(1, Math.ceil(lastHand / columns)));
-}
-
-function coverageTables(report, previous, lastHand, width) {
+function coverageTable(report, previous, lastHand) {
   const now = new Map(report.hands.map(h => [h.hand, h]));
   const before = new Map((previous?.hands || []).map(h => [h.hand, h]));
-  const nowTotal = coverageValues(wholeCoverage(report));
-  const oldTotal = coverageValues(wholeCoverage(previous));
-  const peak = Math.max(0, ...report.hands.flatMap(h => h.street_trees));
-  const span = coverageColumns(lastHand, width, Boolean(previous));
+  const hands = Array.from({length: lastHand}, (_, i) => i + 1);
+  const peak = Math.max(0, ...hands.flatMap(h => coverageValues(now.get(h)).slice(1, -1).map((n, i) =>
+    previous ? Math.abs(coverageDelta(n, report.total.attempts, before.get(h)?.street_trees[i] || 0,
+      previous.total.attempts)) : n)));
   const legend = el("div", undefined, "coverage-legend");
-  legend.append(el("small", "0 · меньше"), el("span", undefined, "coverage-scale"),
-    el("small", `${int(peak)} · больше`));
-  const blocks = [legend];
-  for (let start = 1; start <= lastHand; start += span) {
-    const end = Math.min(lastHand, start + span - 1);
-    const hands = Array.from({length: end - start + 1}, (_, i) => start + i);
-    const headers = hands.map(h => {
-      const name = el("span", `№${h}`);
-      name.append(el("small", `${int(now.get(h)?.attempts || 0)} поп.`, "coverage-change"));
-      return name;
-    });
-    const rows = [...coverageStreets, "Всего"].map((name, i) => [
-      name, ...hands.map(h => coverageCell(coverageValues(now.get(h))[i + 1], report,
-        coverageValues(before.get(h))[i + 1], previous, i < coverageStreets.length ? peak : undefined)),
-      coverageCell(nowTotal[i + 1], report, oldTotal[i + 1], previous),
-    ]);
-    const total = el("span", "Всего");
-    total.append(el("small", "все раздачи", "coverage-change"));
-    const grid = table(["Улица", ...headers, total], rows);
-    grid.classList.add("coverage-table");
-    blocks.push(el("h3", start === end ? `Раздача №${start}` : `Раздачи №${start}–№${end}`), grid);
+  if (previous) {
+    if (peak) {
+      legend.append(el("small", `−${num(peak, 3)} п.п. · снижение`),
+        el("span", undefined, "coverage-scale coverage-delta-scale"),
+        el("small", `+${num(peak, 3)} п.п. · рост`));
+    } else {
+      legend.append(el("small", "Доли совпали — все ячейки нейтральные."));
+    }
+  } else {
+    legend.append(el("small", "0 · меньше"), el("span", undefined, "coverage-scale"),
+      el("small", `${int(peak)} · больше`));
   }
-  return blocks;
+  const row = (label, attempts, current, old, shade) => {
+    const name = el("span", label);
+    name.append(el("small", `${int(attempts)} поп.`, "coverage-change"));
+    const baseline = coverageValues(old);
+    return [name, ...coverageValues(current).slice(1).map((n, i) =>
+      coverageCell(n, report, baseline[i + 1], previous, shade && i < 4 ? peak : undefined)),
+    ];
+  };
+  const rows = hands.map(h => row(`№${h}`, now.get(h)?.attempts || 0, now.get(h), before.get(h), true));
+  rows.push(row("Всего", report.total.attempts, wholeCoverage(report), wholeCoverage(previous), false));
+  const grid = table(["Раздача", ...coverageStreets, "Всего"], rows);
+  grid.classList.add("coverage-table");
+  const matrix = el("div");
+  matrix.append(legend, grid);
+  return matrix;
 }
 
 function networkCoverage(report, line) {
@@ -385,7 +395,6 @@ function coverageTrend(series, lastHand) {
 }
 
 function traversal() {
-  redrawCoverage = undefined;
   const counters = el("div");
   counters.id = "traversal-live";
   counters.append(traversalCounters(latest));
@@ -453,18 +462,18 @@ function traversal() {
   }
   const t = current.total;
   const comparison = compareTraversal ? prev : undefined;
-  // Include zero columns between targeted hand numbers and use the same
+  // Include zero rows between targeted hand numbers and use the same
   // target range for every line of this generation.
   const lastHand = Math.max(0, ...report.hands.map(h => h.hand), ...(comparison?.hands || []).map(h => h.hand));
   const trendLastHand = Math.max(lastHand, ...series.flatMap(r => r.hands.map(h => h.hand)));
   results.append(cards([["Попытки", int(t.attempts)], ["Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
     ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
-  const matrix = el("div", undefined, "coverage-matrix");
-  results.append(note("В ячейках — деревья с решением героя и доля от попыток выбранной сети. Цвет по единой логарифмической шкале от 0 до максимума этой матрицы; итоги не окрашены. Справа в каждом блоке — итог по всем раздачам."), matrix);
+  results.append(note(comparison
+    ? `Цвет показывает изменение доли относительно G${comparison.generation} в процентных пунктах. Снижение — красным, рост — зелёным, без изменений — нейтрально. Итоги не окрашены.`
+    : "В ячейках — деревья с решением героя и доля от попыток выбранной сети. Цвет по единой логарифмической шкале от 0 до максимума; итоги не окрашены."),
+    coverageTable(current, comparison, lastHand));
   content.replaceChildren(live, results, coverageTrend(series, trendLastHand));
-  redrawCoverage = () => matrix.replaceChildren(...coverageTables(current, comparison, lastHand, matrix.clientWidth));
-  redrawCoverage();
 }
 
 function arena() {
@@ -615,13 +624,6 @@ for (const tab of tabs) {
   });
 }
 window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (tabNames.has(t)) activate(t, false); });
-window.addEventListener("resize", () => {
-  if (active !== "traversal" || coverageResizeFrame) return;
-  coverageResizeFrame = requestAnimationFrame(() => {
-    coverageResizeFrame = undefined;
-    if (active === "traversal") redrawCoverage?.();
-  });
-});
 document.addEventListener("fullscreenchange", () => {
   const full = $("coverage-fullscreen");
   if (full) full.textContent = document.fullscreenElement ? "Выйти из полноэкранного режима" : "На весь экран";
