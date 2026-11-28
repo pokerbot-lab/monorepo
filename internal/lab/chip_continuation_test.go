@@ -10,10 +10,11 @@ import (
 	"pokerlab/internal/wire"
 )
 
-func TestChipContinuationUsesOnlyCurrentTeacher(t *testing.T) {
+func TestChipContinuationDefaultsToDirectPlay(t *testing.T) {
 	o := Options{ChipParent: &ChipParent{Run: "run-123", Generation: 8}, PopulationAveragePolicy: true}
 	o.ApplyChipEVDefaults(nil)
-	if o.Iterations != 9 || o.PopulationAveragePolicy || o.Steps != 12288 || o.baseGeneration() != 8 {
+	if o.Iterations != 9 || !o.DirectAdvantage || o.PopulationAveragePolicy || o.StrategyRoots != 0 ||
+		o.Steps != 12288 || o.baseGeneration() != 8 {
 		t.Fatalf("wrong continuation defaults: %+v", o)
 	}
 	old := &wire.Model{Id: "previous", Head: "advantage"}
@@ -22,21 +23,12 @@ func TestChipContinuationUsesOnlyCurrentTeacher(t *testing.T) {
 		{Member: &PopulationMember{Advantage: &wire.Trained{Model: old}}},
 	}}}}
 	teachers := o.cohortTeachers(past, 0, current)
-	if len(teachers) != 1 || teachers[0].model != current || teachers[0].weight != 1 {
-		t.Fatalf("included historical teacher: %+v", teachers)
+	if len(teachers) != 0 {
+		t.Fatalf("included a distillation teacher: %+v", teachers)
 	}
-	r := run{options: o}
-	roster := []*wire.Model{{Id: "frozen-opponent", Head: "policy", ExactBlindClock: true}}
-	job, _ := r.populationPlan(10, 0, 852, nil, roster, teachers).job("draft", "strategy", nil, 10, 0, 8)
-	if len(job.GetTeachers()) != 1 || job.Teachers[0].ModelId != current.Id || job.Teachers[0].Weight != 1 {
-		t.Fatalf("teacher changed in the traversal descriptor: %v", job.GetTeachers())
-	}
-	for _, root := range job.Roots {
-		for seat, id := range root.ModelIds {
-			if int(root.Seat) != seat && id != roster[0].Id {
-				t.Fatal("distillation teacher changed an opponent's policy")
-			}
-		}
+	m := &PopulationMember{Advantage: &wire.Trained{Model: current}}
+	if populationPolicies([]*PopulationMember{m})[0] != current {
+		t.Fatal("direct gameplay must use the exact Advantage checkpoint")
 	}
 }
 
@@ -44,6 +36,7 @@ func TestChipContinuationRejectsUnapprovedSourceOrPins(t *testing.T) {
 	o := Options{ChipParent: &ChipParent{Run: "run-123", Generation: 8}, ArtifactBucket: "fixture"}
 	o.ApplyChipEVDefaults(nil)
 	source := runSetup{options: o, state: "complete", committed: 8}
+	source.options.DirectAdvantage, source.options.PolicyWidth = false, 128
 	source.options.Iterations = 8
 	source.options.ChipParent = nil
 	if err := compatibleChipParent(o, poker.Rules{}, source); err != nil {
@@ -73,19 +66,27 @@ func TestChipContinuationRejectsUnapprovedSourceOrPins(t *testing.T) {
 			return a
 		}
 		o.ChipParent.Lines = append(o.ChipParent.Lines, ChipParentLine{
-			Advantage: artifact("-advantage-0008-a0001.pt", 1), Policy: artifact("-policy-0008-a0001.pt", 2),
-			Regret: []ledger.Artifact{artifact("-regret-0008-00000-a0001.parquet", 3)}, Rows: 256,
+			Advantage: artifact("-advantage-0008-a0001.pt", 1),
+			Regret:    []ledger.Artifact{artifact("-regret-0008-00000-a0001.parquet", 3)}, Rows: 256,
 		})
 	}
 	if err := o.validatePinnedChipParent("run-456", known); err != nil {
 		t.Fatal(err)
 	}
-	swap := o.ChipParent.Lines[0].Policy
-	o.ChipParent.Lines[0].Policy = o.ChipParent.Lines[1].Policy
+	if len(o.ChipParent.artifacts()) != 10 {
+		t.Fatal("the continuation should only copy Advantage and regret")
+	}
+	swap := o.ChipParent.Lines[0].Advantage
+	o.ChipParent.Lines[0].Advantage = o.ChipParent.Lines[1].Advantage
 	if err := o.validatePinnedChipParent("run-456", known); err == nil {
 		t.Fatal("accepted another line's parent")
 	}
+	o.ChipParent.Lines[0].Advantage = swap
 	o.ChipParent.Lines[0].Policy = swap
+	if err := o.validatePinnedChipParent("run-456", known); err == nil {
+		t.Fatal("accepted a second head in a direct continuation")
+	}
+	o.ChipParent.Lines[0].Policy = ledger.Artifact{}
 	delete(known, o.ChipParent.Lines[4].Regret[0].Name)
 	if err := o.validatePinnedChipParent("run-456", known); err == nil {
 		t.Fatal("accepted replay without a committed receipt")

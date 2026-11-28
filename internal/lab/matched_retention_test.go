@@ -63,12 +63,14 @@ func TestMatchedProductionDefaultsAndDistinctRecoveryModes(t *testing.T) {
 	o := Options{ArtifactBucket: "fixture", TrainBatch: 64, DatasetMiB: 2048}
 	o.ApplyChipEVDefaults(nil)
 	if err := o.validateMatchedHand(); err != nil || !o.MatchedWarmup || o.Iterations != 8 ||
-		o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 2048 || o.StrategyRoots != 8192 ||
+		!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 2048 || o.StrategyRoots != 0 ||
 		o.Width != 256 || o.Blocks != 5 || o.Steps != 12288 {
 		t.Fatalf("unexpected production defaults: %+v / %v", o, err)
 	}
-	if recoveryVersionFor(o) == storedRecoveryVersion(o, true) {
-		t.Fatal("the archived three-head run must not be resumable")
+	legacy := o
+	legacy.DirectAdvantage, legacy.StrategyRoots = false, 8192
+	if recoveryVersionFor(o) == recoveryVersionFor(legacy) || recoveryVersionFor(legacy) == storedRecoveryVersion(legacy, true) {
+		t.Fatal("direct, two-head and archived Chip EV recipes must have distinct fingerprints")
 	}
 	for _, leaf := range []string{"rollout", "value"} {
 		removed := o

@@ -132,10 +132,11 @@ func (r *run) runMatchedArena(ctx context.Context, it int, pop *PopulationReport
 	r.monitor.Stage(it, "matched-arena", "Независимая арена · парные блоки", "seed blocks", len(pop.Candidates)*len(lineups)*report.Blocks, counts)
 	for _, c := range pop.Candidates {
 		m := c.Member
-		line := MatchedArenaLine{Lineage: m.Lineage, Policy: m.Policy.GetModel().GetId()}
+		model := m.playModel()
+		line := MatchedArenaLine{Lineage: m.Lineage, Policy: model.GetId()}
 		for _, lineup := range lineups {
 			rows, err := cfr.ArenaOutcomes(ctx, r.rules, report.Seed, report.Blocks, a.Workers, counts,
-				cfr.Network(b, m.Policy.GetModel()), lineup)
+				cfr.Network(b, model), lineup)
 			if err != nil {
 				return err
 			}
@@ -167,7 +168,7 @@ func validMatchedArena(o Options, it int, pop *PopulationReport) bool {
 	for i, got := range report.Lines {
 		c := pop.Candidates[i]
 		if c == nil || c.Member == nil || got.Lineage != c.Member.Lineage ||
-			got.Policy != c.Member.Policy.GetModel().GetId() || len(got.Lineups) != len(lineups) {
+			got.Policy != c.Member.playModel().GetId() || len(got.Lineups) != len(lineups) {
 			return false
 		}
 		for j, l := range got.Lineups {

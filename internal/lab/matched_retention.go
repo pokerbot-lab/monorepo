@@ -50,14 +50,16 @@ func matchedRetirementPlan(history []Generation, nameOf func(string) string) (ma
 			if g.Iteration > last-retainedCohortWeights {
 				continue
 			}
-			for _, head := range []struct {
-				kind string
-				ref  string
-			}{{"advantage", m.Advantage.GetModel().GetPath()}, {"policy", m.Policy.GetModel().GetPath()}} {
-				name := nameOf(head.ref)
-				key := fmt.Sprintf("%s-%s-%04d", m.ID, head.kind, g.Iteration)
+			type checkpoint struct{ head, ref string }
+			heads := []checkpoint{{"advantage", m.Advantage.GetModel().GetPath()}}
+			if m.Policy != nil {
+				heads = append(heads, checkpoint{"policy", m.Policy.GetModel().GetPath()})
+			}
+			for _, ckpt := range heads {
+				name := nameOf(ckpt.ref)
+				key := fmt.Sprintf("%s-%s-%04d", m.ID, ckpt.head, g.Iteration)
 				if !fixedTaskArtifact(name, key, ".pt") {
-					return nil, fmt.Errorf("refusing to retire unexpected matched %s checkpoint %q", head.kind, head.ref)
+					return nil, fmt.Errorf("refusing to retire unexpected matched %s checkpoint %q", ckpt.head, ckpt.ref)
 				}
 				retired[name] = true
 			}

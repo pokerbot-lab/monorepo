@@ -36,7 +36,7 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 		plan.wideRegretHands, plan.handChipRegret, plan.lateRegretCoverage = true, o.HandChipRegret, o.PopulationLateCoverage
 		plan.matchedHandLeaf = o.MatchedHandLeaf
 		if o.MatchedHandLeaf != "" && it > 1 {
-			plan.matchedRoster, plan.matchedHeroPolicy = roster, parent.Policy.GetModel()
+			plan.matchedRoster, plan.matchedHeroPolicy = roster, parent.playModel()
 		}
 		plans[i] = plan
 	}

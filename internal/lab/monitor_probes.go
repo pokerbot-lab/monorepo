@@ -111,7 +111,15 @@ func (r *run) collectModelObservations(ctx context.Context, it int, p *Populatio
 		policy := ModelObservation{Line: m.Lineage, Head: "policy"}
 		adv := ModelObservation{Line: m.Lineage, Head: "advantage"}
 		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := r.monitorDecisionHeads(probeCtx, it, slot, m, roster, &policy, &adv)
+		var err error
+		if r.options.DirectAdvantage {
+			var actions []MonitorActionGroup
+			actions, err = r.monitorDirectActions(probeCtx, it, slot, m.playModel(), roster)
+			adv.Actions = actions
+		} else {
+			err = r.monitorDecisionHeads(probeCtx, it, slot, m, roster, &policy, &adv)
+			p.Monitoring = append(p.Monitoring, policy)
+		}
 		cancel()
 		if err != nil {
 			log.Printf("monitor G%d %s: decision probe unavailable: %v", it, m.Lineage, err)
@@ -122,8 +130,28 @@ func (r *run) collectModelObservations(ctx context.Context, it int, p *Populatio
 		if err != nil {
 			log.Printf("monitor G%d %s: regret probe unavailable: %v", it, m.Lineage, err)
 		}
-		p.Monitoring = append(p.Monitoring, policy, adv)
+		p.Monitoring = append(p.Monitoring, adv)
 	}
+}
+
+func (r *run) monitorDirectActions(ctx context.Context, it, slot int, model *wire.Model, roster []*wire.Model) ([]MonitorActionGroup, error) {
+	var expected, sampled monitorActionSet
+	for i := range r.options.MonitorSampleRoots {
+		root, _ := populationRoot(r.options.Seed, 9811, it, slot, i, model, roster)
+		_, err := cfr.PlayObserved(ctx, poker.New(r.rules, root.seed), r.monitorTable(root.table),
+			poker.Seed(root.seed, 9812), &cfr.Counters{}, func(a cfr.ObservedAction) {
+				if a.Seat == root.seat {
+					expected.add(a.Players, a.Street, a.ToCall, a.Legal, a.Probabilities)
+					var p cfr.Distribution
+					p[a.Slot] = 1
+					sampled.add(a.Players, a.Street, a.ToCall, a.Legal, p)
+				}
+			})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return append(expected.groups("expected"), sampled.groups("sampled")...), nil
 }
 
 func (r *run) monitorDecisionHeads(ctx context.Context, it, slot int, m *PopulationMember, roster []*wire.Model,
@@ -211,7 +239,7 @@ func (r *run) monitorAdvantageAccuracy(ctx context.Context, it, slot int, member
 	p := r.populationPlan(it, slot, 9813, populationTrainingModel(parent), roster, nil)
 	p.exactBlindClock, p.wideRegretHands, p.matchedHandLeaf = r.rules.ExactBlindClock, true, r.options.MatchedHandLeaf
 	if it > 1 {
-		p.matchedRoster, p.matchedHeroPolicy = roster, parent.Policy.GetModel()
+		p.matchedRoster, p.matchedHeroPolicy = roster, parent.playModel()
 	}
 	j, models := p.job("monitor-regret", "regret", raw, it, 0, r.options.MonitorSampleRoots)
 	var samples []cfr.Example

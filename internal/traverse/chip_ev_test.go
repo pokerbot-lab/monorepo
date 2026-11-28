@@ -102,6 +102,40 @@ func TestChipEVLeaseMatchesInline(t *testing.T) {
 	}
 }
 
+func TestDirectAdvantageRosterPinsHeroAndAllOpponents(t *testing.T) {
+	j, models := chipTestJob(t, 2)
+	j.Models = j.Models[1:]
+	delete(models, "hero-advantage")
+	for _, m := range j.Models {
+		m.Head, m.StableAdvantageInference = "advantage", true
+	}
+	for _, r := range j.Roots {
+		r.ModelIds[r.Seat] = j.MatchedHeroPolicyId
+	}
+	if !usesDirectAdvantageRoster(j) || protocolLevel(Version) != 16 {
+		t.Fatal("direct Advantage was not marked for the new worker")
+	}
+	p, err := bindMatchedHand(j, models)
+	if err != nil || !p.directAdvantage {
+		t.Fatalf("direct roster rejected: %v", err)
+	}
+	for _, r := range j.Roots {
+		if err := p.validateRoot(r, j, models); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := j.Roots[0]
+	r.ModelIds[r.Seat] = j.MatchedPolicyRoster[1]
+	if p.validateRoot(r, j, models) == nil {
+		t.Fatal("hero trained against another line's strategy")
+	}
+	m := models[j.MatchedPolicyRoster[1]]
+	m.Head = "policy"
+	if _, err := bindMatchedHand(j, models); err == nil {
+		t.Fatal("mixed Policy and Advantage roster")
+	}
+}
+
 func TestRemovedTraversalModesAreRejected(t *testing.T) {
 	for _, leaf := range []string{"rollout", "value"} {
 		j, _ := chipTestJob(t, 2)

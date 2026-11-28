@@ -87,7 +87,7 @@ func AuditCohortPrefix(ctx context.Context, o PrefixAuditOptions) (PrefixAuditRe
 	}
 	var roster, focal []*wire.Model
 	for i, c := range cp {
-		p := c.Member.Policy.Model
+		p := c.Member.playModel()
 		roster = append(roster, p)
 		out.Roster = append(out.Roster, p.Id)
 		if o.Lineage == -1 || i == o.Lineage {

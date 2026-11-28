@@ -69,6 +69,7 @@ type Status struct {
 	RecoveredGenerations int             `json:"recovered_generations,omitempty"`
 	Run                  string          `json:"run"`
 	Arm                  string          `json:"arm,omitempty"`
+	DirectAdvantage      bool            `json:"direct_advantage,omitempty"`
 	Source               string          `json:"source,omitempty"`
 	ParentRun            string          `json:"parent_run,omitempty"`
 	ParentGeneration     int             `json:"parent_generation,omitempty"`

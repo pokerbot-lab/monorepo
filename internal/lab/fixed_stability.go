@@ -140,7 +140,10 @@ func AuditCohortStability(ctx context.Context, o CohortStabilityOptions) (Cohort
 	for _, g := range source.Status.History {
 		for _, c := range g.Population.Candidates {
 			m := c.Member
-			committed = append(committed, m.Policy.Model, m.Advantage.Model)
+			committed = append(committed, m.Advantage.Model)
+			if m.Policy != nil {
+				committed = append(committed, m.Policy.Model)
+			}
 		}
 	}
 	if err := cfr.Parallel(ctx, len(committed), min(8, o.Workers), func(ctx context.Context, i int) error {
@@ -161,7 +164,7 @@ func AuditCohortStability(ctx context.Context, o CohortStabilityOptions) (Cohort
 	}
 	var roster []*wire.Model
 	for _, c := range source.Status.History[0].Population.Candidates {
-		m, err := stage(c.Member.Policy.Model)
+		m, err := stage(c.Member.playModel())
 		if err != nil {
 			return out, err
 		}

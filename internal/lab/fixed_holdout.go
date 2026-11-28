@@ -66,6 +66,9 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 	if err != nil {
 		return out, err
 	}
+	if o.TeacherControl && candidate.options.DirectAdvantage {
+		return out, fmt.Errorf("direct Advantage has no distinct Policy or distillation teacher to compare")
+	}
 	control := candidate
 	if !o.TeacherControl {
 		if o.ControlIteration == 0 {
@@ -117,7 +120,7 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 		if a.Member.Lineage != b.Member.Lineage {
 			return out, fmt.Errorf("lineage mismatch in slot %d", i)
 		}
-		x, y := a.Member.Policy.Model, b.Member.Policy.Model
+		x, y := a.Member.playModel(), b.Member.playModel()
 		if x.Id == rival.Id || y.Id == rival.Id {
 			return out, fmt.Errorf("rival belongs to an evaluated slot")
 		}
@@ -188,8 +191,8 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 		arenaSeed = poker.Seed(o.Seed, 955)
 	}
 	for i := range out.Lines {
-		challenger := cfr.Network(b, right[i].Member.Policy.Model)
-		incumbent := cfr.Network(b, left[i].Member.Policy.Model)
+		challenger := cfr.Network(b, right[i].Member.playModel())
+		incumbent := cfr.Network(b, left[i].Member.playModel())
 		var teachers []cfr.Snapshot
 		for _, teacher := range mixes[i] {
 			teachers = append(teachers, cfr.Snapshot{Agent: cfr.Network(b, teacher.model), Weight: teacher.weight})

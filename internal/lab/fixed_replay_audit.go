@@ -191,7 +191,7 @@ func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, 
 		return setup, fmt.Errorf("source is not a durable fixed cohort")
 	}
 	if o.MatchedHandLeaf == cfr.MatchedChip && !setup.archivedChip && o.Continuation != cfr.MatchedChip {
-		return setup, fmt.Errorf("invalid two-head Chip EV recipe")
+		return setup, fmt.Errorf("invalid Chip EV recipe")
 	}
 	if setup.rules.ExactBlindClock != setup.options.ExactBlindClock {
 		return setup, fmt.Errorf("source clock schema does not match the run options")

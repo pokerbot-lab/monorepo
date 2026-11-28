@@ -7,7 +7,7 @@ const tabNames = new Set(tabs.map(x => x.dataset.tab));
 const actionNames = ["Fold", "Check", "Call", "Min-raise", "Half-pot", "Pot", "All-in"];
 const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
-  "cohort-matched-regret": "Траверс A/B/C", "cohort-chip-regret": "Траверс Chip EV",
+  "cohort-matched-regret": "Траверс Chip EV", "cohort-chip-regret": "Траверс Chip EV",
   "monitor-holdout": "Контрольная выборка",
   "matched-arena": "Независимая арена",
 };
@@ -95,13 +95,14 @@ function installFilters() {
   if (controls.hidden) return;
   const lines = [...new Set(measures.map(m => m.line))];
   if (lines.length && prefs.line !== "all" && !lines.includes(prefs.line)) prefs.line = "all";
-  const key = `${active}/${lines.join(",")}`;
+  const direct = latest.direct_advantage;
+  const key = `${active}/${direct}/${lines.join(",")}`;
   if (controls.dataset.key === key) return;
   controls.dataset.key = key;
   controls.replaceChildren(
     select("Линия", "line", [["all", "Все"], ...lines.map(x => [x, x])]),
-    select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"]]),
   );
+  if (!direct) controls.append(select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"]]));
   if (active === "actions") controls.append(
     select("Формат", "format", [["all", "Все"], ["3max", "3‑Max"], ["hu", "HU"]]),
     select("Улица", "street", [["all", "Все"], ["preflop", "Префлоп"], ["flop", "Флоп"], ["turn", "Тёрн"], ["river", "Ривер"]]),
@@ -117,7 +118,8 @@ function overview(s) {
     el("small", s.total ? `${int(s.done)} / ${int(s.total)} · ${s.unit}` : "Фаза без счётчика прогресса"));
   const n = s.inference || {};
   content.replaceChildren(intro, cards([
-    ["Запуск", s.run], ["Вариант", s.arm], ["Источник", s.source === "archive" ? "Архив" : "Текущий"],
+    ["Запуск", s.run], ["Вариант", s.direct_advantage ? "Chip EV · Advantage → regret matching" : s.arm],
+    ["Источник", s.source === "archive" ? "Архив" : "Текущий"],
     ["Последнее поколение", s.committed ? `G${s.committed}` : "—"],
     ...(s.parent_run ? [["Источник", `${s.parent_run} · G${s.parent_generation}`]] : []),
     ["Устройство", s.device], ["Время · с", int(Math.round(s.elapsed_seconds))],
@@ -301,6 +303,7 @@ async function json(path, signal) {
 
 function refresh(force = false) {
   if (!latest) return;
+  if (latest.direct_advantage) prefs.head = "advantage";
   if (active === "overview") { installFilters(); overview(latest); return; }
   const fitKey = active === "training" ? latest.fit_cursor : "";
   const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${selectedGen}/${JSON.stringify(prefs)}`;

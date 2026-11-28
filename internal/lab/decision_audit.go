@@ -63,15 +63,16 @@ type DecisionAction struct {
 }
 
 type DecisionCohort struct {
-	Run        string         `json:"run"`
-	Generation int            `json:"generation"`
-	Arm        string         `json:"leaf"`
-	Lines      []DecisionLine `json:"lines"`
+	Run             string         `json:"run"`
+	Generation      int            `json:"generation"`
+	Arm             string         `json:"leaf"`
+	DirectAdvantage bool           `json:"direct_advantage,omitempty"`
+	Lines           []DecisionLine `json:"lines"`
 }
 
 type DecisionLine struct {
 	Lineage   string               `json:"lineage"`
-	Policy    string               `json:"policy_sha256"`
+	Policy    string               `json:"policy_sha256,omitempty"` // only an independently fitted Policy
 	Advantage string               `json:"advantage_sha256"`
 	Decisions []DecisionPrediction `json:"decisions"`
 }
@@ -305,13 +306,16 @@ func AuditDecisions(ctx context.Context, opt DecisionAuditOptions) (DecisionAudi
 
 func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python string, fixtures []decisionFixture) (DecisionCohort, string, error) {
 	g := setup.history[len(setup.history)-1]
-	out := DecisionCohort{Run: id, Generation: g.Iteration, Arm: setup.options.MatchedHandLeaf}
+	out := DecisionCohort{Run: id, Generation: g.Iteration, Arm: setup.options.MatchedHandLeaf, DirectAdvantage: setup.options.DirectAdvantage}
 	hub := neural.NewHub()
 	hub.SetCheckpointSource(setup.objects.Download)
 	var models []*wire.Model
 	for _, c := range g.Population.Candidates {
 		m := c.Member
-		models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
+		models = append(models, m.Advantage.GetModel())
+		if m.Policy != nil {
+			models = append(models, m.Policy.GetModel())
+		}
 	}
 	if err := cfr.Parallel(ctx, len(models), 2, func(ctx context.Context, i int) error {
 		return setup.objects.RegisterCheckpoint(ctx, models[i].Path, models[i].Id)
@@ -325,11 +329,11 @@ func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python 
 	defer stop()
 	b := neural.NewBatcher(ctx, auditBatchConfig(), hub.Infer)
 	defer b.Close()
-	for i, c := range g.Population.Candidates {
+	for _, c := range g.Population.Candidates {
 		m := c.Member
-		policy, adv := models[2*i], models[2*i+1]
+		policy, adv := m.playModel(), m.Advantage.GetModel()
 		policyAgent, advAgent := cfr.Network(b, policy), cfr.Network(b, adv)
-		line := DecisionLine{Lineage: m.Lineage, Policy: policy.Id, Advantage: adv.Id}
+		line := DecisionLine{Lineage: m.Lineage, Advantage: adv.Id, Policy: m.Policy.GetModel().GetId()}
 		for _, f := range fixtures {
 			v, err := f.state.SearchPublic()
 			if err != nil {
@@ -337,13 +341,16 @@ func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python 
 			}
 			s := v.Decision()
 			_, mask := s.Grid()
-			p, err := policyAgent(ctx, s, nil)
-			if err != nil {
-				return out, "", err
-			}
 			a, err := advAgent(ctx, s, nil)
 			if err != nil {
 				return out, "", err
+			}
+			p := a // The playing strategy is exactly Advantage's regret matching.
+			if !out.DirectAdvantage {
+				p, err = policyAgent(ctx, s, nil)
+				if err != nil {
+					return out, "", err
+				}
 			}
 			for _, dist := range []cfr.Distribution{p, a} {
 				if err := checkAuditProbabilities(dist[:], mask); err != nil {

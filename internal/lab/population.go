@@ -27,19 +27,19 @@ type PopulationMember struct {
 	Lineage      string             `json:"lineage,omitempty"`
 	Parents      []string           `json:"parents,omitempty"`
 	Origin       string             `json:"origin"`
-	Policy       *wire.Trained      `json:"policy"`
+	Policy       *wire.Trained      `json:"policy,omitempty"`
 	Advantage    *wire.Trained      `json:"advantage"`
 	LabelTeacher *wire.Model        `json:"active_label_teacher,omitempty"`
 	Replay       []PopulationReplay `json:"regret_replay"`
-	Strategy     []string           `json:"strategy_shards"`
-	StrategyRows uint64             `json:"strategy_rows"`
+	Strategy     []string           `json:"strategy_shards,omitempty"`
+	StrategyRows uint64             `json:"strategy_rows,omitempty"`
 	Stages       []DatasetStage     `json:"dataset_stages"`
 }
 
 type PopulationCandidate struct {
 	Member          *PopulationMember `json:"member"`
 	TableDraws      [][3]int          `json:"ordered_opponent_slots_and_root_count"`
-	Teachers        []FrozenTeacher   `json:"policy_teachers"`
+	Teachers        []FrozenTeacher   `json:"policy_teachers,omitempty"`
 	Behavior        []FrozenTeacher   `json:"strategy_behavior_teachers,omitempty"`
 	TeacherVsParent []cfr.Score       `json:"new_teacher_vs_active_parent,omitempty"`
 	Results         []cfr.Score       `json:"selection_scores"`
@@ -196,9 +196,18 @@ func populationIDs(members []*PopulationMember) []string {
 func populationPolicies(members []*PopulationMember) []*wire.Model {
 	models := make([]*wire.Model, len(members))
 	for i, m := range members {
-		models[i] = m.Policy.GetModel()
+		models[i] = m.playModel()
 	}
 	return models
+}
+
+// playModel keeps legacy Policy checkpoints playable. A direct cohort has no
+// such checkpoint; its Advantage is both the regret and action model.
+func (m *PopulationMember) playModel() *wire.Model {
+	if model := m.Policy.GetModel(); model != nil {
+		return model
+	}
+	return m.Advantage.GetModel()
 }
 
 func populationTrainingModel(m *PopulationMember) *wire.Model {
@@ -477,10 +486,11 @@ func (p *PopulationReport) resolve(pool []*PopulationMember) ([]*PopulationMembe
 	seen := make(map[string]bool)
 	for _, id := range p.Next {
 		m := known[id]
-		if m == nil || m.Policy.GetModel().GetId() == "" || m.Advantage.GetModel().GetId() == "" || seen[m.Policy.Model.Id] || len(m.Replay) == 0 {
+		if m == nil || !p.FixedCohort && m.Policy.GetModel().GetId() == "" ||
+			m.Advantage.GetModel().GetId() == "" || m.playModel().GetId() == "" || seen[m.playModel().GetId()] || len(m.Replay) == 0 {
 			return nil, nil, fmt.Errorf("untrained or duplicate member %q in selected population", id)
 		}
-		seen[m.Policy.Model.Id] = true
+		seen[m.playModel().GetId()] = true
 		if id == p.Champion {
 			champion = m
 		}

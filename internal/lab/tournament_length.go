@@ -186,9 +186,10 @@ func AuditTournamentLength(ctx context.Context, o TournamentLengthOptions) (Tour
 	cp := setup.history[len(setup.history)-1].Population.Candidates
 	var roster, focal []*wire.Model
 	for _, c := range cp {
-		roster = append(roster, c.Member.Policy.Model)
+		model := c.Member.playModel()
+		roster = append(roster, model)
 		focal = append(focal, c.Member.Advantage.Model)
-		out.Policy = append(out.Policy, c.Member.Policy.Model.Id)
+		out.Policy = append(out.Policy, model.Id)
 		out.Advantage = append(out.Advantage, c.Member.Advantage.Model.Id)
 	}
 	models := append(roster[:len(roster):len(roster)], focal...)

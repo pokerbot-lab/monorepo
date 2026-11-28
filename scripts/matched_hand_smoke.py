@@ -1,4 +1,4 @@
-"""Four-generation Chip EV canary: two heads, optimizer recovery and retention."""
+"""Four-generation direct Advantage canary: optimizer recovery and retention."""
 
 import argparse
 from collections import Counter
@@ -35,7 +35,7 @@ def train_canary(a):
     directory = Path(tempfile.mkdtemp(prefix="chip-ev-smoke.", dir=a.out)).resolve()
     cmd = [str(a.binary.absolute()), "run", "--out", str(directory),
            "--seed", "16596422108241753306", "--iterations", "4", "--rules", "config/spin3x4.json",
-           "--roots", str(a.roots), "--strategy-roots", str(a.strategy_roots),
+           "--roots", str(a.roots),
            "--width", str(a.width), "--blocks", str(a.blocks),
            "--steps", str(a.steps), "--optimizer-checkpoint-every", str(a.steps // 2),
            "--monitor-sample-roots", "0",
@@ -73,7 +73,8 @@ def verify_canary(binary, directory):
         commit_json(replay_path, replay_data)
     m = read_json(manifest)
     o, st = m["options"], m["status"]
-    demand(st["stage"] == "complete" and len(st["models"]) == 4 and o["matched_hand_leaf"] == "chip",
+    demand(st["stage"] == "complete" and len(st["models"]) == 4 and o["matched_hand_leaf"] == "chip"
+           and o["direct_advantage"] and o["StrategyRoots"] == 0,
            "incorrect Chip EV run")
     stats = Counter()
     out = []
@@ -82,33 +83,28 @@ def verify_canary(binary, directory):
         demand(g["continuation"] == "chip", "wrong payoff marker")
         for c in g["population"]["candidates"]:
             member = c["member"]
-            demand("shadow_value" not in member, "obsolete network in generation receipt")
-            regret, strategy = member["dataset_stages"]
+            demand(not any(k in member for k in ("shadow_value", "policy", "strategy_shards", "strategy_rows"))
+                   and "policy_teachers" not in c, "unexpected Policy/Strategy in generation receipt")
+            regret, = member["dataset_stages"]
             x = regret["matched_hand_regret"]
             rev = member["regret_replay"]
             demand(x["leaf"] == "chip" and x["settled_leaves"] > 0 and x["chip_leaves"] == x["settled_leaves"]
                    and not regret.get("continuation_leaves"), "wrong Chip EV payoff path")
             demand([s["generation"] for s in rev] == list(range(max(1, it-1), it+1))
-                   and c["policy_teachers"] == [{"id": member["advantage"]["model"]["id"], "weight": 1}]
                    and member["advantage"]["seen"] == sum(s["rows"] for s in rev),
-                   "wrong regret/teacher windows or row count")
+                   "wrong regret window or row count")
             resumed = member["advantage"].get("resumed_from_step", 0)
             if it == 2 and member["lineage"] == "line-00":
                 demand(resumed == o["optimizer_checkpoint_every"], "the chosen fit did not resume from its snapshot")
-            for checkpoint in (member["advantage"], member["policy"]):
-                status = object_status(checkpoint["model"]["path"])
-                demand(status == (404 if it == 1 else 200), "wrong weight retention")
-                stats["weights_retired" if status == 404 else "weights_live"] += 1
+            status = object_status(member["advantage"]["model"]["path"])
+            demand(status == (404 if it == 1 else 200), "wrong weight retention")
+            stats["weights_retired" if status == 404 else "weights_live"] += 1
             for ref in rev[-1]["shards"]:
                 status = object_status(ref)
                 demand(status == (404 if it < 3 else 200), "wrong regret retention")
                 stats["regret_retired" if status == 404 else "regret_live"] += 1
-            for ref in member["strategy_shards"]:
-                demand(object_status(ref) == 404, "committed non-replay data was not removed")
-                stats["non_replay_retired"] += 1
-            demand(not strategy.get("continuation_leaves"), "unexpected Strategy continuation")
             out.append({"iteration": it, "lineage": member["lineage"], "leaf": x, "advantage_resume_step": resumed})
-    demand(stats["weights_retired"] == 10 and stats["weights_live"] == 30, "incorrect final model count")
+    demand(stats["weights_retired"] == 5 and stats["weights_live"] == 15, "incorrect final model count")
     with (directory / "restore-complete.log").open("x") as log:
         subprocess.run([binary, "run", "--resume", run, "--http", "", "--timeout", "2m"], stdout=log,
                        stderr=subprocess.STDOUT, timeout=125, check=True)
@@ -126,7 +122,6 @@ def main():
     p.add_argument("--blocks", type=int, default=5)
     p.add_argument("--steps", type=int, default=32)
     p.add_argument("--roots", type=int, default=128)
-    p.add_argument("--strategy-roots", type=int, default=256)
     p.add_argument("--verify-directory", type=Path, help="audit an already completed canary without fitting again")
     a = p.parse_args()
     demand(a.steps >= 4 and a.steps % 2 == 0, "steps must be positive, even and at least four")

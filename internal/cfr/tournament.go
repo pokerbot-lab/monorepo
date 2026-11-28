@@ -35,6 +35,7 @@ type ObservedAction struct {
 	Legal                 uint8
 	Slot                  int
 	ToCall                int
+	Probabilities         Distribution
 }
 
 func actObserved(ctx context.Context, s poker.State, table Table, r *rand.Rand, c *Counters,
@@ -54,7 +55,8 @@ func actObserved(ctx context.Context, s poker.State, table Table, r *rand.Rand, 
 		return s, fmt.Errorf("agent sampled an invalid action")
 	}
 	if observe != nil {
-		observe(ObservedAction{Seat: s.Actor, Street: s.Street, Players: s.Active(), Legal: mask, Slot: i, ToCall: s.ToCall()})
+		observe(ObservedAction{Seat: s.Actor, Street: s.Street, Players: s.Active(), Legal: mask, Slot: i,
+			ToCall: s.ToCall(), Probabilities: p})
 	}
 	return s.Next(grid[i])
 }
@@ -71,7 +73,7 @@ func PlayUntil(ctx context.Context, s poker.State, table Table, seed uint64, c *
 	return playObserved(ctx, s, table, seed, c, stop, nil)
 }
 
-// PlayObserved records only actions actually sampled on this trajectory.
+// PlayObserved records each sampled action and its underlying distribution.
 func PlayObserved(ctx context.Context, s poker.State, table Table, seed uint64, c *Counters, observe func(ObservedAction)) (poker.State, error) {
 	return playObserved(ctx, s, table, seed, c, nil, observe)
 }

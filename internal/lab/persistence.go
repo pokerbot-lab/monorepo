@@ -31,8 +31,7 @@ func recoveryVersionFor(o Options) string {
 	return storedRecoveryVersion(o, false)
 }
 
-// The old Chip EV run is readable with its original recipe fingerprint,
-// but cannot be resumed as a two-head run.
+// Keep archived and two-head Chip EV fingerprints unchanged.
 func storedRecoveryVersion(o Options, archivedChip bool) string {
 	v := recoveryVersion
 	if o.TeacherGatePrior {
@@ -100,7 +99,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	if o.ExpireRegretPayloads {
 		v += ":expire-committed-regret-payload-v1"
 	}
-	if o.MatchedHandLeaf == cfr.MatchedChip && !archivedChip {
+	if o.DirectAdvantage {
+		v += ":direct-advantage-chip-ev-v1"
+	} else if o.MatchedHandLeaf == cfr.MatchedChip && !archivedChip {
 		v += ":two-head-chip-ev-v1"
 	}
 	if o.ChipParent != nil {
@@ -233,7 +234,7 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 		return fmt.Errorf("run %s uses an incompatible pipeline version", run.ID)
 	}
 	if o.options.Continuation != cfr.MatchedChip {
-		return fmt.Errorf("run %s did not commit the two-head Chip EV recipe", run.ID)
+		return fmt.Errorf("run %s did not commit a supported Chip EV recipe", run.ID)
 	}
 	if chosen := requested.ChipParent; chosen != nil {
 		p := o.options.ChipParent

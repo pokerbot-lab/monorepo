@@ -17,7 +17,7 @@ def render(report):
            f"порог различимости действий {report['simultaneous_95_gap_radius_pp']:.2f} п.п. "
            "по одновременной 95%-й границе. Эталон — заданные диапазоны и доигрывание check/call, не GTO.")
     yield ""
-    yield "| Срез | Policy: цена решения | Advantage: цена решения | Policy: масса на худших | Policy ≥95% | Advantage ≥95% |"
+    yield "| Срез | Играющая стратегия: цена решения | Advantage: цена решения | Играющая стратегия: масса на худших | Играющая стратегия ≥95% | Advantage ≥95% |"
     yield "|---|---:|---:|---:|---:|---:|"
     for label, c in zip(labels, cohorts, strict=True):
         d = [d for l in c["lines"] for d in l["decisions"]]
@@ -29,10 +29,14 @@ def render(report):
         yield (f"| {label} | {p:.2f} п.п. | {a:.2f} п.п. | {m:.1f}% | "
                f"{sum(ps)}/{len(ps)} | {sum(ads)}/{len(ads)} |")
     yield ""
+    if any(c.get("direct_advantage") for c in cohorts):
+        yield "В прямом режиме играющая стратегия — это regret matching от `Advantage`, отдельной сети `Policy` нет."
+        yield ""
     yield "В строках ниже для каждой позиции указана средняя по пяти линиям вероятность эталонного действия."
     yield ""
     yield ("| Позиция | Карты героя | Доска | Первое место по эталону (%) | "
-           + " | ".join(label + ": Policy / Advantage" for label in labels) + " |")
+           + " | ".join(label + (": Advantage" if c.get("direct_advantage") else ": Policy / Advantage")
+                        for label, c in zip(labels, cohorts, strict=True)) + " |")
     yield "|---|---|---|---|" + "---:|" * len(cohorts)
     for i, f in enumerate(fixtures):
         actions = [f"{a['name']} {a['reference_win_pct']:.1f}" if a["slot"] != f["reference_best_slot"]
@@ -43,7 +47,7 @@ def render(report):
             ds = [l["decisions"][i] for l in c["lines"]]
             p = mean(d["policy"][best] for d in ds)
             a = mean(d["advantage_regret_matching"][best] for d in ds)
-            cols.append(f"{100*p:.1f}% / {100*a:.1f}%")
+            cols.append(f"{100*a:.1f}%" if c.get("direct_advantage") else f"{100*p:.1f}% / {100*a:.1f}%")
         yield (f"| {f['id']} | {' '.join(f['hero_cards'])} | {' '.join(f['board'])} | "
                + ", ".join(actions) + " | " + " | ".join(cols) + " |")
 

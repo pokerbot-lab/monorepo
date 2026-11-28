@@ -26,7 +26,7 @@ type ChipParent struct {
 
 type ChipParentLine struct {
 	Advantage ledger.Artifact   `json:"advantage"`
-	Policy    ledger.Artifact   `json:"policy"`
+	Policy    ledger.Artifact   `json:"policy,omitzero"` // present only in a historical two-head continuation
 	Regret    []ledger.Artifact `json:"regret"`
 	Rows      uint64            `json:"regret_rows"`
 }
@@ -45,7 +45,7 @@ func (o Options) validateChipParentRequest() error {
 	}
 	if !supervisedRunID.MatchString(p.Run) || p.Generation < 1 || p.Generation >= o.Iterations ||
 		o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationAveragePolicy {
-		return fmt.Errorf("Chip EV continuation requires a completed Chip EV source, a later end generation and one current teacher")
+		return fmt.Errorf("Chip EV continuation requires a completed Chip EV source and a later end generation")
 	}
 	return nil
 }
@@ -64,13 +64,20 @@ func (o Options) validatePinnedChipParent(id string, artifacts map[string]ledger
 	check := func(a ledger.Artifact, key, ext string) bool {
 		return fixedTaskArtifact(a.Name, key, ext) && curveDigest(a.Digest) && a.Bytes > 0 && artifacts[a.Name] == a
 	}
-	policies := make(map[string]bool)
+	advantages, policies := make(map[string]bool), make(map[string]bool)
 	for i, l := range p.Lines {
 		member := memberID(p.Generation, fmt.Sprintf("learner-%02d", i))
 		if !check(l.Advantage, fmt.Sprintf("%s-advantage-%04d", member, p.Generation), ".pt") ||
-			!check(l.Policy, fmt.Sprintf("%s-policy-%04d", member, p.Generation), ".pt") || policies[l.Policy.Digest] ||
-			len(l.Regret) == 0 || l.Rows == 0 {
-			return fmt.Errorf("invalid parent heads or replay for Chip EV line-%02d", i)
+			advantages[l.Advantage.Digest] || len(l.Regret) == 0 || l.Rows == 0 {
+			return fmt.Errorf("invalid parent Advantage or replay for Chip EV line-%02d", i)
+		}
+		advantages[l.Advantage.Digest] = true
+		if o.DirectAdvantage {
+			if l.Policy != (ledger.Artifact{}) {
+				return fmt.Errorf("unexpected parent Policy for Chip EV line-%02d", i)
+			}
+		} else if !check(l.Policy, fmt.Sprintf("%s-policy-%04d", member, p.Generation), ".pt") || policies[l.Policy.Digest] {
+			return fmt.Errorf("invalid historical parent Policy for Chip EV line-%02d", i)
 		}
 		policies[l.Policy.Digest] = true
 		for part, a := range l.Regret {
@@ -85,7 +92,10 @@ func (o Options) validatePinnedChipParent(id string, artifacts map[string]ledger
 func (p *ChipParent) artifacts() []ledger.Artifact {
 	var out []ledger.Artifact
 	for _, l := range p.Lines {
-		out = append(out, l.Advantage, l.Policy)
+		out = append(out, l.Advantage)
+		if l.Policy.Name != "" {
+			out = append(out, l.Policy)
+		}
 		out = append(out, l.Regret...)
 	}
 	return out
@@ -111,8 +121,10 @@ func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objects
 		m := c.Member
 		fresh := m.Replay[len(m.Replay)-1]
 		receipt := func(path string) ledger.Artifact { return source.artifacts[source.objects.Name(path)] }
-		line := ChipParentLine{Advantage: receipt(m.Advantage.GetModel().GetPath()),
-			Policy: receipt(m.Policy.GetModel().GetPath()), Rows: fresh.Rows}
+		line := ChipParentLine{Advantage: receipt(m.Advantage.GetModel().GetPath()), Rows: fresh.Rows}
+		if !o.DirectAdvantage {
+			line.Policy = receipt(m.Policy.GetModel().GetPath())
+		}
 		for _, path := range fresh.Shards {
 			line.Regret = append(line.Regret, receipt(path))
 		}
@@ -130,7 +142,7 @@ func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
 		s.MatchedHandLeaf != cfr.MatchedChip || s.PopulationSize != o.PopulationSize ||
 		s.ArtifactBucket != o.ArtifactBucket || !sameArenaRules(source.rules, rules) ||
 		s.ExactBlindClock != o.ExactBlindClock || s.StableAdvantageInference != o.StableAdvantageInference ||
-		s.Width != o.Width || s.Blocks != o.Blocks || w != sw || b != sb {
+		s.Width != o.Width || s.Blocks != o.Blocks || !o.DirectAdvantage && (s.DirectAdvantage || w != sw || b != sb) {
 		return fmt.Errorf("continuation needs the latest generation of a completed Chip EV cohort with the same rules, checkpoint shapes and bucket")
 	}
 	return nil
@@ -139,8 +151,10 @@ func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
 func (o *runSetup) copyChipParent(ctx context.Context, source *objectstore.Store) error {
 	p := o.options.ChipParent
 	artifacts := p.artifacts()
+	var shards int
 	for _, a := range artifacts {
 		if strings.HasSuffix(a.Name, ".parquet") {
+			shards++
 			o.usedBytes += a.Bytes
 		}
 	}
@@ -158,8 +172,8 @@ func (o *runSetup) copyChipParent(ctx context.Context, source *objectstore.Store
 		o.objects.Register(a)
 		o.artifacts[a.Name] = a
 	}
-	log.Printf("Chip EV parent %s G%d: verified and copied %d heads and %d fresh regret shards", p.Run, p.Generation,
-		2*len(p.Lines), len(artifacts)-2*len(p.Lines))
+	log.Printf("Chip EV parent %s G%d: verified and copied %d checkpoints and %d fresh regret shards", p.Run, p.Generation,
+		len(artifacts)-shards, shards)
 	return nil
 }
 
@@ -180,8 +194,11 @@ func (o Options) cohortStart(objects *objectstore.Store) []*PopulationMember {
 		}
 		out[i] = &PopulationMember{ID: memberID(p.Generation, fmt.Sprintf("learner-%02d", i)),
 			Lineage: fmt.Sprintf("line-%02d", i), Origin: "chip-parent",
-			Advantage: model(l.Advantage, "advantage"), Policy: model(l.Policy, "policy"),
-			Replay: []PopulationReplay{replay}}
+			Advantage: model(l.Advantage, "advantage"),
+			Replay:    []PopulationReplay{replay}}
+		if !o.DirectAdvantage {
+			out[i].Policy = model(l.Policy, "policy")
+		}
 	}
 	return out
 }

@@ -82,6 +82,7 @@ func archiveMonitor(archive manifest) *Monitor {
 	s.History, s.Losses, s.Probes = nil, nil, nil
 	s.Source = "archive"
 	m.view = s
+	m.view.DirectAdvantage = archive.Options.DirectAdvantage
 	m.setArm(archive.Options.MatchedHandLeaf)
 	m.setChipParent(archive.Options.ChipParent)
 	if m.view.Arm == "" {
@@ -153,10 +154,15 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 	}
 	g.Population = &p
 	var models []*wire.Model
+	appendModels := func(m *PopulationMember) {
+		models = append(models, m.Advantage.GetModel())
+		if m.Policy != nil {
+			models = append(models, m.Policy.GetModel())
+		}
+	}
 	for _, previous := range h[max(0, len(h)-3):] {
 		for _, c := range previous.Population.Candidates {
-			m := c.Member
-			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
+			appendModels(c.Member)
 		}
 	}
 	parents := setup.options.cohortStart(setup.objects)
@@ -166,7 +172,7 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 		}
 	} else if setup.options.ChipParent != nil {
 		for _, m := range parents {
-			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
+			appendModels(m)
 		}
 	}
 	err = cfr.Parallel(ctx, len(models), 4, func(ctx context.Context, i int) error {

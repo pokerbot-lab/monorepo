@@ -48,6 +48,9 @@ func fixedCohortTeachers(history []Generation, slot int, current *wire.Model, av
 func (r *run) fitCohortHead(ctx context.Context, it int, label, head, profile string, paths []string,
 	parent *wire.Model, seed uint64, rows uint64,
 ) (*wire.Trained, error) {
+	if r.options.DirectAdvantage && head != "advantage" {
+		return nil, fmt.Errorf("%s: direct Advantage does not fit %s", label, head)
+	}
 	if rows < uint64(r.options.TrainBatch) || (parent != nil) != (it > 1) ||
 		parent != nil && parent.GetHead() != head {
 		return nil, fmt.Errorf("%s: cannot fit a fixed cohort head without its own replay and parent", label)
@@ -95,7 +98,7 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		// Publish all five pairs in one generation commit; no selected
+		// Publish all five lines in one generation commit; no selected
 		// checkpoint or champion field is written in this experiment.
 		g := Generation{Iteration: it, Continuation: r.options.Continuation, Population: p}
 		var byName map[string]ledger.Artifact
@@ -140,7 +143,7 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 			return err
 		}
 		pool = next
-		log.Printf("fixed cohort %d: %d complete Advantage/Policy pairs, no promotions", it, len(pool))
+		log.Printf("fixed cohort %d: %d complete lines, no promotions", it, len(pool))
 	}
 	return nil
 }
@@ -180,20 +183,22 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 			return nil, err
 		}
 	}
-	for i, c := range p.Candidates {
-		m := c.Member
-		teachers := r.options.cohortTeachers(r.history, i, m.Advantage.Model)
-		c.Teachers = describePopulationTeachers(teachers)
-		var err error
-		m.Strategy, m.StrategyRows, err = r.populationData(ctx, it, m, m.ID, "strategy", r.options.StrategyRoots,
-			r.populationPlan(it, i, 852, nil, roster, teachers))
-		if err != nil {
-			return nil, err
-		}
-		m.Policy, err = r.fitCohortHead(ctx, it, m.ID+"-policy", "policy", "", m.Strategy,
-			pool[i].Policy.GetModel(), poker.Seed(r.options.Seed, 853, uint64(it), uint64(i)), m.StrategyRows)
-		if err != nil {
-			return nil, err
+	if !r.options.DirectAdvantage { // Restore the pinned recipe of a historical two-head run.
+		for i, c := range p.Candidates {
+			m := c.Member
+			teachers := r.options.cohortTeachers(r.history, i, m.Advantage.Model)
+			c.Teachers = describePopulationTeachers(teachers)
+			var err error
+			m.Strategy, m.StrategyRows, err = r.populationData(ctx, it, m, m.ID, "strategy", r.options.StrategyRoots,
+				r.populationPlan(it, i, 852, nil, roster, teachers))
+			if err != nil {
+				return nil, err
+			}
+			m.Policy, err = r.fitCohortHead(ctx, it, m.ID+"-policy", "policy", "", m.Strategy,
+				pool[i].Policy.GetModel(), poker.Seed(r.options.Seed, 853, uint64(it), uint64(i)), m.StrategyRows)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if r.options.MonitorSampleRoots > 0 {
@@ -244,7 +249,7 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 		g.Policy != nil || g.Advantage != nil || g.Promoted || g.Continuation != payoff ||
 		len(g.RegretShards) != 0 || len(g.StrategyShards) != 0 || len(g.Results) != 0 || len(g.DatasetStages) != 0 ||
 		g.Iteration != o.options.baseGeneration()+len(o.history)+1 {
-		return fmt.Errorf("fixed cohort must commit every pair without selection or split heads")
+		return fmt.Errorf("fixed cohort must commit every line together without selection")
 	}
 	if !validMatchedArena(o.options, g.Iteration, p) {
 		return fmt.Errorf("invalid or missing independent matched arena receipt")
@@ -323,29 +328,37 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 			regretRows += span.Rows
 		}
 		stageCount := 2
-		if o.archivedChip {
+		if o.options.DirectAdvantage {
+			stageCount = 1
+		} else if o.archivedChip {
 			stageCount = 3 // Legacy A stored a third telemetry stage; never restore it.
 		}
 		if len(m.Stages) != stageCount || m.Stages[0].Kind != "regret" || m.Stages[0].Roots != uint64(o.options.Roots) ||
-			m.Stages[0].Examples != current.Rows ||
-			m.Stages[0].CommonRolloutRNG != o.options.CommonRolloutRNG || m.Stages[1].CommonRolloutRNG ||
-			m.Stages[1].Kind != "strategy" || m.Stages[1].Roots != uint64(o.options.StrategyRoots) ||
-			m.Stages[1].Examples != m.StrategyRows || m.Stages[1].RegretHands != nil || m.Stages[1].LateCoverage != nil ||
-			m.Stages[1].FullRegret != nil || m.Stages[1].ChipRegret != nil || m.Stages[1].MatchedHand != nil ||
-			o.archivedChip && m.Stages[2].Kind != "value" {
-			return fmt.Errorf("invalid fixed cohort collection receipts")
-		}
-		m.Stages = m.Stages[:2]
-		if !m.Stages[0].validFixedRegret(o.options, g.Iteration) {
+			m.Stages[0].Examples != current.Rows || m.Stages[0].CommonRolloutRNG != o.options.CommonRolloutRNG ||
+			!m.Stages[0].validFixedRegret(o.options, g.Iteration) {
 			return fmt.Errorf("fixed cohort slot %d has an inconsistent regret traversal receipt", i)
 		}
 		if !checkpoint(m.Advantage, m.ID, "advantage", "", parent.Advantage.GetModel(), regretRows) ||
-			!validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) ||
+			!validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) {
+			return fmt.Errorf("fixed cohort slot %d has an uncommitted Advantage or wrong parent", i)
+		}
+		if o.options.DirectAdvantage {
+			if m.Policy != nil || len(m.Strategy) != 0 || m.StrategyRows != 0 {
+				return fmt.Errorf("fixed cohort slot %d has unexpected Policy weights or Strategy data", i)
+			}
+			continue
+		}
+		s := m.Stages[1]
+		if s.CommonRolloutRNG || s.Kind != "strategy" || s.Roots != uint64(o.options.StrategyRoots) ||
+			s.Examples != m.StrategyRows || s.RegretHands != nil || s.LateCoverage != nil ||
+			s.FullRegret != nil || s.ChipRegret != nil || s.MatchedHand != nil ||
+			o.archivedChip && m.Stages[2].Kind != "value" ||
 			!checkpoint(m.Policy, m.ID, "policy", "", parent.Policy.GetModel(), m.StrategyRows) ||
 			m.Policy.GetPolicyLearningRate() != o.options.PolicyLearningRate ||
 			!owns(m.Strategy, m.ID+"-strategy", o.options.StrategyRoots) {
-			return fmt.Errorf("fixed cohort slot %d has an uncommitted head, data or wrong parent", i)
+			return fmt.Errorf("fixed cohort slot %d has an invalid historical Policy or Strategy receipt", i)
 		}
+		m.Stages = m.Stages[:2]
 	}
 	_, _, err := p.resolve(pool)
 	return err

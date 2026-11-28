@@ -2,7 +2,7 @@
 
 Офлайн-тренажёр для **Spin & Gold 3‑Max ×4**. Не подключается к покерному клиенту и не играет на деньги.
 
-Единственный режим `pokerlab run` — **Chip EV (A)**: пять постоянных линий, в каждой две сети (`Advantage`, `Policy`). Траверс останавливается после расчёта целевой раздачи; оценка героя — его стек / 1500. Каждая `Policy` дистиллирует только свою свежую `Advantage`. Арена не влияет на обучение. См. [протокол](SUMMARY.md) и [следующие задачи](ROADMAP.md).
+Единственный режим новых `pokerlab run` — **Chip EV (A) с прямой Advantage**: пять постоянных линий, по одной сети на линию. Траверс останавливается после расчёта целевой раздачи; оценка героя — его стек / 1500. Для игры оценки regret превращаются в вероятности через regret matching, без Strategy-датасета, отдельной `Policy` или усреднения по поколениям. Арена не влияет на обучение. См. [протокол](SUMMARY.md) и [следующие задачи](ROADMAP.md).
 
 ## Запуск
 
@@ -20,26 +20,26 @@ export POKERLAB_S3_ENDPOINT=http://127.0.0.1:59000
 export POKERLAB_S3_ACCESS_KEY=pokerlab
 export POKERLAB_S3_SECRET_KEY=pokerlab-minio-local
 
-bin/pokerlab run --device cpu --iterations 1 --roots 64 --strategy-roots 96 \
+bin/pokerlab run --device cpu --iterations 1 --roots 64 \
   --width 32 --blocks 1 --steps 8 --optimizer-checkpoint-every 4 --monitor-sample-roots 0
 ```
 
 Для полного прогона используйте `bin/pokerlab run --device cuda --python .venv-cuda/bin/python --seed <новый-seed>`. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
 
-По умолчанию `run` запускает отдельный Go-траверсер и Python-воркер. Можно использовать `--traverser inline` для проверки или `--traverser attach` с отдельной командой `pokerlab traverser`. Незащищённый gRPC доступен только на loopback; внешним воркерам нужен mTLS. Воркеры получают подписанные ссылки, без учётных данных хранилища.
+По умолчанию `run` запускает отдельный Go-траверсер и Python-воркер. Можно использовать `--traverser inline` для проверки или `--traverser attach` с отдельной командой `pokerlab traverser` из той же сборки (для прямой `Advantage` нужен протокол v16). Незащищённый gRPC доступен только на loopback; внешним воркерам нужен mTLS. Воркеры получают подписанные ссылки, без учётных данных хранилища.
 
 PostgreSQL хранит план, закоммиченные поколения и SHA-квитанции; MinIO — payload. `pokerlab run --resume run-…` восстанавливает закреплённый рецепт и AdamW внутри прерванного фита. Старые прогоны не мигрируют при `--resume`.
 
-### Продолжение A/G8
+### Продолжение A/G9
 
 ```sh
-bin/pokerlab run --continue-chip-run run-2746769504 --continue-chip-generation 8 \
+bin/pokerlab run --continue-chip-run run-568429407 --continue-chip-generation 9 \
   --device cuda --python .venv-cuda/bin/python --dataset-mib 4096 --prepare-only
 # Из вывода --prepare-only возьмите новый run ID. Когда GPU свободен:
 bin/pokerlab run --resume "$NEW_RUN_ID" --api-restarts 8
 ```
 
-По умолчанию продолжение обучает одно поколение (здесь G9); `--iterations` задаёт абсолютное последнее поколение. Подготовка копирует только SHA-проверенные веса пяти пар и свежие regret-шарды источника. `--prepare-only` не запускает воркера. Старые optimizer snapshots, Strategy-данные и учителя не импортируются. G9 получает новые seed по своему абсолютному номеру, сохраняет двухпоколенное окно regret (`G8 + G9`) и использует полное число шагов на голову.
+По умолчанию продолжение обучает одно поколение (здесь G10); `--iterations` задаёт абсолютное последнее поколение. Подготовка копирует только пять SHA-проверенных `Advantage` и свежие regret-шарды источника. `--prepare-only` не запускает воркера. Веса `Policy`, optimizer snapshots и Strategy-данные не импортируются. В примере G10 использует `Advantage` G9 для игры всех мест в траверсе, свой replay G9+G10 и 12 288 шагов на линию. Исходный G9 остаётся в прежнем формате.
 
 ## Оценка
 
@@ -60,7 +60,7 @@ bin/pokerlab audit-decisions --run run-2746769504 --generation 8 > decisions.jso
 python -m scripts.decision_audit_report decisions.json > decisions.md
 ```
 
-Для A/G9 используйте `--run "$NEW_RUN_ID" --generation 9 --baseline-run run-2746769504 --baseline-generation 8`. Парная внешняя оценка между поколениями: `audit-cohort-holdout --candidate "$NEW_RUN_ID" --iteration 9 --control run-2746769504 --control-iteration 8` с отдельным `--seed` и закреплённым независимым соперником (`-h`).
+Для исторического A/G9 используйте `--run run-568429407 --generation 9 --baseline-run run-2746769504 --baseline-generation 8`. Парная внешняя оценка между поколениями: `audit-cohort-holdout --candidate "$NEW_RUN_ID" --iteration 10 --control run-568429407 --control-iteration 9` с отдельным `--seed` и закреплённым независимым соперником (`-h`).
 
 Аудит читает фиксированные контрольные точки и выводит вероятности действий, цену ошибки и массу на уверенно худших действиях. Эталон использует одинаковые скрытые миры для всех действий и заданный сценарий доигрывания check/call; это диагностика, не GTO.
 
@@ -74,9 +74,9 @@ go vet ./...
 .venv/bin/python -m unittest discover -s . -p 'test_*.py'
 .venv/bin/python -m scripts.matched_hand_smoke --binary bin/pokerlab \
   --device cpu --python .venv/bin/python --width 32 --blocks 1 --steps 8 \
-  --roots 64 --strategy-roots 96
+  --roots 64
 ```
 
-Канарейка создаёт отдельный прогон на четыре поколения. Проверяет восстановление AdamW в G2, окно regret replay и единственного учителя, 30 живых весов G2–G4, сохранённые SHA и отсутствие третьей головы.
+Канарейка создаёт отдельный прогон на четыре поколения. Проверяет восстановление AdamW в G2, окно regret replay, 15 живых весов G2–G4, сохранённые SHA и отсутствие `Policy` и Strategy в новом прогоне.
 
 Прежняя реализация и история экспериментов сохранены в коммите `52ca4f3`. Архивы прогонов в PostgreSQL, MinIO и локальных `runs/` не входят в Git.

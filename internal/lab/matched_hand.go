@@ -80,6 +80,9 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.Continuation = cfr.MatchedChip
 	o.PopulationAveragePolicy = false
 	o.applyMatchedHandDefaults(explicit)
+	o.DirectAdvantage = true
+	o.StrategyRoots = 0
+	o.MatchedWarmup = !explicit["steps"]
 	if o.ChipParent != nil && !explicit["iterations"] {
 		o.Iterations = o.baseGeneration() + 1
 	}
@@ -88,6 +91,11 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 func (o Options) validateMatchedHand() error {
 	if err := o.validateChipParentRequest(); err != nil {
 		return err
+	}
+	if o.DirectAdvantage && (o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationAveragePolicy ||
+		o.StrategyRoots != 0 || o.PolicyWidth != 0 || o.PolicyBlocks != 0 || o.PolicySteps != 0 ||
+		o.PolicyLearningRate != 0 || o.PolicyValidationRoots != 0) {
+		return fmt.Errorf("direct Advantage is only for Chip EV and has no Strategy or Policy fit")
 	}
 	if o.MatchedArena != nil {
 		a := o.MatchedArena
@@ -114,6 +122,9 @@ func (o Options) validateMatchedHand() error {
 }
 
 func (o Options) cohortTeachers(history []Generation, slot int, current *wire.Model) []teacherPlan {
+	if o.DirectAdvantage {
+		return nil
+	}
 	all := fixedCohortTeachers(history, slot, current, o.PopulationAveragePolicy)
 	if o.MatchedHandLeaf != "" {
 		return all[max(0, len(all)-retainedCohortWeights):]

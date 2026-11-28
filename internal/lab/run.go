@@ -58,6 +58,7 @@ type Options struct {
 	HandChipRegret                                            bool                 `json:"hand_chip_regret,omitempty"`
 	MatchedHandLeaf                                           string               `json:"matched_hand_leaf,omitempty"`
 	MatchedWarmup                                             bool                 `json:"matched_warmup,omitempty"`
+	DirectAdvantage                                           bool                 `json:"direct_advantage,omitempty"`
 	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
 	ChipParent                                                *ChipParent          `json:"chip_parent,omitempty"`
 	FullRegretMaxHands                                        int                  `json:"full_regret_max_hands,omitempty"`
@@ -95,7 +96,7 @@ func (o Options) validate() error {
 		name string
 		n    int
 	}{
-		{"iterations", o.Iterations}, {"roots", o.Roots}, {"strategy-roots", o.StrategyRoots},
+		{"iterations", o.Iterations}, {"roots", o.Roots},
 		{"eval-seeds", o.EvalSeeds}, {"workers", o.Workers}, {"shard-size", o.ShardSize},
 		{"inference-batch", o.InferenceBatch}, {"steps", o.Steps}, {"train-batch", o.TrainBatch},
 		{"reservoir", o.Reservoir}, {"width", o.Width}, {"blocks", o.Blocks}, {"torch-threads", o.TorchThreads},
@@ -108,6 +109,9 @@ func (o Options) validate() error {
 		(o.ProbeRoots > 0 && o.CacheMiB == 0) || o.Workers > 1024 || o.InferenceBatch > 4096 ||
 		o.DatasetMiB < 0 || o.DatasetMiB > 1<<30 {
 		return fmt.Errorf("invalid model width, batch delay, worker limit, or cache/probe configuration")
+	}
+	if !o.DirectAdvantage && (o.StrategyRoots <= 0 || o.StrategyRoots > 1<<30) {
+		return fmt.Errorf("--strategy-roots out of range")
 	}
 	if o.PolicyWidth < 0 || o.PolicyWidth > 512 || o.PolicyWidth%32 != 0 ||
 		o.PolicyBlocks < 0 || o.PolicyBlocks > 12 || o.PolicySteps < 0 || o.PolicySteps > 1<<30 ||
@@ -240,6 +244,9 @@ func (o Options) localWorkerResident() int {
 	}
 	base := max(4, o.LeagueSize+2)
 	if o.PopulationSize != 0 {
+		if o.DirectAdvantage {
+			return max(base, 2*o.PopulationSize+1) // parents, fresh checkpoints and the optional arena rival
+		}
 		return max(base, 2*o.PopulationSize+4)
 	}
 	if o.FrozenPrefix == nil || !o.FrozenPrefix.Extension {
@@ -324,9 +331,9 @@ const wireLimit = 16 << 20
 
 func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	if opt.Resume == "" {
-		if opt.MatchedHandLeaf != cfr.MatchedChip || opt.PopulationAveragePolicy ||
+		if opt.MatchedHandLeaf != cfr.MatchedChip || !opt.DirectAdvantage ||
 			opt.Continuation != "" && opt.Continuation != cfr.MatchedChip {
-			return "", fmt.Errorf("new training runs require Chip EV and one current teacher per line")
+			return "", fmt.Errorf("new training runs require Chip EV with direct Advantage play")
 		}
 		opt.Continuation = cfr.MatchedChip
 	}
@@ -375,6 +382,7 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	m := NewMonitor(filepath.Base(dir), opt.Iterations, b)
 	m.setArm(opt.MatchedHandLeaf)
 	m.setChipParent(opt.ChipParent)
+	m.view.DirectAdvantage = opt.DirectAdvantage
 	if opt.WorkerTLS.Enabled() {
 		m.view.WorkerTransport = "mtls"
 	}

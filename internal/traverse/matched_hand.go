@@ -8,7 +8,20 @@ import (
 )
 
 type matchedHandPlan struct {
-	roster map[string]bool
+	roster          map[string]bool
+	directAdvantage bool
+}
+
+func usesDirectAdvantageRoster(j *wire.TraverseJob) bool {
+	if j.GetMatchedHandLeaf() == "" || j.GetMatchedHeroPolicyId() == "" {
+		return false
+	}
+	for _, m := range j.GetModels() {
+		if m.GetId() == j.GetMatchedHeroPolicyId() {
+			return m.GetHead() == "advantage"
+		}
+	}
+	return false
 }
 
 func bindMatchedHand(j *wire.TraverseJob, models map[string]*wire.Model) (matchedHandPlan, error) {
@@ -33,16 +46,22 @@ func bindMatchedHand(j *wire.TraverseJob, models map[string]*wire.Model) (matche
 	if len(j.MatchedPolicyRoster) != 5 {
 		return plan, fmt.Errorf("Chip EV requires the five-line frozen roster")
 	}
+	head := models[j.MatchedPolicyRoster[0]].GetHead()
+	plan.directAdvantage = head == "advantage"
+	if !plan.directAdvantage && head != "policy" {
+		return plan, fmt.Errorf("invalid matched roster head")
+	}
 	plan.roster = make(map[string]bool, len(j.MatchedPolicyRoster))
 	for _, id := range j.MatchedPolicyRoster {
 		m := models[id]
-		if id == "" || m.GetHead() != "policy" || !m.GetExactBlindClock() {
-			return plan, fmt.Errorf("invalid matched frozen Policy")
+		if id == "" || plan.roster[id] || m.GetHead() != head || !m.GetExactBlindClock() ||
+			(plan.directAdvantage && !m.GetStableAdvantageInference()) {
+			return plan, fmt.Errorf("invalid or mixed matched frozen roster")
 		}
 		plan.roster[id] = true
 	}
 	if !plan.roster[j.MatchedHeroPolicyId] {
-		return plan, fmt.Errorf("hero's matching Policy is absent from the roster")
+		return plan, fmt.Errorf("hero's frozen action model is absent from the roster")
 	}
 	return plan, nil
 }
@@ -57,8 +76,9 @@ func (p matchedHandPlan) validateRoot(root *wire.TraverseRoot, j *wire.TraverseJ
 		}
 		if seat == int(root.Seat) {
 			m := models[id]
-			if m.GetHead() != "advantage" || !m.GetExactBlindClock() || !m.GetStableAdvantageInference() {
-				return fmt.Errorf("matched root hero must use frozen stable Advantage")
+			if m.GetHead() != "advantage" || !m.GetExactBlindClock() || !m.GetStableAdvantageInference() ||
+				(p.directAdvantage && id != j.MatchedHeroPolicyId) {
+				return fmt.Errorf("matched root hero must use its frozen stable Advantage")
 			}
 		} else {
 			if !p.roster[id] {

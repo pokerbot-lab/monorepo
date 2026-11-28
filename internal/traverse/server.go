@@ -16,9 +16,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const Version = "pokerlab-traverser-v15"
+const Version = "pokerlab-traverser-v16"
 const matchedHandVersion = "pokerlab-traverser-v13"
-const previousVersion = "pokerlab-traverser-v14"
+const preChipOnlyVersion = "pokerlab-traverser-v14"
+const chipOnlyVersion = "pokerlab-traverser-v15"
 const handChipVersion = "pokerlab-traverser-v12"
 const guardedFullVersion = "pokerlab-traverser-v11"
 const fullTournamentVersion = "pokerlab-traverser-v10"
@@ -107,7 +108,9 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 		return stream.Context().Err()
 	}
 	s.leases.Add(1)
-	if l.job.GetMatchedHandLeaf() != "" && protocol < 13 {
+	if protocol < 16 && usesDirectAdvantageRoster(l.job) {
+		err = fmt.Errorf("direct Advantage regret requires a v16 traverser; update the worker")
+	} else if l.job.GetMatchedHandLeaf() != "" && protocol < 13 {
 		err = fmt.Errorf("matched hand regret requires a v13 traverser; update the worker")
 	} else if l.job.GetHandChipRegret() && protocol < 12 {
 		err = fmt.Errorf("hand Chip EV requires a v12 traverser; update the worker")
@@ -143,7 +146,7 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 func protocolLevel(version string) int {
 	for i, known := range [...]string{legacyVersion, parallelRootVersion, parallelRolloutVersion,
 		trainingOpponentVersion, soloLabelVersion, wideRegretVersion, exactClockVersion, lateRegretVersion, commonRolloutVersion,
-		fullTournamentVersion, guardedFullVersion, handChipVersion, matchedHandVersion, previousVersion, Version} {
+		fullTournamentVersion, guardedFullVersion, handChipVersion, matchedHandVersion, preChipOnlyVersion, chipOnlyVersion, Version} {
 		if version == known {
 			return i + 1
 		}
