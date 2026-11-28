@@ -60,7 +60,7 @@ func (o *Options) applyMatchedHandDefaults(explicit map[string]bool) {
 		to   *bool
 	}{
 		{"population-fixed-lines", &o.PopulationFixedLines},
-		{"population-average-policy", &o.PopulationAveragePolicy}, {"exact-blind-clock", &o.ExactBlindClock},
+		{"exact-blind-clock", &o.ExactBlindClock},
 		{"stable-advantage-inference", &o.StableAdvantageInference},
 	} {
 		if !explicit[field.flag] {
@@ -78,10 +78,17 @@ func (o *Options) applyMatchedHandDefaults(explicit map[string]bool) {
 func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.MatchedHandLeaf = cfr.MatchedChip
 	o.Continuation = cfr.MatchedChip
+	o.PopulationAveragePolicy = false
 	o.applyMatchedHandDefaults(explicit)
+	if o.ChipParent != nil && !explicit["iterations"] {
+		o.Iterations = o.baseGeneration() + 1
+	}
 }
 
 func (o Options) validateMatchedHand() error {
+	if err := o.validateChipParentRequest(); err != nil {
+		return err
+	}
 	if o.MatchedArena != nil {
 		a := o.MatchedArena
 		if o.MatchedHandLeaf == "" || !curveDigest(a.RivalSHA) || a.RivalManifest == "" ||
@@ -96,7 +103,7 @@ func (o Options) validateMatchedHand() error {
 		return nil
 	}
 	if o.MatchedHandLeaf != cfr.MatchedChip || o.ArtifactBucket == "" || o.PopulationSize != 5 ||
-		!o.PopulationFixedLines || !o.PopulationAveragePolicy || !o.ExactBlindClock ||
+		!o.PopulationFixedLines || !o.ExactBlindClock ||
 		!o.StableAdvantageInference || o.PopulationLateCoverage || o.PopulationReplay != terminalReplayWindow ||
 		!o.ExpireRegretPayloads || o.HandChipRegret || o.FullTournamentRegret || o.guardedFullRegret() ||
 		o.CommonRolloutRNG || o.TraverseRolloutWorkers != 0 || o.AdvantageOpeningQuota != 0 || o.DatasetMiB <= 0 ||

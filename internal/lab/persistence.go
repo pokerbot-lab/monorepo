@@ -103,6 +103,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	if o.MatchedHandLeaf == cfr.MatchedChip && !archivedChip {
 		v += ":two-head-chip-ev-v1"
 	}
+	if o.ChipParent != nil {
+		v += ":" + chipContinuationProtocol
+	}
 	return v
 }
 
@@ -117,6 +120,7 @@ type runSetup struct {
 	created      time.Time
 	objects      *objectstore.Store
 	committed    int
+	state        string
 	archivedChip bool // read-only loading of existing A checkpoints
 }
 
@@ -165,6 +169,11 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 		return out, err
 	}
 	out.rules.ExactBlindClock = opt.ExactBlindClock
+	source, err := pinChipParent(ctx, &opt, out.rules)
+	if err != nil {
+		return out, err
+	}
+	out.options = opt
 	base, err := filepath.Abs(opt.Directory)
 	if err != nil {
 		return out, err
@@ -186,6 +195,11 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 			return out, err
 		}
 	}
+	if source != nil {
+		if err := out.copyChipParent(ctx, source); err != nil {
+			return out, err
+		}
+	}
 	options, err := json.Marshal(opt)
 	if err != nil {
 		return out, err
@@ -194,8 +208,13 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 	if err != nil {
 		return out, err
 	}
-	err = out.store.Create(ctx, ledger.Run{ID: id, Version: recoveryVersionFor(opt), Directory: out.dir,
-		Options: options, Rules: rules})
+	record := ledger.Run{ID: id, Version: recoveryVersionFor(opt), Directory: out.dir,
+		Options: options, Rules: rules, Iteration: opt.baseGeneration()}
+	if p := opt.ChipParent; p != nil {
+		err = out.store.CreateContinuation(ctx, record, p.Run, p.artifacts())
+	} else {
+		err = out.store.Create(ctx, record)
+	}
 	return out, err
 }
 
@@ -215,6 +234,12 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	}
 	if o.options.Continuation != cfr.MatchedChip {
 		return fmt.Errorf("run %s did not commit the two-head Chip EV recipe", run.ID)
+	}
+	if chosen := requested.ChipParent; chosen != nil {
+		p := o.options.ChipParent
+		if p == nil || chosen.Run != p.Run || chosen.Generation != p.Generation {
+			return fmt.Errorf("cannot change the pinned Chip EV parent when resuming")
+		}
 	}
 	if requested.ExactBlindClock && !o.options.ExactBlindClock {
 		return fmt.Errorf("cannot enable obs-v2 while resuming an obs-v1 run")
@@ -312,8 +337,11 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	if err != nil {
 		return err
 	}
-	if len(history) != run.Iteration || len(history) > o.options.Iterations {
+	if len(history)+o.options.baseGeneration() != run.Iteration || run.Iteration > o.options.Iterations {
 		return fmt.Errorf("generation ledger is inconsistent")
+	}
+	if err := o.options.validatePinnedChipParent(run.ID, o.artifacts); err != nil {
+		return err
 	}
 	if p := o.options.FrozenPrefix; p != nil && (len(history) < p.Through || p.Source == run.ID) {
 		return fmt.Errorf("inconsistent frozen prefix for %s", run.ID)
@@ -321,11 +349,12 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	if err := o.loadHistory(history); err != nil {
 		return err
 	}
-	retired, err := retiredRegretArtifacts(o.options, o.history, o.dir, o.objects)
+	retention := o.options.chipRetentionHistory(o.history, o.objects)
+	retired, err := retiredRegretArtifacts(o.options, retention, o.dir, o.objects)
 	if err != nil {
 		return err
 	}
-	other, err := retiredMatchedArtifacts(o.options, o.history, o.objects)
+	other, err := retiredMatchedArtifacts(o.options, retention, o.objects)
 	if err != nil {
 		return err
 	}
@@ -375,16 +404,17 @@ func (o *runSetup) loadHistory(history [][]byte) error {
 	}
 	teachers, incumbentID := []teacherPlan{{weight: 1}}, ""
 	for i, record := range history {
+		it := i + 1 + o.options.baseGeneration()
 		var g Generation
 		if err := json.Unmarshal(record, &g); err != nil {
 			return err
 		}
-		if g.Iteration != i+1 || (g.League != nil) != (o.options.LeagueSize != 0) {
-			return fmt.Errorf("invalid persisted generation %d", i+1)
+		if g.Iteration != it || (g.League != nil) != (o.options.LeagueSize != 0) {
+			return fmt.Errorf("invalid persisted generation %d", it)
 		}
 		if o.options.PopulationSize != 0 {
 			if err := o.validatePopulationGeneration(g, refName); err != nil {
-				return fmt.Errorf("population generation %d: %w", i+1, err)
+				return fmt.Errorf("population generation %d: %w", it, err)
 			}
 			o.history = append(o.history, g)
 			continue

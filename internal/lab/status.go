@@ -70,6 +70,8 @@ type Status struct {
 	Run                  string          `json:"run"`
 	Arm                  string          `json:"arm,omitempty"`
 	Source               string          `json:"source,omitempty"`
+	ParentRun            string          `json:"parent_run,omitempty"`
+	ParentGeneration     int             `json:"parent_generation,omitempty"`
 	Stage                string          `json:"stage"`
 	Detail               string          `json:"detail"`
 	Device               string          `json:"device"`
@@ -111,6 +113,15 @@ func NewMonitor(run string, iterations int, batcher *neural.Batcher) *Monitor {
 	return &Monitor{view: Status{Run: run, Iterations: iterations, StartedAt: t, Storage: "filesystem",
 		ArtifactStorage: "filesystem", WorkerTransport: "loopback", Source: "live", Arm: "legacy"},
 		since: t, batcher: batcher, models: make(map[modelSignalKey]ModelSignal), instance: t.UTC().Format(time.RFC3339Nano)}
+}
+
+func (m *Monitor) setChipParent(p *ChipParent) {
+	if p == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.view.ParentRun, m.view.ParentGeneration = p.Run, p.Generation
 }
 
 func (m *Monitor) SetArtifactStorage(storage string) {

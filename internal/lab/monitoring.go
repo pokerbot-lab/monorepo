@@ -135,7 +135,11 @@ type monitorLive struct {
 func (m *Monitor) live() monitorLive {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: len(m.view.History), FitCursor: m.lossSeq}
+	var committed int
+	if n := len(m.view.History); n > 0 {
+		committed = m.view.History[n-1].Iteration
+	}
+	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed, FitCursor: m.lossSeq}
 }
 
 func (m *Monitor) signals() []ModelSignal {

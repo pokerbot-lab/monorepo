@@ -57,7 +57,7 @@ func (r *run) fitCohortHead(ctx context.Context, it int, label, head, profile st
 		return nil, err
 	}
 	if t.GetSeen() != int64(rows) || t.GetExamples() != int64(min(rows, uint64(r.options.Reservoir))) ||
-		t.GetModel().GetExactBlindClock() != (r.options.ExactBlindClock && head != "value") ||
+		t.GetModel().GetExactBlindClock() != r.options.ExactBlindClock ||
 		t.GetModel().GetStableAdvantageInference() != (r.options.StableAdvantageInference && head == "advantage") ||
 		t.GetPolicyInitialized() || t.GetLineageParentId() != parent.GetId() {
 		return nil, fmt.Errorf("%s: worker did not verify its cohort replay or parent", label)
@@ -73,7 +73,7 @@ func (r *run) writeFixedCohort(pop []*PopulationMember) error {
 }
 
 func (r *run) executeFixedCohort(ctx context.Context) error {
-	pool := fixedFounders(r.options.PopulationSize)
+	pool := r.options.cohortStart(r.objects)
 	for _, g := range r.history {
 		var err error
 		pool, _, err = g.Population.resolve(pool)
@@ -86,7 +86,7 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 			return err
 		}
 	}
-	for it := len(r.history) + 1; it <= r.options.Iterations; it++ {
+	for it := r.options.baseGeneration() + len(r.history) + 1; it <= r.options.Iterations; it++ {
 		p, err := r.fixedCohortRound(ctx, it, pool)
 		if err != nil {
 			return fmt.Errorf("fixed cohort iteration %d: %w", it, err)
@@ -95,7 +95,7 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		// Publish all five triples in one generation commit; no selected
+		// Publish all five pairs in one generation commit; no selected
 		// checkpoint or champion field is written in this experiment.
 		g := Generation{Iteration: it, Continuation: r.options.Continuation, Population: p}
 		var byName map[string]ledger.Artifact
@@ -117,7 +117,7 @@ func (r *run) executeFixedCohort(ctx context.Context) error {
 				}
 				return ""
 			}
-			check := runSetup{options: r.options, rules: r.rules, history: r.history, artifacts: byName}
+			check := runSetup{options: r.options, rules: r.rules, history: r.history, artifacts: byName, objects: r.objects}
 			if err := check.validateFixedCohort(g, nameOf); err != nil {
 				return err
 			}
@@ -243,15 +243,15 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 		len(p.Candidates) != o.options.PopulationSize || len(p.Next) != o.options.PopulationSize ||
 		g.Policy != nil || g.Advantage != nil || g.Promoted || g.Continuation != payoff ||
 		len(g.RegretShards) != 0 || len(g.StrategyShards) != 0 || len(g.Results) != 0 || len(g.DatasetStages) != 0 ||
-		g.Iteration != len(o.history)+1 {
+		g.Iteration != o.options.baseGeneration()+len(o.history)+1 {
 		return fmt.Errorf("fixed cohort must commit every pair without selection or split heads")
 	}
 	if !validMatchedArena(o.options, g.Iteration, p) {
 		return fmt.Errorf("invalid or missing independent matched arena receipt")
 	}
-	pool := fixedFounders(o.options.PopulationSize)
-	if it := g.Iteration; it > 1 {
-		for i, c := range o.history[it-2].Population.Candidates {
+	pool := o.options.cohortStart(o.objects)
+	if len(o.history) > 0 {
+		for i, c := range o.history[len(o.history)-1].Population.Candidates {
 			pool[i] = c.Member
 		}
 	}

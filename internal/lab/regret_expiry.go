@@ -75,11 +75,15 @@ func removeLocalRetired(dir, name string) (int64, error) {
 }
 
 func (r *run) expireCommittedRegrets(ctx context.Context, receipts map[string]ledger.Artifact) error {
-	if !r.options.ExpireRegretPayloads || len(r.history) <= terminalReplayWindow {
+	if !r.options.ExpireRegretPayloads {
+		return nil
+	}
+	history := r.options.chipRetentionHistory(r.history, r.objects)
+	if len(history) <= terminalReplayWindow {
 		return nil
 	}
 	// Previous retirements are handled at their commit or during recovery.
-	window := r.history[len(r.history)-terminalReplayWindow-1:]
+	window := history[len(history)-terminalReplayWindow-1:]
 	retired, err := retiredRegretArtifacts(r.options, window, r.dir, r.objects)
 	if err != nil {
 		return err

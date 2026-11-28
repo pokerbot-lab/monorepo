@@ -204,9 +204,15 @@ func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, 
 		return setup, err
 	}
 	setup.artifacts = make(map[string]ledger.Artifact, len(receipts))
-	setup.committed = source.Iteration
+	setup.committed, setup.state = source.Iteration, source.State
 	for _, a := range receipts {
 		setup.artifacts[a.Name] = a
+	}
+	if through <= o.baseGeneration() || len(history) != through-o.baseGeneration() || source.Iteration > o.Iterations {
+		return setup, fmt.Errorf("generation %d is not part of a complete committed prefix of %s", through, runID)
+	}
+	if err := o.validatePinnedChipParent(runID, setup.artifacts); err != nil {
+		return setup, err
 	}
 	if err := setup.loadHistory(history); err != nil {
 		return setup, err

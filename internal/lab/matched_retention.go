@@ -70,7 +70,8 @@ func (r *run) expireCommittedMatchedPayloads(ctx context.Context, receipts map[s
 	if r.options.MatchedHandLeaf == "" || len(r.history) == 0 {
 		return nil
 	}
-	window := r.history[max(0, len(r.history)-retainedCohortWeights-1):]
+	history := r.options.chipRetentionHistory(r.history, r.objects)
+	window := history[max(0, len(history)-retainedCohortWeights-1):]
 	now, err := retiredMatchedArtifacts(r.options, window, r.objects)
 	if err != nil {
 		return err

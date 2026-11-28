@@ -35,7 +35,7 @@ func (m *Monitor) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	put("run_info", base, 1)
 	put("stage_info", add(base, metricLabel{"stage", live.Stage}), 1)
 	put("iteration", base, float64(live.Iteration))
-	put("committed_generations", base, float64(live.Committed))
+	put("committed_generations", base, float64(max(0, live.Committed-live.ParentGeneration)))
 	put("traversal_nodes_per_second", base, live.NodesPerSec)
 	put("inference_mean_batch", base, live.Inference.MeanBatchSize)
 	put("inference_queue_p95_milliseconds", base, float64(live.Inference.QueueP95MS))

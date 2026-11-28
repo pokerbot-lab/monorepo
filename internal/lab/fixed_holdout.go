@@ -19,6 +19,7 @@ type FixedHoldoutOptions struct {
 	Control, Candidate, RivalManifest, RivalSHA string
 	Directory, Python, Device                   string
 	Iteration, RivalIteration, Blocks, Workers  int
+	ControlIteration                            int
 	Seed                                        uint64
 	TeacherControl                              bool
 }
@@ -54,7 +55,8 @@ func sameArenaRules(a, b poker.Rules) bool {
 // reads are read-only, and neither training run needs to release ownership.
 func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldoutReport, error) {
 	var out FixedHoldoutReport
-	if o.Control == o.Candidate || (o.Control == "") != o.TeacherControl ||
+	if o.Control == o.Candidate || (o.Control == "") != o.TeacherControl || o.ControlIteration < 0 ||
+		o.TeacherControl && o.ControlIteration != 0 ||
 		o.Seed == 0 || o.Directory == "" || o.Python == "" ||
 		o.Blocks < 2 || o.Blocks > 8192 || o.Workers < 1 || o.Workers > 512 ||
 		o.Iteration < 1 || o.RivalIteration < 1 || !curveDigest(o.RivalSHA) {
@@ -66,7 +68,10 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 	}
 	control := candidate
 	if !o.TeacherControl {
-		control, err = loadFixedPrefix(ctx, o.Control, o.Iteration)
+		if o.ControlIteration == 0 {
+			o.ControlIteration = o.Iteration
+		}
+		control, err = loadFixedPrefix(ctx, o.Control, o.ControlIteration)
 		if err != nil {
 			return out, err
 		}
@@ -100,7 +105,8 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 		Rival: LearnedOpponent{Manifest: o.RivalManifest, Run: ref.Status.Run, TrainingSeed: ref.Options.Seed,
 			Generation: o.RivalIteration, Checkpoint: rival.Id},
 	}
-	left, right := control.history[o.Iteration-1].Population.Candidates, candidate.history[o.Iteration-1].Population.Candidates
+	left := control.history[len(control.history)-1].Population.Candidates
+	right := candidate.history[len(candidate.history)-1].Population.Candidates
 	approved := []auditCheckpointSource{{model: rival, objects: rivalObjects}}
 	mixes := make([][]teacherPlan, len(right))
 	if o.TeacherControl {
@@ -118,8 +124,7 @@ func AuditFixedHoldout(ctx context.Context, o FixedHoldoutOptions) (FixedHoldout
 		approved = append(approved, auditCheckpointSource{y, candidate.objects})
 		line := FixedHoldoutLine{Lineage: a.Member.Lineage, Candidate: y.Id}
 		if o.TeacherControl {
-			mixes[i] = fixedCohortTeachers(candidate.history[:o.Iteration-1], i, b.Member.Advantage.Model,
-				candidate.options.PopulationAveragePolicy)
+			mixes[i] = candidate.options.cohortTeachers(candidate.history[:len(candidate.history)-1], i, b.Member.Advantage.Model)
 			for _, teacher := range mixes[i] {
 				approved = append(approved, auditCheckpointSource{teacher.model, candidate.objects})
 			}

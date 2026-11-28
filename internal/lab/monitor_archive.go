@@ -83,6 +83,7 @@ func archiveMonitor(archive manifest) *Monitor {
 	s.Source = "archive"
 	m.view = s
 	m.setArm(archive.Options.MatchedHandLeaf)
+	m.setChipParent(archive.Options.ChipParent)
 	if m.view.Arm == "" {
 		m.view.Arm = "legacy"
 	}
@@ -158,6 +159,16 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
 		}
 	}
+	parents := setup.options.cohortStart(setup.objects)
+	if len(h) > 1 {
+		for i, c := range h[len(h)-2].Population.Candidates {
+			parents[i] = c.Member
+		}
+	} else if setup.options.ChipParent != nil {
+		for _, m := range parents {
+			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
+		}
+	}
 	err = cfr.Parallel(ctx, len(models), 4, func(ctx context.Context, i int) error {
 		return setup.objects.RegisterCheckpoint(ctx, models[i].Path, models[i].Id)
 	})
@@ -177,12 +188,6 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 	opt := setup.options
 	opt.MonitorSampleRoots = o.SampleRoots
 	r := run{options: opt, rules: setup.rules, history: h[:len(h)-1], batcher: b, monitor: NewMonitor(id, it, b)}
-	parents := fixedFounders(opt.PopulationSize)
-	if len(h) > 1 {
-		for i, c := range h[len(h)-2].Population.Candidates {
-			parents[i] = c.Member
-		}
-	}
 	r.collectModelObservations(ctx, it, &p, parents, populationPolicies(parents))
 	return g, nil
 }

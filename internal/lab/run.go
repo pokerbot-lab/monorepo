@@ -32,6 +32,7 @@ type Options struct {
 	Continuation                                              string
 	Traverser                                                 string
 	Resume                                                    string          `json:"-"`
+	PrepareOnly                                               bool            `json:"-"`
 	ArtifactBucket                                            string          `json:"artifact_bucket,omitempty"`
 	WorkerTLS                                                 workertls.Files `json:"-"`
 	OverridePython, OverrideTraverser                         bool            `json:"-"`
@@ -58,6 +59,7 @@ type Options struct {
 	MatchedHandLeaf                                           string               `json:"matched_hand_leaf,omitempty"`
 	MatchedWarmup                                             bool                 `json:"matched_warmup,omitempty"`
 	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
+	ChipParent                                                *ChipParent          `json:"chip_parent,omitempty"`
 	FullRegretMaxHands                                        int                  `json:"full_regret_max_hands,omitempty"`
 	FullRegretMaxActions                                      int                  `json:"full_regret_max_actions,omitempty"`
 	ArchiveExpiredRegret                                      bool                 `json:"archive_expired_regret,omitempty"`
@@ -322,10 +324,14 @@ const wireLimit = 16 << 20
 
 func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	if opt.Resume == "" {
-		if opt.MatchedHandLeaf != cfr.MatchedChip || opt.Continuation != "" && opt.Continuation != cfr.MatchedChip {
-			return "", fmt.Errorf("new training runs require the Chip EV recipe")
+		if opt.MatchedHandLeaf != cfr.MatchedChip || opt.PopulationAveragePolicy ||
+			opt.Continuation != "" && opt.Continuation != cfr.MatchedChip {
+			return "", fmt.Errorf("new training runs require Chip EV and one current teacher per line")
 		}
 		opt.Continuation = cfr.MatchedChip
+	}
+	if opt.PrepareOnly && (opt.Resume != "" || opt.ChipParent == nil) {
+		return "", fmt.Errorf("--prepare-only requires a new Chip EV continuation")
 	}
 	if opt.Traverser == "" {
 		opt.Traverser = "process"
@@ -368,6 +374,7 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	defer b.Close()
 	m := NewMonitor(filepath.Base(dir), opt.Iterations, b)
 	m.setArm(opt.MatchedHandLeaf)
+	m.setChipParent(opt.ChipParent)
 	if opt.WorkerTLS.Enabled() {
 		m.view.WorkerTransport = "mtls"
 	}
@@ -392,7 +399,15 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 		return dir, err
 	}
 
-	m.Stage(len(setup.history), "worker", "Waiting for the neural worker", "", 0, nil)
+	if opt.PrepareOnly {
+		m.Stage(opt.baseGeneration()+1, "prepared", "Chip EV continuation is ready to resume", "", 0, nil)
+		if err := r.save(); err != nil {
+			return dir, err
+		}
+		savedState = true // No workers or tasks were started; resume opens the ledger normally.
+		return dir, nil
+	}
+	m.Stage(opt.baseGeneration()+len(setup.history), "worker", "Waiting for the neural worker", "", 0, nil)
 	if err := r.save(); err != nil {
 		return dir, err
 	}

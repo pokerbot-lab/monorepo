@@ -89,7 +89,7 @@ def verify_canary(binary, directory):
             demand(x["leaf"] == "chip" and x["settled_leaves"] > 0 and x["chip_leaves"] == x["settled_leaves"]
                    and not regret.get("continuation_leaves"), "wrong Chip EV payoff path")
             demand([s["generation"] for s in rev] == list(range(max(1, it-1), it+1))
-                   and [teacher["weight"] for teacher in c["policy_teachers"]] == list(range(max(1, it-2), it+1))
+                   and c["policy_teachers"] == [{"id": member["advantage"]["model"]["id"], "weight": 1}]
                    and member["advantage"]["seen"] == sum(s["rows"] for s in rev),
                    "wrong regret/teacher windows or row count")
             resumed = member["advantage"].get("resumed_from_step", 0)

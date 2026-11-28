@@ -174,7 +174,7 @@ func (o Options) validatePopulation() error {
 	if o.LeagueSize != 0 || o.ProbeRoots != 0 || o.TeacherGateSeeds != 0 ||
 		o.PolicyValidationRoots != 0 || o.CrossoverSeeds != 0 || o.TrainingOpponentShare != 0 ||
 		o.RiverSeeds != 0 || o.RiverAuditRoots != 0 || o.FrozenPrefix != nil || o.AdvantageCurrentReplayCap != 0 {
-		return fmt.Errorf("population mode replaces single-learner league/gates/crossover/probes and uses rollout only")
+		return fmt.Errorf("population mode does not support single-learner league, gates, crossover or probes")
 	}
 	if o.PopulationFixedLines && (o.PopulationSoloTeacher ||
 		!o.boundedRegretReplay() && o.PopulationReplay < o.Iterations) {

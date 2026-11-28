@@ -81,7 +81,7 @@ func AuditCohortPrefix(ctx context.Context, o PrefixAuditOptions) (PrefixAuditRe
 		return out, err
 	}
 	out.Schema = setup.rules.ObservationSchema()
-	cp := setup.history[o.Iteration-1].Population.Candidates
+	cp := setup.history[len(setup.history)-1].Population.Candidates
 	if o.Lineage >= len(cp) {
 		return out, fmt.Errorf("no lineage in slot %d", o.Lineage)
 	}

@@ -46,9 +46,8 @@ func ReadCommittedPrefix(ctx context.Context, dsn, id string, through int) (Run,
 		if err != nil {
 			return err
 		}
-		if len(history) != through {
-			return fmt.Errorf("incomplete ledger generation prefix for %s (found %d)", id, len(history))
-		}
+		// A continuation starts after its imported boundary. The caller
+		// validates contiguity against the committed options and receipts.
 		rows, err = tx.Query(ctx, `SELECT artifact, digest, bytes FROM pokerlab_tasks
 			WHERE run_id=$1 AND state='complete'`, id)
 		if err != nil {

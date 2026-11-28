@@ -91,6 +91,7 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	var opt lab.Options
 	var matchedArena lab.MatchedArenaOptions
+	var chipParent lab.ChipParent
 	f := flag.NewFlagSet("run", flag.ExitOnError)
 	f.StringVar(&opt.Directory, "out", "runs", "parent directory for local run artifacts")
 	f.StringVar(&opt.Resume, "resume", "", "resume a PostgreSQL run ID from its committed tasks")
@@ -103,7 +104,7 @@ func run(ctx context.Context, args []string) error {
 	workerTLSFlags(f, &opt.WorkerTLS, "API")
 	f.StringVar(&opt.Traverser, "traverser", "process", "dataset traverser: process, attach or inline")
 	f.IntVar(&opt.ShardRetries, "shard-retries", 2, "retries for a disconnected traversal lease")
-	f.IntVar(&opt.Iterations, "iterations", 1, "CFR training iterations")
+	f.IntVar(&opt.Iterations, "iterations", 1, "final absolute generation (includes the parent generation number)")
 	f.IntVar(&opt.Roots, "roots", 128, "sampled regret roots per iteration")
 	f.IntVar(&opt.StrategyRoots, "strategy-roots", 128, "sampled strategy tournaments per iteration")
 	f.IntVar(&opt.PolicyValidationRoots, "policy-validation-roots", 0, "held-out teacher tournaments per iteration; zero disables")
@@ -121,7 +122,6 @@ func run(ctx context.Context, args []string) error {
 	f.BoolVar(&opt.PopulationSoloTeacher, "population-solo-teacher", false, "arena-select one lineage Advantage for Strategy labels, preserving the behavior snapshot draw")
 	f.BoolVar(&opt.PopulationFixedLines, "population-fixed-lines", true, "keep every lineage without selection or breeding")
 	f.BoolVar(&opt.PopulationLateCoverage, "population-late-coverage", false, "reserve regret roots for legal, preassigned late 3-max and HU starts")
-	f.BoolVar(&opt.PopulationAveragePolicy, "population-average-policy", false, "distill the reach-weighted mixture of own Advantage snapshots")
 	f.BoolVar(&opt.ExactBlindClock, "exact-blind-clock", false, "use obs-v2 with a lossless public blind timer in a new fixed cohort")
 	f.BoolVar(&opt.StableAdvantageInference, "stable-advantage-inference", false, "use the training encoder path for new fixed-cohort Advantage checkpoints")
 	f.BoolVar(&opt.CommonRolloutRNG, "common-rollout-rng", false, "couple action draws across continuation rollouts of a fixed-cohort regret root")
@@ -132,6 +132,9 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&matchedArena.RivalIteration, "matched-arena-rival-iteration", 2, "rival Policy generation")
 	f.IntVar(&matchedArena.Workers, "matched-arena-workers", 96, "bounded concurrent seed blocks on matched milestones")
 	f.Uint64Var(&matchedArena.Seed, "matched-arena-seed", 1234243859744999839, "independent arena master seed")
+	f.StringVar(&chipParent.Run, "continue-chip-run", "", "completed Chip EV source run; import its weights and last regret generation")
+	f.IntVar(&chipParent.Generation, "continue-chip-generation", 0, "latest committed generation of the Chip EV source")
+	f.BoolVar(&opt.PrepareOnly, "prepare-only", false, "verify and import the Chip EV source without starting workers or training")
 	f.IntVar(&opt.FullRegretMaxHands, "full-regret-max-hands", 0, "full-tree depth guard; default 512 at new fixed runs")
 	f.IntVar(&opt.FullRegretMaxActions, "full-regret-max-actions", 0, "full-tree actions-per-path guard; default 2048 at new fixed runs")
 	f.BoolVar(&opt.ArchiveExpiredRegret, "archive-expired-regret", false, "keep historical regret payloads for audit without using them in the two-generation replay")
@@ -176,6 +179,9 @@ func run(ctx context.Context, args []string) error {
 	if matchedArena.RivalManifest != "" || matchedArena.RivalSHA != "" {
 		opt.MatchedArena = &matchedArena
 	}
+	if chipParent.Run != "" || chipParent.Generation != 0 {
+		opt.ChipParent = &chipParent
+	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional argument: %s", f.Arg(0))
 	}
@@ -194,6 +200,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if *restarts < 0 || *restarts > 8 {
 		return fmt.Errorf("--api-restarts must be in 0..8")
+	}
+	if opt.PrepareOnly && *restarts > 0 {
+		return fmt.Errorf("--prepare-only does not run the API supervisor")
 	}
 	if *timeout > 0 {
 		var cancel context.CancelFunc

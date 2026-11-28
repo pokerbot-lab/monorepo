@@ -114,6 +114,47 @@ func (s *Store) Create(ctx context.Context, run Run) error {
 		run.ID, run.Version, run.Directory, run.Options, run.Rules)
 }
 
+// CreateContinuation starts at a committed source iteration without
+// importing its history or optimizer tasks. The destination payloads have
+// already passed SHA checks. Recheck all source receipts atomically.
+func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run.ID == "" || run.ID != s.runID || run.ID == source || source == "" || run.Iteration < 1 || len(pins) == 0 {
+		return fmt.Errorf("invalid continuation ledger commit")
+	}
+	data, err := json.Marshal(pins)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_runs (id, version, directory, options, rules, state, iteration)
+			SELECT $1,$2,$3,$4::jsonb,$5::jsonb,'running',$6::int
+			FROM pokerlab_runs WHERE id=$7 AND state='complete' AND iteration=$6::int`,
+			run.ID, run.Version, run.Directory, run.Options, run.Rules, run.Iteration, source)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("source run is no longer complete at generation %d", run.Iteration)
+		}
+		tag, err = tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt, artifact, digest, bytes, result)
+			SELECT $1,'parent/' || t.artifact,t.kind,t.digest,'complete',1,t.artifact,t.digest,t.bytes,'{}'::jsonb
+			FROM pokerlab_tasks t JOIN jsonb_to_recordset($3::jsonb) AS p("Name" text,"Digest" text,"Bytes" bigint)
+			ON t.artifact=p."Name" AND t.digest=p."Digest" AND t.bytes=p."Bytes"
+			WHERE t.run_id=$2 AND t.state='complete'`, run.ID, source, data)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(pins)) {
+			return fmt.Errorf("source artifact receipts changed before continuation commit")
+		}
+		return nil
+	})
+}
+
 // CreateFork publishes the run, copied artifact receipts, and complete
 // prefix in one transaction. The caller holds the source run lock on a
 // second connection and has verified the destination bytes.

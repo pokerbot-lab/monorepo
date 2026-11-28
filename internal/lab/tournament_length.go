@@ -183,7 +183,7 @@ func AuditTournamentLength(ctx context.Context, o TournamentLengthOptions) (Tour
 		return out, fmt.Errorf("length audit seed must be independent of training")
 	}
 	out.Rules = setup.rules
-	cp := setup.history[o.Iteration-1].Population.Candidates
+	cp := setup.history[len(setup.history)-1].Population.Candidates
 	var roster, focal []*wire.Model
 	for _, c := range cp {
 		roster = append(roster, c.Member.Policy.Model)

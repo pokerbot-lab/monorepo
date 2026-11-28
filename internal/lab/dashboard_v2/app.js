@@ -118,7 +118,9 @@ function overview(s) {
   const n = s.inference || {};
   content.replaceChildren(intro, cards([
     ["Запуск", s.run], ["Вариант", s.arm], ["Источник", s.source === "archive" ? "Архив" : "Текущий"],
-    ["Закоммичено", int(s.committed)], ["Устройство", s.device], ["Время · с", int(Math.round(s.elapsed_seconds))],
+    ["Последнее поколение", s.committed ? `G${s.committed}` : "—"],
+    ...(s.parent_run ? [["Источник", `${s.parent_run} · G${s.parent_generation}`]] : []),
+    ["Устройство", s.device], ["Время · с", int(Math.round(s.elapsed_seconds))],
     ["Траверсер", s.traverser || "—"], ["Узлов / с", int(Math.round(s.nodes_per_second))],
     ["Батч · среднее / пик", `${num(n.mean_batch_size, 1)} / ${int(n.max_batch_size)}`],
     ["Ожидание в очереди p95 · мс", int(n.queue_p95_ms_bucket)],
@@ -276,8 +278,9 @@ function arena() {
   const absolute = (measured?.lines || []).flatMap(line => line.lineups.map(s =>
     [line.lineage, s.lineup, int(measured.seed_blocks), `${num(s.win_pct, 2)}%`,
       (s.win_pct_ci95 || []).map(x => num(x, 2)).join(" … ")]));
-  const n = latest.committed;
-  const recent = count => n ? `G${Math.max(1, n - count + 1)}–G${n}` : "—";
+  const first = latest.parent_generation || 1;
+  const n = latest.committed || latest.parent_generation;
+  const recent = count => n ? `G${Math.max(first, n - count + 1)}–G${n}` : "—";
   content.replaceChildren(section(g ? `Арена G${g.iteration}` : "Арена", generationsPicker(),
     absolute.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
       : data.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "Δ п.п.", "95% ДИ"], data)
@@ -285,7 +288,7 @@ function arena() {
     section("Политика хранения", cards([
       ["Живые веса", matched ? recent(3) : "По исходному рецепту"],
       ["Regret replay", matched ? recent(2) : "По исходному рецепту"],
-      ["Вытесненные веса", matched && n > 3 ? `G1–G${n - 3} · SHA остаются` : "—"],
+      ["Вытесненные веса", matched && n - 3 >= first ? `G${first}–G${n - 3} · SHA остаются` : "—"],
       ["Хранилище", latest.artifact_storage],
     ]), note("Окно рассчитано по последнему коммиту. Это не повторная физическая проверка MinIO.")));
 }

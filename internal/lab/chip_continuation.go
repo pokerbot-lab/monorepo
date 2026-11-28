@@ -1,0 +1,200 @@
+package lab
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/ledger"
+	"pokerlab/internal/objectstore"
+	"pokerlab/internal/poker"
+	"pokerlab/internal/wire"
+)
+
+const chipContinuationProtocol = "chip-ev-continuation-v1"
+
+// ChipParent pins exactly the last committed generation's own weights and
+// fresh regret shards. These immutable objects are copied to the child run;
+// neither historical training tasks nor optimizer state are imported.
+type ChipParent struct {
+	Run        string           `json:"run"`
+	Generation int              `json:"generation"`
+	Lines      []ChipParentLine `json:"lines,omitempty"`
+}
+
+type ChipParentLine struct {
+	Advantage ledger.Artifact   `json:"advantage"`
+	Policy    ledger.Artifact   `json:"policy"`
+	Regret    []ledger.Artifact `json:"regret"`
+	Rows      uint64            `json:"regret_rows"`
+}
+
+func (o Options) baseGeneration() int {
+	if o.ChipParent != nil {
+		return o.ChipParent.Generation
+	}
+	return 0
+}
+
+func (o Options) validateChipParentRequest() error {
+	p := o.ChipParent
+	if p == nil {
+		return nil
+	}
+	if !supervisedRunID.MatchString(p.Run) || p.Generation < 1 || p.Generation >= o.Iterations ||
+		o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationAveragePolicy {
+		return fmt.Errorf("Chip EV continuation requires a completed Chip EV source, a later end generation and one current teacher")
+	}
+	return nil
+}
+
+func (o Options) validatePinnedChipParent(id string, artifacts map[string]ledger.Artifact) error {
+	if err := o.validateChipParentRequest(); err != nil {
+		return err
+	}
+	p := o.ChipParent
+	if p == nil {
+		return nil
+	}
+	if p.Run == id || len(p.Lines) != o.PopulationSize {
+		return fmt.Errorf("missing or mis-scoped Chip EV parents")
+	}
+	check := func(a ledger.Artifact, key, ext string) bool {
+		return fixedTaskArtifact(a.Name, key, ext) && curveDigest(a.Digest) && a.Bytes > 0 && artifacts[a.Name] == a
+	}
+	policies := make(map[string]bool)
+	for i, l := range p.Lines {
+		member := memberID(p.Generation, fmt.Sprintf("learner-%02d", i))
+		if !check(l.Advantage, fmt.Sprintf("%s-advantage-%04d", member, p.Generation), ".pt") ||
+			!check(l.Policy, fmt.Sprintf("%s-policy-%04d", member, p.Generation), ".pt") || policies[l.Policy.Digest] ||
+			len(l.Regret) == 0 || l.Rows == 0 {
+			return fmt.Errorf("invalid parent heads or replay for Chip EV line-%02d", i)
+		}
+		policies[l.Policy.Digest] = true
+		for part, a := range l.Regret {
+			if !check(a, fmt.Sprintf("%s-regret-%04d-%05d", member, p.Generation, part), ".parquet") {
+				return fmt.Errorf("invalid parent regret shard for Chip EV line-%02d", i)
+			}
+		}
+	}
+	return nil
+}
+
+func (p *ChipParent) artifacts() []ledger.Artifact {
+	var out []ledger.Artifact
+	for _, l := range p.Lines {
+		out = append(out, l.Advantage, l.Policy)
+		out = append(out, l.Regret...)
+	}
+	return out
+}
+
+func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objectstore.Store, error) {
+	if o.ChipParent == nil {
+		return nil, nil
+	}
+	p := o.ChipParent
+	if len(p.Lines) != 0 {
+		return nil, fmt.Errorf("new Chip EV parents must be resolved from the ledger, not supplied by the caller")
+	}
+	source, err := loadFixedPrefix(ctx, p.Run, p.Generation)
+	if err != nil {
+		return nil, err
+	}
+	if err := compatibleChipParent(*o, rules, source); err != nil {
+		return nil, err
+	}
+	pinned := &ChipParent{Run: p.Run, Generation: p.Generation}
+	for _, c := range source.history[len(source.history)-1].Population.Candidates {
+		m := c.Member
+		fresh := m.Replay[len(m.Replay)-1]
+		receipt := func(path string) ledger.Artifact { return source.artifacts[source.objects.Name(path)] }
+		line := ChipParentLine{Advantage: receipt(m.Advantage.GetModel().GetPath()),
+			Policy: receipt(m.Policy.GetModel().GetPath()), Rows: fresh.Rows}
+		for _, path := range fresh.Shards {
+			line.Regret = append(line.Regret, receipt(path))
+		}
+		pinned.Lines = append(pinned.Lines, line)
+	}
+	o.ChipParent = pinned
+	return source.objects, o.validatePinnedChipParent("", source.artifacts)
+}
+
+func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
+	s := source.options
+	w, b := o.policyShape()
+	sw, sb := s.policyShape()
+	if source.state != "complete" || source.committed != o.baseGeneration() || s.Iterations != source.committed ||
+		s.MatchedHandLeaf != cfr.MatchedChip || s.PopulationSize != o.PopulationSize ||
+		s.ArtifactBucket != o.ArtifactBucket || !sameArenaRules(source.rules, rules) ||
+		s.ExactBlindClock != o.ExactBlindClock || s.StableAdvantageInference != o.StableAdvantageInference ||
+		s.Width != o.Width || s.Blocks != o.Blocks || w != sw || b != sb {
+		return fmt.Errorf("continuation needs the latest generation of a completed Chip EV cohort with the same rules, checkpoint shapes and bucket")
+	}
+	return nil
+}
+
+func (o *runSetup) copyChipParent(ctx context.Context, source *objectstore.Store) error {
+	p := o.options.ChipParent
+	artifacts := p.artifacts()
+	for _, a := range artifacts {
+		if strings.HasSuffix(a.Name, ".parquet") {
+			o.usedBytes += a.Bytes
+		}
+	}
+	if o.usedBytes > int64(o.options.DatasetMiB)<<20 {
+		return fmt.Errorf("parent regret requires more than the child dataset budget")
+	}
+	err := cfr.Parallel(ctx, len(artifacts), 4, func(ctx context.Context, i int) error {
+		return o.objects.CopyVerified(ctx, source, artifacts[i])
+	})
+	if err != nil {
+		return fmt.Errorf("copy Chip EV parent %s G%d: %w", p.Run, p.Generation, err)
+	}
+	o.artifacts = make(map[string]ledger.Artifact, len(artifacts))
+	for _, a := range artifacts {
+		o.objects.Register(a)
+		o.artifacts[a.Name] = a
+	}
+	log.Printf("Chip EV parent %s G%d: verified and copied %d heads and %d fresh regret shards", p.Run, p.Generation,
+		2*len(p.Lines), len(artifacts)-2*len(p.Lines))
+	return nil
+}
+
+func (o Options) cohortStart(objects *objectstore.Store) []*PopulationMember {
+	p := o.ChipParent
+	if p == nil {
+		return fixedFounders(o.PopulationSize)
+	}
+	out := make([]*PopulationMember, len(p.Lines))
+	for i, l := range p.Lines {
+		model := func(a ledger.Artifact, head string) *wire.Trained {
+			return &wire.Trained{Model: &wire.Model{Id: a.Digest, Path: objects.Ref(a.Name), Head: head,
+				ExactBlindClock: o.ExactBlindClock, StableAdvantageInference: head == "advantage" && o.StableAdvantageInference}}
+		}
+		replay := PopulationReplay{Generation: p.Generation, Rows: l.Rows}
+		for _, a := range l.Regret {
+			replay.Shards = append(replay.Shards, objects.Ref(a.Name))
+		}
+		out[i] = &PopulationMember{ID: memberID(p.Generation, fmt.Sprintf("learner-%02d", i)),
+			Lineage: fmt.Sprintf("line-%02d", i), Origin: "chip-parent",
+			Advantage: model(l.Advantage, "advantage"), Policy: model(l.Policy, "policy"),
+			Replay: []PopulationReplay{replay}}
+	}
+	return out
+}
+
+// Include the private copy of the parent in retention, without passing it
+// off as a training generation in this run.
+func (o Options) chipRetentionHistory(history []Generation, objects *objectstore.Store) []Generation {
+	if o.ChipParent == nil {
+		return history
+	}
+	p := &PopulationReport{FixedCohort: true}
+	for _, m := range o.cohortStart(objects) {
+		p.Candidates = append(p.Candidates, &PopulationCandidate{Member: m})
+	}
+	return append([]Generation{{Iteration: o.baseGeneration(), Population: p}}, history...)
+}
