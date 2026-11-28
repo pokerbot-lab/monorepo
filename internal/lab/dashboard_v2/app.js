@@ -28,6 +28,7 @@ let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
 let trendHand = "all", trendStreet = "total";
+let redrawCoverage, coverageResizeFrame;
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -258,12 +259,18 @@ const fmtShare = (n, attempts) => attempts ? `${num(100 * n / attempts, 3)}%` : 
 const plus = n => `${n > 0 ? "+" : ""}${n.toLocaleString("ru-RU")}`;
 const coverageSum = a => a.reduce((x, y) => x + y, 0);
 
-function coverageCell(n, report, old, previous) {
-  const cell = el("span", `${int(n)} · ${fmtShare(n, report.total.attempts)}`);
+function coverageHue(n, peak) {
+  return peak > 0 ? 120 * Math.log1p(n) / Math.log1p(peak) : 0;
+}
+
+function coverageCell(n, report, old, previous, peak) {
+  const cell = el("span", undefined, "coverage-cell");
+  cell.append(el("strong", int(n)), el("small", fmtShare(n, report.total.attempts), "coverage-share"));
+  if (peak !== undefined) cell.style.setProperty("--coverage-heat", `hsl(${coverageHue(n, peak)} 69% 25%)`);
   if (previous) {
     const pp = 100 * (n / report.total.attempts - old / previous.total.attempts);
-    const diff = el("small", `Δ ${plus(n - old)} · ${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change");
-    cell.append(diff);
+    cell.append(el("small", `Δ ${plus(n - old)}`, "coverage-change"),
+      el("small", `${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change"));
   }
   return cell;
 }
@@ -279,25 +286,43 @@ function wholeCoverage(report) {
   return { decision_trees: report?.total.decision_trees || 0, street_trees };
 }
 
-function coverageTable(report, previous, lastHand) {
+function coverageColumns(lastHand, width, comparing) {
+  const gutter = width < 420 ? 140 : 180;
+  const columns = Math.max(1, Math.floor((width - gutter) / (comparing ? 90 : 67)));
+  return Math.ceil(lastHand / Math.max(1, Math.ceil(lastHand / columns)));
+}
+
+function coverageTables(report, previous, lastHand, width) {
   const now = new Map(report.hands.map(h => [h.hand, h]));
   const before = new Map((previous?.hands || []).map(h => [h.hand, h]));
-  const hands = Array.from({length: lastHand}, (_, i) => i + 1);
   const nowTotal = coverageValues(wholeCoverage(report));
   const oldTotal = coverageValues(wholeCoverage(previous));
-  const headers = hands.map(h => {
-    const name = el("span", `№${h}`);
-    name.append(el("small", `${int(now.get(h)?.attempts || 0)} поп.`, "coverage-change"));
-    return name;
-  });
-  const rows = [...coverageStreets, "Всего"].map((name, i) => [
-    name, ...hands.map(h => coverageCell(coverageValues(now.get(h))[i + 1], report,
-      coverageValues(before.get(h))[i + 1], previous)),
-    coverageCell(nowTotal[i + 1], report, oldTotal[i + 1], previous),
-  ]);
-  const grid = table(["Улица / раздача", ...headers, "Всего"], rows);
-  grid.classList.add("coverage-table");
-  return grid;
+  const peak = Math.max(0, ...report.hands.flatMap(h => h.street_trees));
+  const span = coverageColumns(lastHand, width, Boolean(previous));
+  const legend = el("div", undefined, "coverage-legend");
+  legend.append(el("small", "0 · меньше"), el("span", undefined, "coverage-scale"),
+    el("small", `${int(peak)} · больше`));
+  const blocks = [legend];
+  for (let start = 1; start <= lastHand; start += span) {
+    const end = Math.min(lastHand, start + span - 1);
+    const hands = Array.from({length: end - start + 1}, (_, i) => start + i);
+    const headers = hands.map(h => {
+      const name = el("span", `№${h}`);
+      name.append(el("small", `${int(now.get(h)?.attempts || 0)} поп.`, "coverage-change"));
+      return name;
+    });
+    const rows = [...coverageStreets, "Всего"].map((name, i) => [
+      name, ...hands.map(h => coverageCell(coverageValues(now.get(h))[i + 1], report,
+        coverageValues(before.get(h))[i + 1], previous, i < coverageStreets.length ? peak : undefined)),
+      coverageCell(nowTotal[i + 1], report, oldTotal[i + 1], previous),
+    ]);
+    const total = el("span", "Всего");
+    total.append(el("small", "все раздачи", "coverage-change"));
+    const grid = table(["Улица", ...headers, total], rows);
+    grid.classList.add("coverage-table");
+    blocks.push(el("h3", start === end ? `Раздача №${start}` : `Раздачи №${start}–№${end}`), grid);
+  }
+  return blocks;
 }
 
 function networkCoverage(report, line) {
@@ -360,6 +385,7 @@ function coverageTrend(series, lastHand) {
 }
 
 function traversal() {
+  redrawCoverage = undefined;
   const counters = el("div");
   counters.id = "traversal-live";
   counters.append(traversalCounters(latest));
@@ -403,6 +429,20 @@ function traversal() {
   delta.addEventListener("change", () => { compareTraversal = delta.checked; traversal(); });
   const compare = el("label", prev ? `Сравнить с G${prev.generation}` : "Сравнить с предыдущим");
   compare.prepend(delta); picker.append(compare);
+  if (document.fullscreenEnabled) {
+    const full = el("button", document.fullscreenElement ? "Выйти из полноэкранного режима" : "На весь экран");
+    full.id = "coverage-fullscreen";
+    full.type = "button";
+    full.addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch (err) {
+        full.title = err.message;
+      }
+    });
+    picker.append(full);
+  }
   const results = section(g ? `Покрытие G${g}${networks.length ? ` · ${selectedCoverageLine}` : ""}` : "Поколения", picker);
   const live = section("Траверс · текущая фаза", counters);
   if (!current) {
@@ -420,9 +460,11 @@ function traversal() {
   results.append(cards([["Попытки", int(t.attempts)], ["Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
     ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
-  results.append(note("Под номером раздачи — сколько попыток на неё нацелилось. В ячейках — деревья с решением героя и доля от всех попыток выбранной сети. Одно дерево может попасть в несколько строк, поэтому сумма по улицам может быть больше числа уникальных деревьев."),
-    coverageTable(current, comparison, lastHand));
+  const matrix = el("div", undefined, "coverage-matrix");
+  results.append(note("В ячейках — деревья с решением героя и доля от попыток выбранной сети. Цвет по единой логарифмической шкале от 0 до максимума этой матрицы; итоги не окрашены. Справа в каждом блоке — итог по всем раздачам."), matrix);
   content.replaceChildren(live, results, coverageTrend(series, trendLastHand));
+  redrawCoverage = () => matrix.replaceChildren(...coverageTables(current, comparison, lastHand, matrix.clientWidth));
+  redrawCoverage();
 }
 
 function arena() {
@@ -547,6 +589,7 @@ function accept(s) {
 
 function activate(name, updateHash = true) {
   active = name; lastKey = ""; controls.dataset.key = "";
+  document.body.dataset.pane = name;
   if (work) work.abort();
   epoch++;
   for (const t of tabs) {
@@ -572,6 +615,17 @@ for (const tab of tabs) {
   });
 }
 window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (tabNames.has(t)) activate(t, false); });
+window.addEventListener("resize", () => {
+  if (active !== "traversal" || coverageResizeFrame) return;
+  coverageResizeFrame = requestAnimationFrame(() => {
+    coverageResizeFrame = undefined;
+    if (active === "traversal") redrawCoverage?.();
+  });
+});
+document.addEventListener("fullscreenchange", () => {
+  const full = $("coverage-fullscreen");
+  if (full) full.textContent = document.fullscreenElement ? "Выйти из полноэкранного режима" : "На весь экран";
+});
 
 function connection(text, state) {
   $("connection").textContent = text;

@@ -5,6 +5,7 @@
 }
 * { box-sizing: border-box }
 body { max-width: 1320px; margin: 0 auto; padding: clamp(14px, 3vw, 38px); background: var(--bg); color: var(--text) }
+body[data-pane="traversal"] { max-width: none; padding-inline: clamp(8px, 1.5vw, 24px) }
 .top { display: flex; justify-content: space-between; align-items: end; gap: 12px; flex-wrap: wrap; margin: 0 0 18px }
 .eyebrow { color: var(--accent); font-size: .72rem; letter-spacing: .14em; font-weight: 700 }
 h1 { margin: 3px 0 0; font-size: clamp(2rem, 6vw, 3.35rem); line-height: 1.05 }
@@ -45,14 +46,25 @@ svg polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect
 svg circle { fill: var(--accent) }
 svg text { fill: var(--muted); font-size: .75rem }
 .coverage-change { display: block; font-size: .76rem }
-.coverage-table :is(th, td):first-child {
-  position: sticky; left: 0; z-index: 1; background: var(--surface);
+.coverage-legend { display: flex; align-items: center; gap: .6rem; margin: .75rem 0 1rem }
+.coverage-scale {
+  width: min(180px, 30vw); height: .7rem; border-radius: 999px;
+  background: linear-gradient(90deg, hsl(0 69% 25%), hsl(60 69% 25%), hsl(120 69% 25%));
 }
-.coverage-table :is(th, td):last-child {
-  position: sticky; right: 0; z-index: 1; background: var(--surface-2); font-weight: 700;
-}
-.coverage-table tr:last-child, .coverage-table tr:last-child td:first-child {
-  font-weight: 700; background: var(--surface-2);
+.coverage-matrix h3 { margin: 1.15rem 0 .3rem }
+.coverage-table table { table-layout: fixed }
+.coverage-table :is(th, td) { padding: 0; border: 1px solid var(--stroke); text-align: center }
+.coverage-table th { padding: .35rem .1rem; color: var(--text); background: var(--surface-2) }
+.coverage-table :is(th, td):first-child { width: 84px; text-align: left; padding-left: .55rem }
+.coverage-table :is(th, td):last-child { width: 88px; background: var(--surface-2); font-weight: 700 }
+.coverage-table tr:last-child { font-weight: 700; background: var(--surface-2) }
+.coverage-cell { display: block; padding: .45rem .13rem; background: var(--coverage-heat, transparent); line-height: 1.25 }
+.coverage-cell strong { font-size: .96rem }
+.coverage-share { display: block; font-size: .75rem; color: var(--text) }
+.coverage-cell .coverage-change { font-size: .69rem; color: var(--text); opacity: .82 }
+@media (max-width: 450px) {
+  .coverage-table :is(th, td):first-child { width: 62px; padding-left: .25rem; font-size: .8rem }
+  .coverage-table :is(th, td):last-child { width: 73px }
 }
 .bars { display: grid; gap: 7px }
 .bar { display: grid; grid-template-columns: 95px 1fr 52px; gap: 8px; align-items: center }
