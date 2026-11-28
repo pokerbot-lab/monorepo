@@ -80,3 +80,51 @@ func TestTraversalCoverageOnTheDashboardBeforeFitsCommit(t *testing.T) {
 		t.Fatalf("sealed pre-commit traversal missing: %s", res.Body.String())
 	}
 }
+
+func TestTraversalMatricesAreSeparatedByLine(t *testing.T) {
+	r := traversalCoverage{Lines: []coverageLine{
+		{Line: "line-00", Attempts: 3, DecisionTrees: 2},
+		{Line: "line-01", Attempts: 6, DecisionTrees: 3},
+	}}
+	a, b := make(coverageHands), make(coverageHands)
+	a.add(handCoverage{Hand: 1, Attempts: 2, DecisionTrees: 1, Streets: [4]uint64{1, 1}})
+	a.add(handCoverage{Hand: 3, Attempts: 1, DecisionTrees: 1, Streets: [4]uint64{1}})
+	b.add(handCoverage{Hand: 1, Attempts: 4, DecisionTrees: 3, Streets: [4]uint64{3, 2, 0, 1}})
+	b.add(handCoverage{Hand: 2, Attempts: 2})
+	r.sealHands([]coverageHands{a, b})
+	if r.Lines[0].Hands[1].Hand != 3 || r.Lines[1].Hands[1].Hand != 2 ||
+		r.Lines[0].Hands[0].Streets != [4]uint64{1, 1, 0, 0} ||
+		r.Lines[1].Hands[0].Streets != [4]uint64{3, 2, 0, 1} {
+		t.Fatalf("mixed up lines: %+v", r.Lines)
+	}
+	if r.Total.Attempts != 9 || r.Total.DecisionTrees != 5 || len(r.Hands) != 3 ||
+		r.Hands[0].Streets != [4]uint64{4, 3, 0, 1} {
+		t.Fatalf("wrong aggregate derived from lines: %+v", r)
+	}
+}
+
+func TestTraversalCoverageAggregateCanBeUpgraded(t *testing.T) {
+	const id = "run-12345"
+	dir := t.TempDir()
+	book := newCoverageBook(dir, id)
+	old := traversalCoverage{Protocol: traversalCoverageAggregate, Run: id, Generation: 10,
+		Total: coverageLine{Attempts: 40960}}
+	if err := writeJSON(book.path(10), old); err != nil {
+		t.Fatal(err)
+	}
+	book = newCoverageBook(dir, id)
+	if book.has(10) || len(book.list()) != 1 {
+		t.Fatal("old aggregate must remain visible but should be rebuilt from shards when available")
+	}
+	old.Protocol = traversalCoverageVersion
+	old.Lines = make([]coverageLine, 5)
+	for i := range old.Lines {
+		old.Lines[i].Hands = []handCoverage{{Hand: 1}}
+	}
+	if err := writeJSON(book.path(10), old); err != nil {
+		t.Fatal(err)
+	}
+	if !newCoverageBook(dir, id).has(10) {
+		t.Fatal("complete line matrices were not recovered")
+	}
+}

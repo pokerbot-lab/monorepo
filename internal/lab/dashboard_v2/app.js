@@ -26,6 +26,7 @@ let active = tabNames.has(location.hash.slice(1)) ? location.hash.slice(1) : "ov
 let latest, instance, measures = [], history = [], generationPage = 0, selectedGen = 0, shownGeneration;
 let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
+let selectedCoverageLine = "line-00";
 let trendHand = "all", trendStreet = "total";
 
 function el(tag, text, cls) {
@@ -278,21 +279,34 @@ function wholeCoverage(report) {
   return { decision_trees: report?.total.decision_trees || 0, street_trees };
 }
 
-function coverageTable(report, previous) {
+function coverageTable(report, previous, lastHand) {
   const now = new Map(report.hands.map(h => [h.hand, h]));
   const before = new Map((previous?.hands || []).map(h => [h.hand, h]));
-  const hands = [...new Set([...now.keys(), ...before.keys()])].sort((a, b) => a - b);
-  const row = (label, attempts, current, old) => [
-    label, int(attempts), ...coverageValues(current).map((n, i) => coverageCell(n, report, coverageValues(old)[i], previous)),
-  ];
-  const rows = hands.map(h => row(h, now.get(h)?.attempts || 0, now.get(h), before.get(h)));
-  rows.push(row("Всего", report.total.attempts, wholeCoverage(report), wholeCoverage(previous)));
-  const grid = table(["Раздача", "Попыток", "Уникальных деревьев", ...coverageStreets, "Всего по улицам"], rows);
+  const hands = Array.from({length: lastHand}, (_, i) => i + 1);
+  const nowTotal = coverageValues(wholeCoverage(report));
+  const oldTotal = coverageValues(wholeCoverage(previous));
+  const headers = hands.map(h => {
+    const name = el("span", `№${h}`);
+    name.append(el("small", `${int(now.get(h)?.attempts || 0)} поп.`, "coverage-change"));
+    return name;
+  });
+  const rows = [...coverageStreets, "Всего"].map((name, i) => [
+    name, ...hands.map(h => coverageCell(coverageValues(now.get(h))[i + 1], report,
+      coverageValues(before.get(h))[i + 1], previous)),
+    coverageCell(nowTotal[i + 1], report, oldTotal[i + 1], previous),
+  ]);
+  const grid = table(["Улица / раздача", ...headers, "Всего"], rows);
   grid.classList.add("coverage-table");
   return grid;
 }
 
-function coverageTrend() {
+function networkCoverage(report, line) {
+  const data = report?.lines.find(l => l.line === line);
+  if (!data?.hands?.length) return undefined;
+  return { generation: report.generation, total: data, hands: data.hands };
+}
+
+function coverageTrend(series, lastHand) {
   const bar = el("div", undefined, "controls");
   const picker = (label, current, values, set) => {
     const wrapper = el("label", label), input = el("select");
@@ -306,20 +320,21 @@ function coverageTrend() {
     wrapper.append(input);
     return wrapper;
   };
-  const numbers = [...new Set(coverageReports.flatMap(r => r.hands.map(h => h.hand)))].sort((a, b) => a - b);
+  const numbers = Array.from({length: lastHand}, (_, i) => i + 1);
+  if (trendHand !== "all" && !numbers.includes(Number(trendHand))) trendHand = "all";
   bar.append(
     picker("Раздача", trendHand, [["all", "Все"], ...numbers.map(h => [String(h), `№${h}`])], x => { trendHand = x; }),
     picker("Показатель", trendStreet, [["total", "Сумма по улицам"], ["unique", "Уникальные деревья"],
       ...coverageStreets.map((s, i) => [String(i), s])], x => { trendStreet = x; }),
   );
-  const points = coverageReports.map(r => {
+  const points = series.map(r => {
     const h = trendHand === "all" ? wholeCoverage(r) : r.hands.find(x => String(x.hand) === trendHand);
     const data = coverageValues(h);
     const n = data[trendStreet === "total" ? 5 : trendStreet === "unique" ? 0 : 1 + Number(trendStreet)];
     return [r.generation, n, r.total.attempts];
   });
-  const box = section("Динамика покрытия", bar);
-  if (points.length < 2) box.append(note("График появится после второго собранного поколения."));
+  const box = section(`Динамика покрытия · ${selectedCoverageLine}`, bar);
+  if (points.length < 2) box.append(note("График появится, когда для этой линии будут доступны два поколения."));
   else {
     const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 720 170");
@@ -366,32 +381,48 @@ function traversal() {
   const label = el("label", "Поколение");
   label.append(control); picker.append(label);
   const report = coverageReports.find(x => x.generation === g);
-  const prev = coverageReports.filter(r => r.generation < g).at(-1);
+  const networks = report?.lines.map(l => l.line) || [];
+  if (networks.length && !networks.includes(selectedCoverageLine)) selectedCoverageLine = networks[0];
+  const network = el("select");
+  network.setAttribute("aria-label", "Нейросеть");
+  for (const line of networks) {
+    const option = el("option", `Advantage · ${line}`);
+    option.value = line;
+    network.append(option);
+  }
+  network.value = selectedCoverageLine;
+  network.disabled = networks.length === 0;
+  network.addEventListener("change", () => { selectedCoverageLine = network.value; traversal(); });
+  const netLabel = el("label", "Нейросеть");
+  netLabel.append(network); picker.append(netLabel);
+  const series = coverageReports.map(r => networkCoverage(r, selectedCoverageLine)).filter(Boolean);
+  const current = networkCoverage(report, selectedCoverageLine);
+  const prev = series.filter(r => r.generation < g).at(-1);
   const delta = el("input");
-  delta.type = "checkbox"; delta.checked = compareTraversal; delta.disabled = !report || !prev;
+  delta.type = "checkbox"; delta.checked = compareTraversal; delta.disabled = !current || !prev;
   delta.addEventListener("change", () => { compareTraversal = delta.checked; traversal(); });
   const compare = el("label", prev ? `Сравнить с G${prev.generation}` : "Сравнить с предыдущим");
   compare.prepend(delta); picker.append(compare);
-  const results = section(g ? `Покрытие G${g}` : "Поколения", picker);
+  const results = section(g ? `Покрытие G${g}${networks.length ? ` · ${selectedCoverageLine}` : ""}` : "Поколения", picker);
   const live = section("Траверс · текущая фаза", counters);
-  if (!report) {
-    const summary = traversalHistory.find(x => x.iteration === g);
-    if (summary) results.append(cards([["Строк regret", int(summary.regret_rows)], ["Листья", int(summary.settled_leaves)],
-      ["Время сбора · с", num(summary.regret_seconds, 1)]]));
-    results.append(note(g ? "Точной таблицы для этого поколения пока нет. Для старых поколений она требует сохранившихся regret-шардов."
-      : "Поколение появится здесь сразу после сохранения всех regret-шардов, не дожидаясь фита."));
-    content.replaceChildren(live, results, ...(coverageReports.length ? [coverageTrend()] : []));
+  if (!current) {
+    results.append(note(g ? "Матрица для этой сети ещё недоступна. Для старых поколений её можно восстановить только из сохранившихся regret-шардов."
+      : "Поколение появится здесь после сохранения всех regret-шардов, не дожидаясь фита."));
+    content.replaceChildren(live, results);
     return;
   }
-  const t = report.total;
+  const t = current.total;
+  const comparison = compareTraversal ? prev : undefined;
+  // Include zero columns between targeted hand numbers and use the same
+  // target range for every line of this generation.
+  const lastHand = Math.max(0, ...report.hands.map(h => h.hand), ...(comparison?.hands || []).map(h => h.hand));
+  const trendLastHand = Math.max(lastHand, ...series.flatMap(r => r.hands.map(h => h.hand)));
   results.append(cards([["Попытки", int(t.attempts)], ["Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
     ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
-  results.append(note(`Проверено шардов по SHA: ${int(report.sha_verified_shards)}. В ячейках — деревья с решением героя и доля от всех попыток поколения. Одно дерево может попасть в несколько столбцов.`),
-    coverageTable(report, compareTraversal ? prev : null));
-  const lines = report.lines.map(x => [x.line, int(x.attempts), int(x.reached), int(x.decision_trees), int(x.rows), int(x.settled_leaves), int(x.aborted)]);
-  content.replaceChildren(live, results, coverageTrend(),
-    section("Итоги по линиям", table(["Линия", "Попыток", "Достигли", "С решением", "Строк", "Листья", "Отмены"], lines)));
+  results.append(note("Под номером раздачи — сколько попыток на неё нацелилось. В ячейках — деревья с решением героя и доля от всех попыток выбранной сети. Одно дерево может попасть в несколько строк, поэтому сумма по улицам может быть больше числа уникальных деревьев."),
+    coverageTable(current, comparison, lastHand));
+  content.replaceChildren(live, results, coverageTrend(series, trendLastHand));
 }
 
 function arena() {

@@ -24,7 +24,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const traversalCoverageVersion = "chip-ev-traversal-coverage-v1"
+const (
+	traversalCoverageVersion   = "chip-ev-traversal-coverage-v2"
+	traversalCoverageAggregate = "chip-ev-traversal-coverage-v1"
+)
 
 type handCoverage struct {
 	Hand          int       `json:"hand"`
@@ -35,14 +38,15 @@ type handCoverage struct {
 }
 
 type coverageLine struct {
-	Line          string `json:"line"`
-	Attempts      uint64 `json:"attempts"`
-	Reached       uint64 `json:"reached"`
-	DecisionTrees uint64 `json:"decision_trees"`
-	Rows          uint64 `json:"rows"`
-	Nodes         uint64 `json:"nodes"`
-	Leaves        uint64 `json:"settled_leaves"`
-	Aborted       uint64 `json:"aborted"`
+	Line          string         `json:"line"`
+	Attempts      uint64         `json:"attempts"`
+	Reached       uint64         `json:"reached"`
+	DecisionTrees uint64         `json:"decision_trees"`
+	Rows          uint64         `json:"rows"`
+	Nodes         uint64         `json:"nodes"`
+	Leaves        uint64         `json:"settled_leaves"`
+	Aborted       uint64         `json:"aborted"`
+	Hands         []handCoverage `json:"hands,omitempty"`
 }
 
 type traversalCoverage struct {
@@ -61,6 +65,7 @@ type coverageBook struct {
 	dir, run string
 	mu       sync.RWMutex
 	reports  map[int]traversalCoverage
+	changes  int
 }
 
 func newCoverageBook(dir, run string) *coverageBook {
@@ -71,9 +76,11 @@ func newCoverageBook(dir, run string) *coverageBook {
 			continue
 		}
 		var report traversalCoverage
-		if json.Unmarshal(raw, &report) == nil && report.Protocol == traversalCoverageVersion &&
+		if json.Unmarshal(raw, &report) == nil &&
+			(report.Protocol == traversalCoverageVersion || report.Protocol == traversalCoverageAggregate) &&
 			report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
 			book.reports[p+1] = report
+			book.changes++
 		}
 	}
 	return book
@@ -86,14 +93,15 @@ func (b *coverageBook) path(it int) string {
 func (b *coverageBook) has(it int) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	_, ok := b.reports[it]
-	return ok
+	r := b.reports[it]
+	return r.Protocol == traversalCoverageVersion && len(r.Lines) == 5 &&
+		!slices.ContainsFunc(r.Lines, func(l coverageLine) bool { return len(l.Hands) == 0 })
 }
 
 func (b *coverageBook) revision() int {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return len(b.reports)
+	return b.changes
 }
 
 func (b *coverageBook) list() []traversalCoverage {
@@ -133,7 +141,10 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	}
 	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: b.run, Generation: it, Shards: want,
 		Lines: make([]coverageLine, o.PopulationSize)}
-	hands := make(map[int]*handCoverage)
+	byLine := make([]coverageHands, o.PopulationSize)
+	for i := range byLine {
+		byLine[i] = make(coverageHands)
+	}
 	roster := make([]*wire.Model, o.PopulationSize) // Only the root seed and seat matter for coverage.
 	for i, task := range tasks {
 		slot, part := i/perLine, i%perLine
@@ -165,18 +176,8 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		}
 		var treeCount uint64
 		for _, h := range shard {
-			line := hands[h.Hand]
-			if line == nil {
-				line = &handCoverage{Hand: h.Hand}
-				hands[h.Hand] = line
-			}
-			line.Attempts += h.Attempts
-			line.DecisionTrees += h.DecisionTrees
+			byLine[slot].add(*h)
 			treeCount += h.DecisionTrees
-			for s := range h.Streets {
-				line.Streets[s] += h.Streets[s]
-				line.Rows[s] += h.Rows[s]
-			}
 		}
 		line := &report.Lines[slot]
 		line.Line = fmt.Sprintf("line-%02d", slot)
@@ -185,21 +186,52 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 			Rows: counts.Examples, Nodes: counts.Nodes, Leaves: counts.MatchedHand.SettledLeaves, Aborted: counts.MatchedHand.AbortedRoots,
 		})
 	}
-	for _, claim := range report.Lines {
-		report.Total.add(claim)
-	}
-	report.Hands = make([]handCoverage, 0, len(hands))
-	for _, h := range hands {
-		report.Hands = append(report.Hands, *h)
-	}
-	slices.SortFunc(report.Hands, func(a, b handCoverage) int { return a.Hand - b.Hand })
+	report.sealHands(byLine)
 	if err := writeJSON(b.path(it), report); err != nil {
 		return false, err
 	}
 	b.mu.Lock()
 	b.reports[it] = report
+	b.changes++
 	b.mu.Unlock()
 	return true, nil
+}
+
+type coverageHands map[int]*handCoverage
+
+func (m coverageHands) add(h handCoverage) {
+	total := m[h.Hand]
+	if total == nil {
+		m[h.Hand] = &h
+		return
+	}
+	total.Attempts += h.Attempts
+	total.DecisionTrees += h.DecisionTrees
+	for i, n := range h.Streets {
+		total.Streets[i] += n
+		total.Rows[i] += h.Rows[i]
+	}
+}
+
+func (m coverageHands) sorted() []handCoverage {
+	out := make([]handCoverage, 0, len(m))
+	for _, h := range m {
+		out = append(out, *h)
+	}
+	slices.SortFunc(out, func(a, b handCoverage) int { return a.Hand - b.Hand })
+	return out
+}
+
+func (r *traversalCoverage) sealHands(byLine []coverageHands) {
+	all := make(coverageHands)
+	for i, hands := range byLine {
+		r.Lines[i].Hands = hands.sorted()
+		r.Total.add(r.Lines[i])
+		for _, h := range r.Lines[i].Hands {
+			all.add(h)
+		}
+	}
+	r.Hands = all.sorted()
 }
 
 func (l *coverageLine) add(x coverageLine) {

@@ -45,7 +45,15 @@ svg polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect
 svg circle { fill: var(--accent) }
 svg text { fill: var(--muted); font-size: .75rem }
 .coverage-change { display: block; font-size: .76rem }
-.coverage-table tr:last-child { font-weight: 700; background: var(--surface-2) }
+.coverage-table :is(th, td):first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--surface);
+}
+.coverage-table :is(th, td):last-child {
+  position: sticky; right: 0; z-index: 1; background: var(--surface-2); font-weight: 700;
+}
+.coverage-table tr:last-child, .coverage-table tr:last-child td:first-child {
+  font-weight: 700; background: var(--surface-2);
+}
 .bars { display: grid; gap: 7px }
 .bar { display: grid; grid-template-columns: 95px 1fr 52px; gap: 8px; align-items: center }
 .bar output { text-align: right }
