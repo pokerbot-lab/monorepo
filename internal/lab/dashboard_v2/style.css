@@ -5,7 +5,7 @@
 }
 * { box-sizing: border-box }
 body { max-width: 1320px; margin: 0 auto; padding: clamp(14px, 3vw, 38px); background: var(--bg); color: var(--text) }
-body[data-pane="traversal"] { max-width: none; padding-inline: clamp(8px, 1.5vw, 24px) }
+body:is([data-pane="traversal"], [data-pane="actions"]) { max-width: none; padding-inline: clamp(8px, 1.5vw, 24px) }
 .top { display: flex; justify-content: space-between; align-items: end; gap: 12px; flex-wrap: wrap; margin: 0 0 18px }
 .eyebrow { color: var(--accent); font-size: .72rem; letter-spacing: .14em; font-weight: 700 }
 h1 { margin: 3px 0 0; font-size: clamp(2rem, 6vw, 3.35rem); line-height: 1.05 }
@@ -69,13 +69,16 @@ svg text { fill: var(--muted); font-size: .75rem }
 .coverage-cell strong { font-size: .96rem }
 .coverage-share { display: block; font-size: .75rem; color: var(--text) }
 .coverage-cell .coverage-change { font-size: .69rem; color: var(--text); opacity: .82; white-space: normal }
+.action-matrix :is(th, td):nth-child(2) { width: 74px }
+details { margin-top: .75rem }
+summary { cursor: pointer }
 @media (max-width: 450px) {
   .coverage-table th { font-size: .76rem }
   .coverage-table :is(th, td):first-child { width: 62px; padding-left: .25rem; font-size: .8rem }
+  .action-matrix :is(th, td):nth-child(2) { width: 47px }
+  .action-matrix .coverage-cell strong { font-size: .68rem }
+  .action-matrix .coverage-cell .coverage-change { font-size: .62rem; overflow-wrap: anywhere }
 }
-.bars { display: grid; gap: 7px }
-.bar { display: grid; grid-template-columns: 95px 1fr 52px; gap: 8px; align-items: center }
-.bar output { text-align: right }
 footer { padding-top: 14px; font-size: .83rem }
 footer span { padding: 0 .45rem }
 [hidden] { display: none !important }

@@ -106,6 +106,35 @@ func TestMonitorActionMassMetrics(t *testing.T) {
 	}
 }
 
+func TestActionHistoryKeepsCommittedGenerationsAndNetworks(t *testing.T) {
+	m := NewMonitor("run-ui", 19, nil)
+	preflop := MonitorActionGroup{Format: "3max", Street: "preflop", Source: "expected", Decisions: 2,
+		Actions: [7]float64{0.5, 1, 0.5}, Opportunities: [7]uint64{2, 1, 1}}
+	river := MonitorActionGroup{Format: "hu", Street: "river", Source: "sampled", Decisions: 1,
+		Actions: [7]float64{0, 0, 1}}
+	m.Add(Generation{Iteration: 10, Population: &PopulationReport{Monitoring: []ModelObservation{
+		{Line: "line-00", Head: "advantage", Actions: []MonitorActionGroup{preflop}},
+	}}})
+	m.Add(Generation{Iteration: 11, Population: &PopulationReport{Monitoring: []ModelObservation{
+		{Line: "line-00", Head: "advantage", Actions: []MonitorActionGroup{river}},
+		{Line: "line-01", Head: "advantage"},
+	}}})
+	m.Stage(12, "train", "advantage", "steps", 12288, nil)
+	w := monitorRecorder(m, "/api/v1/actions")
+	var body struct {
+		Generations []actionHistoryGeneration `json:"generations"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK || len(body.Generations) != 2 {
+		t.Fatalf("bad actions response: %s", w.Body)
+	}
+	a, b := body.Generations[0], body.Generations[1]
+	if a.Iteration != 10 || b.Iteration != 11 || m.live().ActionsThrough != 11 ||
+		len(a.Models) != 1 || len(b.Models) != 2 || a.Models[0].Groups[0] != preflop ||
+		b.Models[0].Groups[0] != river || b.Models[1].Line != "line-01" || len(b.Models[1].Groups) != 0 {
+		t.Fatalf("actions history flattened or commingled networks: %s", w.Body)
+	}
+}
+
 func TestMonitorBestRespectsMaskAndTargetTies(t *testing.T) {
 	best, gap := monitorBest(cfr.Distribution{.9, .3, .3, -1}, 0b1110)
 	if best != 1 || gap != 0 {

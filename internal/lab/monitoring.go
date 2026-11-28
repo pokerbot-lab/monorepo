@@ -131,6 +131,7 @@ type monitorLive struct {
 	Committed        int    `json:"committed"`
 	FitCursor        uint64 `json:"fit_cursor"`
 	CoverageRevision int    `json:"coverage_revision"`
+	ActionsThrough   int    `json:"actions_through"`
 }
 
 func (m *Monitor) live() monitorLive {
@@ -144,7 +145,8 @@ func (m *Monitor) live() monitorLive {
 	if m.coverage != nil {
 		revision = m.coverage.revision()
 	}
-	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed, FitCursor: m.lossSeq, CoverageRevision: revision}
+	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed,
+		FitCursor: m.lossSeq, CoverageRevision: revision, ActionsThrough: committed}
 }
 
 func (m *Monitor) signals() []ModelSignal {
@@ -190,6 +192,7 @@ func (m *Monitor) installMonitoringAPI(mux *http.ServeMux) {
 		}{m.signals(), monitorActions[:]})
 	})
 	mux.HandleFunc("GET /api/v1/fits", m.fits)
+	mux.HandleFunc("GET /api/v1/actions", m.actionHistory)
 	mux.HandleFunc("GET /api/v1/generations", m.generations)
 	mux.HandleFunc("GET /api/v1/generations/{iteration}", m.generation)
 	mux.HandleFunc("GET /api/v1/traversal", func(w http.ResponseWriter, _ *http.Request) {
@@ -202,6 +205,36 @@ func (m *Monitor) installMonitoringAPI(mux *http.ServeMux) {
 		}{reports})
 	})
 	mux.HandleFunc("GET /metrics", m.serveMetrics)
+}
+
+type actionHistoryModel struct {
+	Line   string               `json:"line"`
+	Head   string               `json:"head"`
+	Groups []MonitorActionGroup `json:"groups,omitempty"`
+}
+
+type actionHistoryGeneration struct {
+	Iteration int                  `json:"iteration"`
+	Models    []actionHistoryModel `json:"models"`
+}
+
+func (m *Monitor) actionHistory(w http.ResponseWriter, _ *http.Request) {
+	m.mu.Lock()
+	history := slices.Clone(m.view.History)
+	m.mu.Unlock()
+	generations := make([]actionHistoryGeneration, 0, len(history))
+	for _, g := range history {
+		point := actionHistoryGeneration{Iteration: g.Iteration, Models: []actionHistoryModel{}}
+		if g.Population != nil {
+			for _, obs := range g.Population.Monitoring {
+				point.Models = append(point.Models, actionHistoryModel{obs.Line, obs.Head, obs.Actions})
+			}
+		}
+		generations = append(generations, point)
+	}
+	sendMonitorJSON(w, struct {
+		Generations []actionHistoryGeneration `json:"generations"`
+	}{generations})
 }
 
 func (m *Monitor) fits(w http.ResponseWriter, r *http.Request) {

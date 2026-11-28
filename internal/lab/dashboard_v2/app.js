@@ -5,6 +5,8 @@ const content = $("content"), controls = $("controls");
 const tabs = [...document.querySelectorAll("[role=tab]")];
 const tabNames = new Set(tabs.map(x => x.dataset.tab));
 const actionNames = ["Fold", "Check", "Call", "Min-raise", "Half-pot", "Pot", "All-in"];
+const actionStreets = [["preflop", "Префлоп"], ["flop", "Флоп"], ["turn", "Тёрн"], ["river", "Ривер"]];
+const actionPercent = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
   "cohort-matched-regret": "Траверс Chip EV", "cohort-chip-regret": "Траверс Chip EV",
@@ -20,7 +22,7 @@ const num = (x, n = 3) => Number.isFinite(x) ? x.toFixed(n) : "—";
 const pct = x => Number.isFinite(x) ? `${num(x * 100, 1)}%` : "—";
 const mib = x => Number.isFinite(x) ? `${num(x / 1048576, 0)} МиБ` : "—";
 const prefsKey = "pokerlab-monitor-v1";
-let prefs = { line: "all", head: "policy", format: "all", street: "all", source: "expected" };
+let prefs = { line: "all", head: "policy" };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(prefsKey) || "{}")); } catch { /* storage optional */ }
 let active = tabNames.has(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let latest, instance, measures = [], history = [], generationPage = 0, selectedGen = 0, shownGeneration;
@@ -28,6 +30,9 @@ let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
 let trendHand = "all", trendStreet = "total";
+let actionHistory = [];
+const actionView = { generation: "0", network: "advantage:line-00", format: "all", source: "expected",
+  compare: false, street: "all", action: "0" };
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -94,7 +99,7 @@ function select(label, key, options) {
 }
 
 function installFilters() {
-  controls.hidden = active !== "training" && active !== "actions";
+  controls.hidden = active !== "training";
   if (controls.hidden) return;
   const lines = [...new Set(measures.map(m => m.line))];
   if (lines.length && prefs.line !== "all" && !lines.includes(prefs.line)) prefs.line = "all";
@@ -106,11 +111,6 @@ function installFilters() {
     select("Линия", "line", [["all", "Все"], ...lines.map(x => [x, x])]),
   );
   if (!direct) controls.append(select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"]]));
-  if (active === "actions") controls.append(
-    select("Формат", "format", [["all", "Все"], ["3max", "3‑Max"], ["hu", "HU"]]),
-    select("Улица", "street", [["all", "Все"], ["preflop", "Префлоп"], ["flop", "Флоп"], ["turn", "Тёрн"], ["river", "Ривер"]]),
-    select("Источник", "source", [["expected", "Вероятности"], ["sampled", "Сыгранные ходы"]]),
-  );
 }
 
 function overview(s) {
@@ -189,36 +189,144 @@ function training() {
     rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Строки fit", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
 }
 
-function actions() {
-  const data = selected();
-  const totals = actionNames.map(() => 0), opportunities = actionNames.map(() => 0);
-  let n = 0;
-  const rows = [];
-  for (const m of data) {
-    const accepted = (m.actions || []).filter(g => g.source === prefs.source &&
-      (prefs.format === "all" || g.format === prefs.format) && (prefs.street === "all" || g.street === prefs.street));
-    for (const g of accepted) {
-      n += g.decisions;
-      g.actions.forEach((v, i) => totals[i] += v);
-      g.opportunities.forEach((v, i) => opportunities[i] += v);
-      rows.push([m.line, `G${m.validation_iteration}`, g.format, g.street, int(g.decisions), ...g.actions.map(v => pct(v / g.decisions))]);
-    }
+const actionNetworkKey = m => `${m.head}:${m.line}`;
+const actionNetworkLabel = m => `${m.head === "policy" ? "Policy" : "Advantage"} · ${m.line}`;
+const actionPct = (mass, n) => n ? `${actionPercent.format(100 * mass / n)}%` : "—";
+const actionPP = pp => `${pp > 0 ? "+" : ""}${actionPercent.format(pp)} п.п.`;
+
+function actionRows(generation, filters) {
+  const rows = new Map([...actionStreets, ["all", "Все улицы"]].map(([key, label]) => [
+    key, { label, n: 0, mass: actionNames.map(() => 0), legal: actionNames.map(() => 0) },
+  ]));
+  const add = (r, g) => {
+    r.n += g.decisions;
+    g.actions.forEach((v, i) => { r.mass[i] += v; });
+    g.opportunities.forEach((v, i) => { r.legal[i] += v; });
+  };
+  const network = generation?.models.find(m => actionNetworkKey(m) === filters.network);
+  for (const g of network?.groups || []) {
+    if (g.source !== filters.source || (filters.format !== "all" && g.format !== filters.format) ||
+        !rows.has(g.street) || g.street === "all") continue;
+    add(rows.get(g.street), g);
+    add(rows.get("all"), g);
   }
-  if (!n) {
-    content.replaceChildren(section("Распределение действий", note("Нет наблюдений для выбранных фильтров.")));
+  return rows;
+}
+
+function actionShift(n, decisions, old, oldDecisions) {
+  if (!decisions || !oldDecisions) return undefined;
+  const pp = coverageDelta(n, decisions, old, oldDecisions);
+  return Math.abs(pp) < 1e-9 ? 0 : pp;
+}
+
+function actionMatrix(current, previous) {
+  let peak = 0;
+  for (const [key, row] of current) {
+    if (!row.n || key === "all") continue;
+    const before = previous?.get(key);
+    row.mass.forEach((n, i) => {
+      const score = previous ? actionShift(n, row.n, before.mass[i], before.n) : 100 * n / row.n;
+      if (score !== undefined) peak = Math.max(peak, Math.abs(score));
+    });
+  }
+  const cell = (mass, row, old, before, heat, legal) => {
+    if (!row.n) return "—";
+    const elCell = el("span", undefined, "coverage-cell");
+    elCell.append(el("strong", actionPct(mass, row.n)));
+    if (legal !== undefined) elCell.title = `Действие легально в ${int(legal)} из ${int(row.n)} решений`;
+    if (previous) {
+      const pp = actionShift(mass, row.n, old, before.n);
+      const shade = heat ? coverageDeltaColor(pp, peak) : "";
+      if (shade) elCell.style.setProperty("--coverage-heat", shade);
+      elCell.append(el("small", pp === undefined ? "Δ —" : actionPP(pp), "coverage-change"));
+    } else if (heat) {
+      elCell.style.setProperty("--coverage-heat", `hsl(${coverageHue(100 * mass / row.n, peak)} 69% 25%)`);
+    }
+    return elCell;
+  };
+  const rows = Array.from(current, ([key, row]) => {
+    const old = previous?.get(key);
+    return [
+      row.label, int(row.n),
+      ...row.mass.map((n, i) => cell(n, row, old?.mass[i], old, key !== "all", row.legal[i])),
+      cell(coverageSum(row.mass), row, old ? coverageSum(old.mass) : 0, old, false),
+    ];
+  });
+  const grid = table(["Улица", "Решений", ...actionNames, "Всего"], rows);
+  grid.classList.add("coverage-table", "action-matrix");
+  const legend = el("div", undefined, "coverage-legend");
+  if (previous) {
+    if (peak) legend.append(el("small", `−${actionPercent.format(peak)} п.п.`),
+      el("span", undefined, "coverage-scale coverage-delta-scale"), el("small", `+${actionPercent.format(peak)} п.п.`));
+    else legend.append(el("small", "Нет различий среди улиц с наблюдениями в обоих поколениях."));
+  } else if (peak) {
+    legend.append(el("small", "0%"), el("span", undefined, "coverage-scale"), el("small", actionPct(peak, 100)));
+  }
+  const matrix = el("div");
+  matrix.append(legend, grid);
+  return matrix;
+}
+
+function actionPicker(label, key, options) {
+  const wrapper = el("label", label), input = el("select");
+  input.setAttribute("aria-label", label);
+  for (const [value, text] of options) {
+    const option = el("option", text);
+    option.value = value;
+    input.append(option);
+  }
+  if (options.length && !options.some(([x]) => x === actionView[key])) actionView[key] = options[0][0];
+  input.value = actionView[key];
+  input.disabled = !options.length;
+  input.addEventListener("change", () => { actionView[key] = input.value; actions(); });
+  wrapper.append(input);
+  return wrapper;
+}
+
+function actionTrend() {
+  const bar = el("div", undefined, "controls");
+  bar.append(actionPicker("Улица для графика", "street", [["all", "Все улицы"], ...actionStreets]),
+    actionPicker("Действие для графика", "action", actionNames.map((name, i) => [String(i), name])));
+  const points = actionHistory.map(g => {
+    const row = actionRows(g, actionView).get(actionView.street);
+    return [g.iteration, row.mass[Number(actionView.action)], row.n];
+  });
+  const box = section("Динамика действий", bar,
+    percentageGraph(points, "Доля выбранного действия по поколениям"));
+  const details = el("details");
+  details.append(el("summary", "Числа по поколениям"),
+    table(["Поколение", "Решений", "Доля"], points.map(([g, v, n]) => [`G${g}`, int(n), actionPct(v, n)])));
+  box.append(details);
+  return box;
+}
+
+function actions() {
+  if (!actionHistory.length) {
+    content.replaceChildren(section("Распределение действий", note("Наблюдения будут доступны после коммита поколения.")));
     return;
   }
-  const bars = el("div", undefined, "bars");
-  totals.forEach((v, i) => {
-    const row = el("div", undefined, "bar"), p = el("progress");
-    p.max = 1; p.value = v / n;
-    p.setAttribute("aria-label", actionNames[i]);
-    row.title = `Легальных возможностей: ${int(opportunities[i])}`;
-    row.append(el("span", actionNames[i]), p, el("output", pct(v / n))); bars.append(row);
-  });
-  const subtitle = prefs.source === "sampled" ? "Из сыгранных отложенных турниров." : "Средняя вероятность на общих отложенных ситуациях.";
-  content.replaceChildren(section("Распределение действий", note(`${subtitle} Знаменатель: ${int(n)} решений.`), bars),
-    section("Разбивка", table(["Линия", "Оценка", "Формат", "Улица", "N", ...actionNames], rows)));
+  const picker = el("div", undefined, "controls");
+  picker.append(actionPicker("Поколение", "generation", [["0", "Последнее доступное"],
+    ...actionHistory.slice().reverse().map(g => [String(g.iteration), `G${g.iteration}`])]));
+  const generation = actionHistory.find(g => String(g.iteration) === actionView.generation) || actionHistory.at(-1);
+  const networks = new Map(actionHistory.flatMap(g => g.models.map(m => [actionNetworkKey(m), actionNetworkLabel(m)])));
+  picker.append(actionPicker("Нейросеть", "network", [...networks]),
+    actionPicker("Формат", "format", [["all", "Все"], ["3max", "3‑Max"], ["hu", "HU"]]),
+    actionPicker("Источник", "source", [["expected", "Вероятности"], ["sampled", "Сыгранные ходы"]]));
+  const prior = actionHistory.filter(g => g.iteration < generation.iteration).at(-1);
+  const mode = el("input");
+  mode.type = "checkbox"; mode.checked = actionView.compare; mode.disabled = !prior;
+  mode.addEventListener("change", () => { actionView.compare = mode.checked; actions(); });
+  const label = el("label", prior ? `Сравнить с G${prior.iteration}` : "Сравнить с предыдущим");
+  label.prepend(mode); picker.append(label);
+  const current = actionRows(generation, actionView);
+  const previous = actionView.compare && prior ? actionRows(prior, actionView) : undefined;
+  const source = actionView.source === "sampled" ? "Доли сыгранных действий" : "Средние вероятности действий";
+  const summary = section(`Действия G${generation.iteration} · ${networks.get(actionView.network) || "нет сети"}`, picker,
+    note(`${source} на контрольных раздачах. Проценты считаются от числа решений на улице; «Все улицы» взвешено по числу решений. Прочерк означает отсутствие наблюдений.`));
+  if (previous) summary.append(note("Цвет показывает изменение доли: рост — зелёный, снижение — красный, без изменения — нейтральный. Сравнение доступно только при наличии наблюдений в обоих поколениях."));
+  summary.append(actionMatrix(current, previous));
+  content.replaceChildren(summary, actionTrend());
 }
 
 function generationsPicker() {
@@ -341,6 +449,47 @@ function networkCoverage(report, line) {
   return { generation: report.generation, total: data, hands: data.hands };
 }
 
+function percentageGraph(points, label) {
+  const observed = points.filter(([, , n]) => n > 0);
+  if (observed.length < 2) return note("Для графика нужно хотя бы два поколения с наблюдениями.");
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 720 170");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", label);
+  const part = (tag, a, text) => {
+    const e = document.createElementNS(ns, tag);
+    for (const [key, value] of Object.entries(a)) e.setAttribute(key, value);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const high = Math.max(1, ...observed.map(([, n, d]) => 100 * n / d));
+  const first = points[0][0], last = points.at(-1)[0];
+  const at = g => 54 + (g - first) * 638 / (last - first);
+  const coords = points.map(([g, n, d]) => d ? [at(g), 139 - 114 * (100 * n / d) / high] : undefined);
+  const text = (x, y, value, anchor = "middle") => part("text", {x, y, "text-anchor": anchor}, value);
+  svg.append(text(48, 29, `${num(high, 1)}%`, "end"), text(48, 143, "0%", "end"));
+  // Missing/empty cohorts are not zeroes and do not get connected by a line.
+  let segment = [];
+  const flush = () => {
+    if (segment.length > 1) svg.append(part("polyline", {points: segment.join(" ")}));
+    segment = [];
+  };
+  coords.forEach((p, i) => {
+    if (!p || (i && points[i][0] !== points[i - 1][0] + 1)) flush();
+    if (p) segment.push(p.join(","));
+  });
+  flush();
+  const labelEvery = Math.ceil(points.length / 10);
+  points.forEach(([g, n, d], i) => {
+    if (i % labelEvery === 0 || i === points.length - 1) svg.append(text(at(g), 161, `G${g}`));
+    if (!coords[i]) return;
+    const [cx, cy] = coords[i], dot = part("circle", {cx, cy, r: 3});
+    dot.append(part("title", {}, `G${g}: ${actionPct(n, d)}`));
+    svg.append(dot);
+  });
+  return svg;
+}
+
 function coverageTrend(series, lastHand) {
   const bar = el("div", undefined, "controls");
   const picker = (label, current, values, set) => {
@@ -368,27 +517,7 @@ function coverageTrend(series, lastHand) {
     const n = data[trendStreet === "total" ? 5 : trendStreet === "unique" ? 0 : 1 + Number(trendStreet)];
     return [r.generation, n, r.total.attempts];
   });
-  const box = section(`Динамика покрытия · ${selectedCoverageLine}`, bar);
-  if (points.length < 2) box.append(note("График появится, когда для этой линии будут доступны два поколения."));
-  else {
-    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 720 170");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "Доля от попыток по поколениям");
-    const values = points.map(([, n, d]) => 100 * n / d);
-    const high = Math.max(1, ...values), coords = values.map((v, i) => [30 + i * 660 / (values.length - 1), 140 - 115 * v / high]);
-    const line = document.createElementNS(ns, "polyline");
-    line.setAttribute("points", coords.map(([x, y]) => `${x},${y}`).join(" "));
-    svg.append(line);
-    coords.forEach(([x, y], i) => {
-      const dot = document.createElementNS(ns, "circle"), text = document.createElementNS(ns, "text");
-      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("r", "3");
-      text.setAttribute("x", x); text.setAttribute("y", "161"); text.setAttribute("text-anchor", "middle");
-      text.textContent = `G${points[i][0]}`;
-      svg.append(dot, text);
-    });
-    box.append(svg);
-  }
+  const box = section(`Динамика покрытия · ${selectedCoverageLine}`, bar, percentageGraph(points, "Доля от попыток по поколениям"));
   if (points.length) box.append(table(["Поколение", "Количество", "% от попыток"],
     points.map(([g, n, d]) => [`G${g}`, int(n), fmtShare(n, d)])));
   return box;
@@ -519,7 +648,8 @@ function refresh(force = false) {
   if (active === "overview") { installFilters(); overview(latest); return; }
   const fitKey = active === "training" ? latest.fit_cursor : "";
   const coverageKey = active === "traversal" ? `${latest.coverage_revision}/${latest.iteration}/${latest.stage}` : "";
-  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${selectedGen}/${JSON.stringify(prefs)}`;
+  const actionKey = active === "actions" ? latest.actions_through : "";
+  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${actionKey}/${selectedGen}/${JSON.stringify(prefs)}`;
   if (!force && signature === lastKey) {
     if (active === "traversal") $("traversal-live")?.replaceChildren(traversalCounters(latest));
     return;
@@ -529,21 +659,25 @@ function refresh(force = false) {
   work = new AbortController();
   const { signal } = work, revision = ++epoch, pane = active;
   (async () => {
-    if (pane === "training" || pane === "actions") {
+    if (pane === "training") {
       const data = await json("/api/v1/models", signal);
       if (revision !== epoch) return;
       measures = data.models || [];
-      if (pane === "training") {
-        const q = new URLSearchParams({ limit: "128", head: prefs.head });
-        if (prefs.line !== "all") q.set("line", prefs.line);
-        if (cursor !== undefined) q.set("after", String(cursor));
-        const points = await json(`/api/v1/fits?${q}`, signal);
-        if (revision !== epoch) return;
-        fitPoints = (points.reset ? points.points : [...fitPoints, ...points.points]).slice(-128);
-        cursor = points.cursor;
-      }
+      const q = new URLSearchParams({ limit: "128", head: prefs.head });
+      if (prefs.line !== "all") q.set("line", prefs.line);
+      if (cursor !== undefined) q.set("after", String(cursor));
+      const points = await json(`/api/v1/fits?${q}`, signal);
+      if (revision !== epoch) return;
+      fitPoints = (points.reset ? points.points : [...fitPoints, ...points.points]).slice(-128);
+      cursor = points.cursor;
       installFilters();
-      if (pane === "training") training(); else actions();
+      training();
+    } else if (pane === "actions") {
+      const data = await json("/api/v1/actions", signal);
+      if (revision !== epoch) return;
+      actionHistory = data.generations || [];
+      controls.hidden = true;
+      actions();
     } else if (pane === "traversal") {
       const [coverage, page] = await Promise.all([
         json("/api/v1/traversal", signal), json("/api/v1/generations?limit=50", signal),
@@ -579,7 +713,10 @@ function refresh(force = false) {
 
 function accept(s) {
   if (instance !== s.instance) {
-    if (latest?.run !== s.run) selectedTraversal = 0;
+    if (latest?.run !== s.run) {
+      selectedTraversal = 0;
+      actionView.generation = "0";
+    }
     instance = s.instance; cursor = undefined; fitPoints = []; selectedGen = 0; history = [];
   }
   latest = s;

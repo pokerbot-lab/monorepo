@@ -59,6 +59,11 @@ func followMonitor(ctx context.Context, o ArchiveMonitorOptions, saved manifest,
 			case path == "/api/v1/stream":
 				serveMonitorWS(w, r, func() any { return f.snapshot(r.Context()) })
 				return
+			case path == "/api/v1/actions":
+				// A running older API may not have this endpoint; its
+				// committed manifest already contains the action samples.
+				f.archive().actionHistory(w, r)
+				return
 			case path == "/api/status", path == "/api/v1/models", path == "/api/v1/fits", path == "/api/v1/generations",
 				strings.HasPrefix(path, "/api/v1/generations/"):
 				if _, err := f.live(r.Context()); err == nil && f.forward(w, r) {
@@ -96,6 +101,7 @@ func (f *monitorFollower) live(ctx context.Context) (out monitorLive, err error)
 		return out, fmt.Errorf("live API belongs to a different run or archive")
 	}
 	out.CoverageRevision = f.book.revision()
+	out.ActionsThrough = f.archive().live().ActionsThrough
 	return out, nil
 }
 
