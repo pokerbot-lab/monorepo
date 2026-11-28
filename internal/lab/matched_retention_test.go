@@ -60,15 +60,19 @@ func TestMatchedRetentionAndTeacherWindows(t *testing.T) {
 }
 
 func TestMatchedProductionDefaultsAndDistinctRecoveryModes(t *testing.T) {
-	o := Options{ArtifactBucket: "fixture", TrainBatch: 64, DatasetMiB: 2048}
+	o := Options{ArtifactBucket: "fixture", DatasetMiB: 2048}
 	o.ApplyChipEVDefaults(nil)
 	if err := o.validateMatchedHand(); err != nil || !o.MatchedWarmup || o.Iterations != 8 ||
 		!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 2048 || o.StrategyRoots != 0 ||
-		o.Width != 256 || o.Blocks != 5 || o.Steps != 12288 {
+		o.Width != 256 || o.Blocks != 5 || o.Steps != 12288 || o.TrainBatch != 128 {
 		t.Fatalf("unexpected production defaults: %+v / %v", o, err)
 	}
 	legacy := o
 	legacy.DirectAdvantage, legacy.StrategyRoots = false, 8192
+	legacy.TrainBatch = 64
+	if err := legacy.validateMatchedHand(); err != nil {
+		t.Fatalf("historical 64-row recipe rejected: %v", err)
+	}
 	if recoveryVersionFor(o) == recoveryVersionFor(legacy) || recoveryVersionFor(legacy) == storedRecoveryVersion(legacy, true) {
 		t.Fatal("direct, two-head and archived Chip EV recipes must have distinct fingerprints")
 	}

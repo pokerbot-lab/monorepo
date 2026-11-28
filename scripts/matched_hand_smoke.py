@@ -33,7 +33,7 @@ def object_status(ref):
 def train_canary(a):
     a.out.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="chip-ev-smoke.", dir=a.out)).resolve()
-    cmd = [str(a.binary.absolute()), "run", "--out", str(directory),
+    cmd = [str(a.binary.absolute()), "run", "--from-scratch", "--out", str(directory),
            "--seed", "16596422108241753306", "--iterations", "4", "--rules", "config/spin3x4.json",
            "--roots", str(a.roots),
            "--width", str(a.width), "--blocks", str(a.blocks),
@@ -74,7 +74,7 @@ def verify_canary(binary, directory):
     m = read_json(manifest)
     o, st = m["options"], m["status"]
     demand(st["stage"] == "complete" and len(st["models"]) == 4 and o["matched_hand_leaf"] == "chip"
-           and o["direct_advantage"] and o["StrategyRoots"] == 0,
+           and o["direct_advantage"] and o["StrategyRoots"] == 0 and o["TrainBatch"] == 128,
            "incorrect Chip EV run")
     stats = Counter()
     out = []

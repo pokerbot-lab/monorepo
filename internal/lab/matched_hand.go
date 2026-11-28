@@ -10,6 +10,9 @@ import (
 
 const retainedCohortWeights = 3
 
+// DirectAdvantageBatch is the minibatch size of new one-network runs.
+const DirectAdvantageBatch = 128
+
 type MatchedHandStats struct {
 	Leaf    string `json:"leaf"`
 	Settled uint64 `json:"settled_leaves"`
@@ -82,6 +85,9 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.applyMatchedHandDefaults(explicit)
 	o.DirectAdvantage = true
 	o.StrategyRoots = 0
+	if !explicit["train-batch"] {
+		o.TrainBatch = DirectAdvantageBatch
+	}
 	o.MatchedWarmup = !explicit["steps"]
 	if o.ChipParent != nil && !explicit["iterations"] {
 		o.Iterations = o.baseGeneration() + 1
@@ -110,13 +116,17 @@ func (o Options) validateMatchedHand() error {
 		}
 		return nil
 	}
+	batch := 64 // Preserve the saved batch when resuming a historical 64-row plan.
+	if o.DirectAdvantage && !(o.Resume != "" && o.TrainBatch == 64) {
+		batch = DirectAdvantageBatch
+	}
 	if o.MatchedHandLeaf != cfr.MatchedChip || o.ArtifactBucket == "" || o.PopulationSize != 5 ||
 		!o.PopulationFixedLines || !o.ExactBlindClock ||
 		!o.StableAdvantageInference || o.PopulationLateCoverage || o.PopulationReplay != terminalReplayWindow ||
 		!o.ExpireRegretPayloads || o.HandChipRegret || o.FullTournamentRegret || o.guardedFullRegret() ||
 		o.CommonRolloutRNG || o.TraverseRolloutWorkers != 0 || o.AdvantageOpeningQuota != 0 || o.DatasetMiB <= 0 ||
-		o.TrainBatch != 64 || o.OptimizerEvery <= 0 {
-		return fmt.Errorf("Chip EV requires durable storage, five fixed lines, obs-v2, stable Advantage, batch 64, optimizer snapshots and two regret generations, without legacy modes")
+		o.TrainBatch != batch || o.OptimizerEvery <= 0 {
+		return fmt.Errorf("Chip EV requires durable storage, five fixed lines, obs-v2, stable Advantage, batch %d, optimizer snapshots and two regret generations, without legacy modes", batch)
 	}
 	return nil
 }

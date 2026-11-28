@@ -89,6 +89,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	const defaultParentRun, defaultParentGeneration = "run-568429407", 9
 	var opt lab.Options
 	var matchedArena lab.MatchedArenaOptions
 	var chipParent lab.ChipParent
@@ -132,6 +133,7 @@ func run(ctx context.Context, args []string) error {
 	f.Uint64Var(&matchedArena.Seed, "matched-arena-seed", 1234243859744999839, "independent arena master seed")
 	f.StringVar(&chipParent.Run, "continue-chip-run", "", "completed Chip EV source run; import its weights and last regret generation")
 	f.IntVar(&chipParent.Generation, "continue-chip-generation", 0, "latest committed generation of the Chip EV source")
+	fromScratch := f.Bool("from-scratch", false, "start a new run at G1 instead of continuing the default A/G9 source; ignored on resume")
 	f.BoolVar(&opt.PrepareOnly, "prepare-only", false, "verify and import the Chip EV source without starting workers or training")
 	f.IntVar(&opt.FullRegretMaxHands, "full-regret-max-hands", 0, "full-tree depth guard; default 512 at new fixed runs")
 	f.IntVar(&opt.FullRegretMaxActions, "full-regret-max-actions", 0, "full-tree actions-per-path guard; default 2048 at new fixed runs")
@@ -158,7 +160,7 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&opt.DatasetMiB, "dataset-mib", 2048, "total Parquet budget for this run; zero disables")
 	f.IntVar(&opt.Steps, "steps", 40, "optimizer steps per head")
 	f.IntVar(&opt.OptimizerEvery, "optimizer-checkpoint-every", 0, "save AdamW state every N steps and at the end; requires MinIO")
-	f.IntVar(&opt.TrainBatch, "train-batch", 64, "training minibatch size")
+	f.IntVar(&opt.TrainBatch, "train-batch", lab.DirectAdvantageBatch, "training minibatch size for new runs")
 	f.IntVar(&opt.AdvantageOpeningQuota, "advantage-opening-quota", 0, "first decisions per Advantage minibatch; zero uses uniform replay")
 	f.IntVar(&opt.AdvantageOpeningStart, "advantage-opening-start", 0, "first generation using the Advantage opening quota; zero selects 1")
 	f.IntVar(&opt.Reservoir, "reservoir", 50000, "uniform replay reservoir size")
@@ -173,9 +175,6 @@ func run(ctx context.Context, args []string) error {
 	if matchedArena.RivalManifest != "" || matchedArena.RivalSHA != "" {
 		opt.MatchedArena = &matchedArena
 	}
-	if chipParent.Run != "" || chipParent.Generation != 0 {
-		opt.ChipParent = &chipParent
-	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional argument: %s", f.Arg(0))
 	}
@@ -189,7 +188,20 @@ func run(ctx context.Context, args []string) error {
 			opt.OverrideTraverser = true
 		}
 	})
+	explicitParent := explicit["continue-chip-run"] || explicit["continue-chip-generation"]
+	if *fromScratch && explicitParent {
+		return fmt.Errorf("--from-scratch cannot be combined with a continuation source")
+	}
+	if explicitParent {
+		if chipParent.Run == "" || chipParent.Generation < 1 {
+			return fmt.Errorf("set both --continue-chip-run and --continue-chip-generation")
+		}
+		opt.ChipParent = &chipParent
+	}
 	if opt.Resume == "" {
+		if opt.ChipParent == nil && !*fromScratch {
+			opt.ChipParent = &lab.ChipParent{Run: defaultParentRun, Generation: defaultParentGeneration}
+		}
 		opt.ApplyChipEVDefaults(explicit)
 	}
 	if *restarts < 0 || *restarts > 8 {

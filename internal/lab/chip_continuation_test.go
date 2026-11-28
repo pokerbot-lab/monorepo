@@ -37,6 +37,7 @@ func TestChipContinuationRejectsUnapprovedSourceOrPins(t *testing.T) {
 	o.ApplyChipEVDefaults(nil)
 	source := runSetup{options: o, state: "complete", committed: 8}
 	source.options.DirectAdvantage, source.options.PolicyWidth = false, 128
+	source.options.TrainBatch = 64
 	source.options.Iterations = 8
 	source.options.ChipParent = nil
 	if err := compatibleChipParent(o, poker.Rules{}, source); err != nil {

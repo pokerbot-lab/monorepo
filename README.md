@@ -20,11 +20,11 @@ export POKERLAB_S3_ENDPOINT=http://127.0.0.1:59000
 export POKERLAB_S3_ACCESS_KEY=pokerlab
 export POKERLAB_S3_SECRET_KEY=pokerlab-minio-local
 
-bin/pokerlab run --device cpu --iterations 1 --roots 64 \
+bin/pokerlab run --from-scratch --device cpu --iterations 1 --roots 64 \
   --width 32 --blocks 1 --steps 8 --optimizer-checkpoint-every 4 --monitor-sample-roots 0
 ```
 
-Для полного прогона используйте `bin/pokerlab run --device cuda --python .venv-cuda/bin/python --seed <новый-seed>`. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
+Обычный `bin/pokerlab run --device cuda --python .venv-cuda/bin/python` продолжает A/G9 и обучает G10 с batch 128. `--iterations` задаёт абсолютный номер последнего поколения. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
 
 По умолчанию `run` запускает отдельный Go-траверсер и Python-воркер. Можно использовать `--traverser inline` для проверки или `--traverser attach` с отдельной командой `pokerlab traverser` из той же сборки (для прямой `Advantage` нужен протокол v16). Незащищённый gRPC доступен только на loopback; внешним воркерам нужен mTLS. Воркеры получают подписанные ссылки, без учётных данных хранилища.
 
@@ -33,13 +33,12 @@ PostgreSQL хранит план, закоммиченные поколения 
 ### Продолжение A/G9
 
 ```sh
-bin/pokerlab run --continue-chip-run run-568429407 --continue-chip-generation 9 \
-  --device cuda --python .venv-cuda/bin/python --dataset-mib 4096 --prepare-only
+bin/pokerlab run --device cuda --python .venv-cuda/bin/python --dataset-mib 4096 --prepare-only
 # Из вывода --prepare-only возьмите новый run ID. Когда GPU свободен:
 bin/pokerlab run --resume "$NEW_RUN_ID" --api-restarts 8
 ```
 
-По умолчанию продолжение обучает одно поколение (здесь G10); `--iterations` задаёт абсолютное последнее поколение. Подготовка копирует только пять SHA-проверенных `Advantage` и свежие regret-шарды источника. `--prepare-only` не запускает воркера. Веса `Policy`, optimizer snapshots и Strategy-данные не импортируются. В примере G10 использует `Advantage` G9 для игры всех мест в траверсе, свой replay G9+G10 и 12 288 шагов на линию. Исходный G9 остаётся в прежнем формате.
+Источник по умолчанию: A/G9 (`run-568429407`). Для другого источника задайте оба флага `--continue-chip-run` и `--continue-chip-generation`. Если источника нет или квитанции не совпадают, запуск завершится ошибкой, а не начнёт с нуля. Подготовка копирует только пять SHA-проверенных `Advantage` и свежие regret-шарды источника. `--prepare-only` не запускает воркера. Веса `Policy`, optimizer snapshots и Strategy-данные не импортируются. В примере G10 использует `Advantage` G9 для игры всех мест в траверсе, свой replay G9+G10 и 12 288 обновлений AdamW на линию с batch 128. Исходный G9 остаётся в прежнем формате.
 
 ## Оценка
 
