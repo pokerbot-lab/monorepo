@@ -127,9 +127,10 @@ func (m *Monitor) recordGenerationSignals(g Generation) {
 
 type monitorLive struct {
 	Status
-	Instance  string `json:"instance"`
-	Committed int    `json:"committed"`
-	FitCursor uint64 `json:"fit_cursor"`
+	Instance         string `json:"instance"`
+	Committed        int    `json:"committed"`
+	FitCursor        uint64 `json:"fit_cursor"`
+	CoverageRevision int    `json:"coverage_revision"`
 }
 
 func (m *Monitor) live() monitorLive {
@@ -139,7 +140,11 @@ func (m *Monitor) live() monitorLive {
 	if n := len(m.view.History); n > 0 {
 		committed = m.view.History[n-1].Iteration
 	}
-	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed, FitCursor: m.lossSeq}
+	var revision int
+	if m.coverage != nil {
+		revision = m.coverage.revision()
+	}
+	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed, FitCursor: m.lossSeq, CoverageRevision: revision}
 }
 
 func (m *Monitor) signals() []ModelSignal {
@@ -187,6 +192,15 @@ func (m *Monitor) installMonitoringAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/fits", m.fits)
 	mux.HandleFunc("GET /api/v1/generations", m.generations)
 	mux.HandleFunc("GET /api/v1/generations/{iteration}", m.generation)
+	mux.HandleFunc("GET /api/v1/traversal", func(w http.ResponseWriter, _ *http.Request) {
+		reports := []traversalCoverage{}
+		if m.coverage != nil {
+			reports = m.coverage.list()
+		}
+		sendMonitorJSON(w, struct {
+			Generations []traversalCoverage `json:"generations"`
+		}{reports})
+	})
 	mux.HandleFunc("GET /metrics", m.serveMetrics)
 }
 

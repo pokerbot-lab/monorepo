@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 type ArchiveMonitorOptions struct {
 	Manifest    string
 	HTTP        string
+	Follow      string
 	SampleRoots int
 	Python      string
 	Device      string
@@ -29,14 +31,7 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 	if o.HTTP == "" || o.SampleRoots < 0 || o.SampleRoots > 64 {
 		return fmt.Errorf("archive monitor needs a loopback address and 0..64 probe roots")
 	}
-	f, err := os.Open(o.Manifest)
-	if err != nil {
-		return err
-	}
-	var archive manifest
-	d := json.NewDecoder(io.LimitReader(f, 96<<20))
-	err = d.Decode(&archive)
-	_ = f.Close()
+	archive, err := readMonitorManifest(o.Manifest)
 	if err != nil {
 		return err
 	}
@@ -58,12 +53,23 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 		h[len(h)-1] = g
 	}
 	m := archiveMonitor(archive)
+	m.coverage = newCoverageBook(filepath.Dir(o.Manifest), archive.Status.Run)
+	handler := m.HTTP()
+	if o.Follow != "" {
+		if o.SampleRoots != 0 {
+			return fmt.Errorf("--follow does not run frozen model probes")
+		}
+		handler, err = followMonitor(ctx, o, archive, m)
+		if err != nil {
+			return err
+		}
+	}
 	listener, err := listenLocal(o.HTTP)
 	if err != nil {
 		return err
 	}
-	log.Printf("archive monitor %s: http://%s (read-only)", archive.Status.Run, listener.Addr())
-	server := &http.Server{Handler: m.HTTP(), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Printf("monitor %s: http://%s (no training)", archive.Status.Run, listener.Addr())
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	go func() {
 		<-ctx.Done()
 		_ = server.Close()
@@ -73,6 +79,16 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 		return nil
 	}
 	return err
+}
+
+func readMonitorManifest(path string) (out manifest, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return out, err
+	}
+	defer f.Close()
+	err = json.NewDecoder(io.LimitReader(f, 96<<20)).Decode(&out)
+	return out, err
 }
 
 func archiveMonitor(archive manifest) *Monitor {

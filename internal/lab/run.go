@@ -383,6 +383,9 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	m.setArm(opt.MatchedHandLeaf)
 	m.setChipParent(opt.ChipParent)
 	m.view.DirectAdvantage = opt.DirectAdvantage
+	if opt.MatchedHandLeaf == cfr.MatchedChip {
+		m.coverage = newCoverageBook(dir, filepath.Base(dir))
+	}
 	if opt.WorkerTLS.Enabled() {
 		m.view.WorkerTransport = "mtls"
 	}

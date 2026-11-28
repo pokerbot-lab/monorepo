@@ -25,6 +25,8 @@ try { Object.assign(prefs, JSON.parse(localStorage.getItem(prefsKey) || "{}")); 
 let active = tabNames.has(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let latest, instance, measures = [], history = [], generationPage = 0, selectedGen = 0, shownGeneration;
 let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
+let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
+let trendHand = "all", trendStreet = "total";
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -240,28 +242,156 @@ function generationsPicker() {
 }
 
 function traversalCounters(s) {
+  if (!["cohort-matched-regret", "cohort-chip-regret", "regret"].includes(s.stage)) {
+    return note(`Сейчас не идёт сбор: ${phases[s.stage] || s.stage}. Итоги завершённого траверса остаются ниже.`);
+  }
   return cards([
+    ["Текущий сбор", `G${s.iteration} · ${int(s.done)} / ${int(s.total)} ${s.unit || ""}`],
     ["Узлов", int(s.nodes)], ["Строк", int(s.examples)], ["gRPC повторы", int(s.traversal?.retries)],
     ["Запросов в работе", int(s.traversal?.inference_in_flight)], ["Пик батча", int(s.inference?.max_batch_size)],
   ]);
 }
 
+const coverageStreets = ["Префлоп", "Флоп", "Тёрн", "Ривер"];
+const fmtShare = (n, attempts) => attempts ? `${num(100 * n / attempts, 3)}%` : "—";
+const plus = n => `${n > 0 ? "+" : ""}${n.toLocaleString("ru-RU")}`;
+const coverageSum = a => a.reduce((x, y) => x + y, 0);
+
+function coverageCell(n, report, old, previous) {
+  const cell = el("span", `${int(n)} · ${fmtShare(n, report.total.attempts)}`);
+  if (previous) {
+    const pp = 100 * (n / report.total.attempts - old / previous.total.attempts);
+    const diff = el("small", `Δ ${plus(n - old)} · ${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change");
+    cell.append(diff);
+  }
+  return cell;
+}
+
+function coverageValues(h) {
+  const streets = h?.street_trees || [0, 0, 0, 0];
+  return [h?.decision_trees || 0, ...streets, coverageSum(streets)];
+}
+
+function wholeCoverage(report) {
+  const street_trees = [0, 0, 0, 0];
+  report?.hands.forEach(h => h.street_trees.forEach((n, i) => { street_trees[i] += n; }));
+  return { decision_trees: report?.total.decision_trees || 0, street_trees };
+}
+
+function coverageTable(report, previous) {
+  const now = new Map(report.hands.map(h => [h.hand, h]));
+  const before = new Map((previous?.hands || []).map(h => [h.hand, h]));
+  const hands = [...new Set([...now.keys(), ...before.keys()])].sort((a, b) => a - b);
+  const row = (label, attempts, current, old) => [
+    label, int(attempts), ...coverageValues(current).map((n, i) => coverageCell(n, report, coverageValues(old)[i], previous)),
+  ];
+  const rows = hands.map(h => row(h, now.get(h)?.attempts || 0, now.get(h), before.get(h)));
+  rows.push(row("Всего", report.total.attempts, wholeCoverage(report), wholeCoverage(previous)));
+  const grid = table(["Раздача", "Попыток", "Уникальных деревьев", ...coverageStreets, "Всего по улицам"], rows);
+  grid.classList.add("coverage-table");
+  return grid;
+}
+
+function coverageTrend() {
+  const bar = el("div", undefined, "controls");
+  const picker = (label, current, values, set) => {
+    const wrapper = el("label", label), input = el("select");
+    for (const [key, name] of values) {
+      const option = el("option", name);
+      option.value = key;
+      input.append(option);
+    }
+    input.value = current;
+    input.addEventListener("change", () => { set(input.value); traversal(); });
+    wrapper.append(input);
+    return wrapper;
+  };
+  const numbers = [...new Set(coverageReports.flatMap(r => r.hands.map(h => h.hand)))].sort((a, b) => a - b);
+  bar.append(
+    picker("Раздача", trendHand, [["all", "Все"], ...numbers.map(h => [String(h), `№${h}`])], x => { trendHand = x; }),
+    picker("Показатель", trendStreet, [["total", "Сумма по улицам"], ["unique", "Уникальные деревья"],
+      ...coverageStreets.map((s, i) => [String(i), s])], x => { trendStreet = x; }),
+  );
+  const points = coverageReports.map(r => {
+    const h = trendHand === "all" ? wholeCoverage(r) : r.hands.find(x => String(x.hand) === trendHand);
+    const data = coverageValues(h);
+    const n = data[trendStreet === "total" ? 5 : trendStreet === "unique" ? 0 : 1 + Number(trendStreet)];
+    return [r.generation, n, r.total.attempts];
+  });
+  const box = section("Динамика покрытия", bar);
+  if (points.length < 2) box.append(note("График появится после второго собранного поколения."));
+  else {
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 720 170");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Доля от попыток по поколениям");
+    const values = points.map(([, n, d]) => 100 * n / d);
+    const high = Math.max(1, ...values), coords = values.map((v, i) => [30 + i * 660 / (values.length - 1), 140 - 115 * v / high]);
+    const line = document.createElementNS(ns, "polyline");
+    line.setAttribute("points", coords.map(([x, y]) => `${x},${y}`).join(" "));
+    svg.append(line);
+    coords.forEach(([x, y], i) => {
+      const dot = document.createElementNS(ns, "circle"), text = document.createElementNS(ns, "text");
+      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("r", "3");
+      text.setAttribute("x", x); text.setAttribute("y", "161"); text.setAttribute("text-anchor", "middle");
+      text.textContent = `G${points[i][0]}`;
+      svg.append(dot, text);
+    });
+    box.append(svg);
+  }
+  if (points.length) box.append(table(["Поколение", "Количество", "% от попыток"],
+    points.map(([g, n, d]) => [`G${g}`, int(n), fmtShare(n, d)])));
+  return box;
+}
+
 function traversal() {
-  const g = shownGeneration;
-  const items = (g?.population?.candidates || []).flatMap(({ member: m }) =>
-    (m.dataset_stages || []).map(x => {
-      const h = x.regret_hand_bands, q = x.matched_hand_regret;
-      return [m.lineage, x.kind, int(x.roots), int(h?.reached?.reduce((a, b) => a + b, 0)),
-        int(x.examples), int(q?.chip_leaves),
-        int(q?.aborted_roots ?? x.hand_chip_regret?.aborted_roots),
-        num(x.inference?.query_weighted_median_batch_size ?? x.inference?.mean_batch_size, 1)];
-    }));
   const counters = el("div");
   counters.id = "traversal-live";
   counters.append(traversalCounters(latest));
-  content.replaceChildren(section("Траверс · текущая фаза", counters), section(g ? `Данные поколения G${g.iteration}` : "Поколения", generationsPicker(),
-    g ? note(g.population?.joint_regret_seconds ? `Общий сбор regret: ${num(g.population.joint_regret_seconds, 2)} с` : "Отдельные фазы сборки") : note("Нет закоммиченных поколений."),
-    items.length ? table(["Линия", "Фаза", "Корни", "Достигли", "Строки", "Chip EV листья", "Отмены", "Батч"], items) : note("Отдельных квитанций пока нет.")));
+  const available = [...new Set([...coverageReports.map(r => r.generation), ...traversalHistory.map(g => g.iteration)])]
+    .sort((a, b) => b - a);
+  const g = available.includes(selectedTraversal) ? selectedTraversal : available[0];
+  const picker = el("div", undefined, "controls");
+  const control = el("select");
+  control.setAttribute("aria-label", "Поколение");
+  const newest = el("option", "Последнее доступное");
+  newest.value = "0"; control.append(newest);
+  for (const it of available) {
+    const option = el("option", `G${it}${it > latest.committed ? " · траверс готов" : ""}`);
+    option.value = it; control.append(option);
+  }
+  control.value = available.includes(selectedTraversal) ? String(selectedTraversal) : "0";
+  control.disabled = !available.length;
+  control.addEventListener("change", () => { selectedTraversal = Number(control.value); traversal(); });
+  const label = el("label", "Поколение");
+  label.append(control); picker.append(label);
+  const report = coverageReports.find(x => x.generation === g);
+  const prev = coverageReports.filter(r => r.generation < g).at(-1);
+  const delta = el("input");
+  delta.type = "checkbox"; delta.checked = compareTraversal; delta.disabled = !report || !prev;
+  delta.addEventListener("change", () => { compareTraversal = delta.checked; traversal(); });
+  const compare = el("label", prev ? `Сравнить с G${prev.generation}` : "Сравнить с предыдущим");
+  compare.prepend(delta); picker.append(compare);
+  const results = section(g ? `Покрытие G${g}` : "Поколения", picker);
+  const live = section("Траверс · текущая фаза", counters);
+  if (!report) {
+    const summary = traversalHistory.find(x => x.iteration === g);
+    if (summary) results.append(cards([["Строк regret", int(summary.regret_rows)], ["Листья", int(summary.settled_leaves)],
+      ["Время сбора · с", num(summary.regret_seconds, 1)]]));
+    results.append(note(g ? "Точной таблицы для этого поколения пока нет. Для старых поколений она требует сохранившихся regret-шардов."
+      : "Поколение появится здесь сразу после сохранения всех regret-шардов, не дожидаясь фита."));
+    content.replaceChildren(live, results, ...(coverageReports.length ? [coverageTrend()] : []));
+    return;
+  }
+  const t = report.total;
+  results.append(cards([["Попытки", int(t.attempts)], ["Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
+    ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
+    ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
+  results.append(note(`Проверено шардов по SHA: ${int(report.sha_verified_shards)}. В ячейках — деревья с решением героя и доля от всех попыток поколения. Одно дерево может попасть в несколько столбцов.`),
+    coverageTable(report, compareTraversal ? prev : null));
+  const lines = report.lines.map(x => [x.line, int(x.attempts), int(x.reached), int(x.decision_trees), int(x.rows), int(x.settled_leaves), int(x.aborted)]);
+  content.replaceChildren(live, results, coverageTrend(),
+    section("Итоги по линиям", table(["Линия", "Попыток", "Достигли", "С решением", "Строк", "Листья", "Отмены"], lines)));
 }
 
 function arena() {
@@ -306,7 +436,8 @@ function refresh(force = false) {
   if (latest.direct_advantage) prefs.head = "advantage";
   if (active === "overview") { installFilters(); overview(latest); return; }
   const fitKey = active === "training" ? latest.fit_cursor : "";
-  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${selectedGen}/${JSON.stringify(prefs)}`;
+  const coverageKey = active === "traversal" ? `${latest.coverage_revision}/${latest.iteration}/${latest.stage}` : "";
+  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${selectedGen}/${JSON.stringify(prefs)}`;
   if (!force && signature === lastKey) {
     if (active === "traversal") $("traversal-live")?.replaceChildren(traversalCounters(latest));
     return;
@@ -331,6 +462,15 @@ function refresh(force = false) {
       }
       installFilters();
       if (pane === "training") training(); else actions();
+    } else if (pane === "traversal") {
+      const [coverage, page] = await Promise.all([
+        json("/api/v1/traversal", signal), json("/api/v1/generations?limit=50", signal),
+      ]);
+      if (revision !== epoch) return;
+      coverageReports = coverage.generations || [];
+      traversalHistory = page.generations || [];
+      controls.hidden = true;
+      traversal();
     } else {
       const before = selectedGen < 0 ? -selectedGen : 0;
       const keepPage = selectedGen > 0 && history.some(h => h.iteration === selectedGen);
@@ -345,7 +485,7 @@ function refresh(force = false) {
       if (revision !== epoch) return;
       shownGeneration = detail;
       controls.hidden = true;
-      if (pane === "traversal") traversal(); else arena();
+      arena();
     }
   })().catch(err => {
     if (err.name !== "AbortError" && revision === epoch) {
@@ -357,6 +497,7 @@ function refresh(force = false) {
 
 function accept(s) {
   if (instance !== s.instance) {
+    if (latest?.run !== s.run) selectedTraversal = 0;
     instance = s.instance; cursor = undefined; fitPoints = []; selectedGen = 0; history = [];
   }
   latest = s;

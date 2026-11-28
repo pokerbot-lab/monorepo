@@ -148,5 +148,13 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 	}
 	log.Printf("cohort hand regret %d: %d roots, %d nodes, %d rows, %.3fs, inference median batch %d",
 		it, counts.Roots.Load(), counts.Nodes.Load(), counts.Examples.Load(), pop.RegretSeconds, infer.MedianRowBatch)
+	if r.monitor.coverage != nil {
+		scan, cancel := context.WithTimeout(ctx, 90*time.Second)
+		ready, err := r.monitor.coverage.collect(scan, o, r.objects, it)
+		cancel()
+		if err != nil || !ready {
+			log.Printf("G%d traversal coverage unavailable (training receipts are unchanged): %v", it, err)
+		}
+	}
 	return nil
 }

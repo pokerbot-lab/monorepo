@@ -7,6 +7,38 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ReadRegretTasks reads sealed shard receipts, including those belonging to a
+// generation still being fitted. It neither takes the run lock nor writes.
+func ReadRegretTasks(ctx context.Context, dsn, id string, generation int) ([]Task, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("invalid POKERLAB_POSTGRES_DSN")
+	}
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open read-only PokerLab snapshot: %w", err)
+	}
+	defer c.Close(ctx)
+	var tasks []Task
+	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT task_key, artifact, digest, bytes, result FROM pokerlab_tasks
+			WHERE run_id=$1 AND kind='traverse' AND state='complete'
+			AND task_key LIKE $2 ORDER BY task_key`, id, fmt.Sprintf("p%04d-learner-__-regret-%04d-%%", generation, generation))
+		if err != nil {
+			return err
+		}
+		tasks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Task, error) {
+			var task Task
+			err := row.Scan(&task.Key, &task.Name, &task.Digest, &task.Bytes, &task.Result)
+			return task, err
+		})
+		return err
+	})
+	return tasks, err
+}
+
 // ReadCommittedPrefix observes one atomic view without taking the training
 // API's ownership lock or running schema initialization.
 func ReadCommittedPrefix(ctx context.Context, dsn, id string, through int) (Run, [][]byte, []Artifact, error) {

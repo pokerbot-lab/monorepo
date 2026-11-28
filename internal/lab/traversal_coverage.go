@@ -1,0 +1,340 @@
+package lab
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/ledger"
+	"pokerlab/internal/objectstore"
+	"pokerlab/internal/poker"
+	"pokerlab/internal/traverse"
+	"pokerlab/internal/wire"
+
+	"github.com/parquet-go/parquet-go"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+)
+
+const traversalCoverageVersion = "chip-ev-traversal-coverage-v1"
+
+type handCoverage struct {
+	Hand          int       `json:"hand"`
+	Attempts      uint64    `json:"attempts"`
+	DecisionTrees uint64    `json:"decision_trees"`
+	Streets       [4]uint64 `json:"street_trees"`
+	Rows          [4]uint64 `json:"street_rows"`
+}
+
+type coverageLine struct {
+	Line          string `json:"line"`
+	Attempts      uint64 `json:"attempts"`
+	Reached       uint64 `json:"reached"`
+	DecisionTrees uint64 `json:"decision_trees"`
+	Rows          uint64 `json:"rows"`
+	Nodes         uint64 `json:"nodes"`
+	Leaves        uint64 `json:"settled_leaves"`
+	Aborted       uint64 `json:"aborted"`
+}
+
+type traversalCoverage struct {
+	Protocol   string         `json:"protocol"`
+	Run        string         `json:"run"`
+	Generation int            `json:"generation"`
+	Shards     int            `json:"sha_verified_shards"`
+	Total      coverageLine   `json:"total"`
+	Hands      []handCoverage `json:"hands"`
+	Lines      []coverageLine `json:"lines"`
+}
+
+// Coverage lives separately from the training manifest: it is available when
+// regret is sealed (not after the fits) and survives expiry of its Parquet.
+type coverageBook struct {
+	dir, run string
+	mu       sync.RWMutex
+	reports  map[int]traversalCoverage
+}
+
+func newCoverageBook(dir, run string) *coverageBook {
+	book := &coverageBook{dir: dir, run: run, reports: make(map[int]traversalCoverage)}
+	for p := range 64 {
+		raw, err := os.ReadFile(book.path(p + 1))
+		if err != nil {
+			continue
+		}
+		var report traversalCoverage
+		if json.Unmarshal(raw, &report) == nil && report.Protocol == traversalCoverageVersion &&
+			report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
+			book.reports[p+1] = report
+		}
+	}
+	return book
+}
+
+func (b *coverageBook) path(it int) string {
+	return filepath.Join(b.dir, fmt.Sprintf("traversal-coverage-g%04d.json", it))
+}
+
+func (b *coverageBook) has(it int) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	_, ok := b.reports[it]
+	return ok
+}
+
+func (b *coverageBook) revision() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.reports)
+}
+
+func (b *coverageBook) list() []traversalCoverage {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]traversalCoverage, 0, len(b.reports))
+	for _, report := range b.reports {
+		out = append(out, report)
+	}
+	slices.SortFunc(out, func(a, b traversalCoverage) int { return a.Generation - b.Generation })
+	return out
+}
+
+func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore.Store, it int) (bool, error) {
+	if b.has(it) {
+		return true, nil
+	}
+	if osrc == nil || o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationSize != 5 || o.Roots < 1 ||
+		o.ShardSize < 1 || it <= o.baseGeneration() || it > o.Iterations {
+		return false, fmt.Errorf("invalid Chip EV coverage scope")
+	}
+	dsn := os.Getenv("POKERLAB_POSTGRES_DSN")
+	if dsn == "" {
+		return false, fmt.Errorf("coverage requires POKERLAB_POSTGRES_DSN")
+	}
+	tasks, err := ledger.ReadRegretTasks(ctx, dsn, b.run, it)
+	if err != nil {
+		return false, err
+	}
+	perLine := (o.Roots-1)/o.ShardSize + 1
+	want := perLine * o.PopulationSize
+	if len(tasks) < want {
+		return false, nil // the generation is still collecting
+	}
+	if len(tasks) != want {
+		return false, fmt.Errorf("G%d: got %d sealed shards, expected %d", it, len(tasks), want)
+	}
+	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: b.run, Generation: it, Shards: want,
+		Lines: make([]coverageLine, o.PopulationSize)}
+	hands := make(map[int]*handCoverage)
+	roster := make([]*wire.Model, o.PopulationSize) // Only the root seed and seat matter for coverage.
+	for i, task := range tasks {
+		slot, part := i/perLine, i%perLine
+		key := fmt.Sprintf("p%04d-learner-%02d-regret-%04d-%05d", it, slot, it, part)
+		if task.Key != key || !fixedTaskArtifact(task.Name, key, ".parquet") || !curveDigest(task.Digest) ||
+			task.Bytes <= 0 || task.Bytes > 64<<20 {
+			return false, fmt.Errorf("unexpected regret shard %q", task.Name)
+		}
+		var counts wire.TraverseCounts
+		if err := protojson.Unmarshal(task.Result, &counts); err != nil {
+			return false, fmt.Errorf("%s: %w", key, err)
+		}
+		start, end := part*o.ShardSize, min((part+1)*o.ShardSize, o.Roots)
+		if err := validateCoverageReceipt(&counts, end-start); err != nil {
+			return false, fmt.Errorf("%s: %w", key, err)
+		}
+		sequence := make([]int, end-start)
+		for i := start; i < end; i++ {
+			root, _ := populationRoot(o.Seed, 850, it, slot, i, nil, roster)
+			sequence[i-start] = cfr.MatchedHandTarget(root.seed, root.seat)
+		}
+		var data bytes.Buffer
+		if err := osrc.StreamVerified(ctx, task.Artifact, &data); err != nil {
+			return false, err
+		}
+		shard, err := decodeCoverageShard(ctx, data.Bytes(), it, sequence, &counts)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", key, err)
+		}
+		var treeCount uint64
+		for _, h := range shard {
+			line := hands[h.Hand]
+			if line == nil {
+				line = &handCoverage{Hand: h.Hand}
+				hands[h.Hand] = line
+			}
+			line.Attempts += h.Attempts
+			line.DecisionTrees += h.DecisionTrees
+			treeCount += h.DecisionTrees
+			for s := range h.Streets {
+				line.Streets[s] += h.Streets[s]
+				line.Rows[s] += h.Rows[s]
+			}
+		}
+		line := &report.Lines[slot]
+		line.Line = fmt.Sprintf("line-%02d", slot)
+		line.add(coverageLine{
+			Attempts: counts.Roots, Reached: sumCoverage(counts.RegretHandReached), DecisionTrees: treeCount,
+			Rows: counts.Examples, Nodes: counts.Nodes, Leaves: counts.MatchedHand.SettledLeaves, Aborted: counts.MatchedHand.AbortedRoots,
+		})
+	}
+	for _, claim := range report.Lines {
+		report.Total.add(claim)
+	}
+	report.Hands = make([]handCoverage, 0, len(hands))
+	for _, h := range hands {
+		report.Hands = append(report.Hands, *h)
+	}
+	slices.SortFunc(report.Hands, func(a, b handCoverage) int { return a.Hand - b.Hand })
+	if err := writeJSON(b.path(it), report); err != nil {
+		return false, err
+	}
+	b.mu.Lock()
+	b.reports[it] = report
+	b.mu.Unlock()
+	return true, nil
+}
+
+func (l *coverageLine) add(x coverageLine) {
+	l.Attempts += x.Attempts
+	l.Reached += x.Reached
+	l.DecisionTrees += x.DecisionTrees
+	l.Rows += x.Rows
+	l.Nodes += x.Nodes
+	l.Leaves += x.Leaves
+	l.Aborted += x.Aborted
+}
+
+func sumCoverage(x []uint64) (out uint64) {
+	for _, n := range x {
+		out += n
+	}
+	return
+}
+
+func validateCoverageReceipt(c *wire.TraverseCounts, roots int) error {
+	j := &wire.TraverseJob{MatchedHandLeaf: cfr.MatchedChip}
+	if c.Roots != uint64(roots) || len(c.RegretHandRoots) != 3 || len(c.RegretHandExamples) != 3 {
+		return fmt.Errorf("invalid shard coverage dimensions")
+	}
+	return traverse.CheckMatchedHandReceipt(j, c)
+}
+
+func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []int, receipt *wire.TraverseCounts) (map[int]*handCoverage, error) {
+	file, err := parquet.OpenFile(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	if file.NumRows() != int64(receipt.Examples) {
+		return nil, fmt.Errorf("Parquet row count differs from receipt")
+	}
+	p := parquet.NewGenericReader[cfr.Example](file)
+	defer p.Close()
+	hands := make(map[int]*handCoverage)
+	var attempts, reached, rows [3]uint64
+	for _, hand := range sequence {
+		if hands[hand] == nil {
+			hands[hand] = &handCoverage{Hand: hand}
+		}
+		hands[hand].Attempts++
+		attempts[cfr.RegretHandBand(hand)]++
+	}
+	var group decisionTreeCoverage
+	next := 0
+	batch := make([]cfr.Example, 256)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := p.Read(batch)
+		for _, row := range batch[:n] {
+			var obs wire.Observation
+			if row.Iteration != int32(it) || len(row.Target) != poker.ActionCount ||
+				proto.Unmarshal(row.Observation, &obs) != nil || len(obs.Globals) < 3 ||
+				!obs.ExactBlindClock || obs.Legal == 0 || len(obs.History)%6 != 0 {
+				return nil, fmt.Errorf("invalid decision observation")
+			}
+			h, street := int(obs.Globals[2]), int(obs.Globals[0])
+			entry := hands[h]
+			if entry == nil || street < 0 || street >= 4 {
+				return nil, fmt.Errorf("decision outside the scheduled hand or street")
+			}
+			rows[cfr.RegretHandBand(h)]++
+			entry.Rows[street]++
+			end, err := group.visit(h, street, obs.History)
+			if err != nil {
+				return nil, err
+			}
+			if end {
+				for next < len(sequence) && sequence[next] != h {
+					next++
+				}
+				if next == len(sequence) {
+					return nil, fmt.Errorf("decision trees are out of root order")
+				}
+				next++
+				reached[cfr.RegretHandBand(h)]++
+				entry.DecisionTrees++
+				for s := range entry.Streets {
+					if group.streets&(1<<s) != 0 {
+						entry.Streets[s]++
+					}
+				}
+				group = decisionTreeCoverage{}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if group.hand != 0 || attempts != [3]uint64(receipt.RegretHandRoots) || rows != [3]uint64(receipt.RegretHandExamples) {
+		return nil, fmt.Errorf("decision coverage disagrees with receipt")
+	}
+	for band, n := range reached {
+		if n > receipt.RegretHandReached[band] {
+			return nil, fmt.Errorf("more decision trees than reached hands")
+		}
+	}
+	return hands, nil
+}
+
+type decisionTreeCoverage struct {
+	hand    int
+	streets uint8
+	prefix  []int32
+}
+
+// On a Chip EV root the tree is written child-first; its last observation
+// is the hero's first decision. All descendants share exactly the same
+// action prefix up to (but excluding) the first hero action.
+func (g *decisionTreeCoverage) visit(hand, street int, history []int32) (bool, error) {
+	g.streets |= 1 << street
+	if g.hand != 0 && g.hand != hand {
+		return false, fmt.Errorf("decision tree crossed its target hand")
+	}
+	for i := 0; i < len(history); i += 6 {
+		if history[i] != 0 {
+			continue
+		}
+		if g.hand == 0 {
+			g.hand, g.prefix = hand, history[:i]
+		} else if !slices.Equal(g.prefix, history[:i]) {
+			return false, fmt.Errorf("decision tree changed its first action prefix")
+		}
+		return false, nil
+	}
+	if g.hand != 0 && !slices.Equal(g.prefix, history) {
+		return false, fmt.Errorf("decision tree root does not match its action prefix")
+	}
+	return true, nil
+}

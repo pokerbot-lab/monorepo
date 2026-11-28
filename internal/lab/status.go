@@ -105,6 +105,7 @@ type Monitor struct {
 	batcher   *neural.Batcher
 	traversal *traverse.Server
 	models    map[modelSignalKey]ModelSignal
+	coverage  *coverageBook
 	lossSeq   uint64
 	instance  string
 }
