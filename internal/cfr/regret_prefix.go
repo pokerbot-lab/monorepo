@@ -114,6 +114,12 @@ func regretHandReached(s poker.State, seat, target int) bool {
 func reachRegretHand(ctx context.Context, s poker.State, seat, target int, table Table,
 	r *rand.Rand, c *Counters, trace *prefixTrace,
 ) (poker.State, error) {
+	return reachRegretHandObserved(ctx, s, seat, target, table, r, c, trace, nil)
+}
+
+func reachRegretHandObserved(ctx context.Context, s poker.State, seat, target int, table Table,
+	r *rand.Rand, c *Counters, trace *prefixTrace, observe func(ObservedAction),
+) (poker.State, error) {
 	for !s.Terminal() && s.Hand < target && s.Players[seat].Finish == 0 {
 		if trace != nil && trace.choice == nil && s.Hand == trace.hand && s.Actor == seat {
 			if err := ctx.Err(); err != nil {
@@ -143,7 +149,7 @@ func reachRegretHand(ctx context.Context, s poker.State, seat, target int, table
 			}
 		}
 		var err error
-		s, err = act(ctx, s, table, r, c)
+		s, err = actObserved(ctx, s, table, r, c, observe)
 		if err != nil {
 			return s, err
 		}

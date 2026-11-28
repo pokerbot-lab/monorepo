@@ -212,6 +212,14 @@ message TraverseCounts {
   FullRegretCounts full_regret = 12; // Only for completed full tournament trees.
   ChipRegretCounts chip_regret = 13;
   MatchedHandCounts matched_hand = 14;
+  TraversalActionCounts traversal_actions = 15;
+}
+message TraversalActionCounts {
+  // Layout for each vector: HU then 3-Max; preflop to river; fold,
+  // check, call, min-raise, half-pot, pot, all-in.
+  repeated uint64 prefix_hero = 1;
+  repeated uint64 prefix_opponents = 2;
+  repeated uint64 tree_opponents = 3;
 }
 message MatchedHandCounts {
   string leaf = 1;

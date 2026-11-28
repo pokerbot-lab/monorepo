@@ -30,8 +30,10 @@ let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
 let trendHand = "all", trendStreet = "total";
-let actionHistory = [];
+let actionHistory = [], traversalActionHistory = [];
 const actionView = { generation: "0", network: "advantage:line-00", format: "all", source: "expected",
+  compare: false, street: "all", action: "0" };
+const traversalActionView = { generation: "0", network: "line-00", format: "all", source: "all-edges",
   compare: false, street: "all", action: "0" };
 
 function el(tag, text, cls) {
@@ -194,7 +196,7 @@ const actionNetworkLabel = m => `${m.head === "policy" ? "Policy" : "Advantage"}
 const actionPct = (mass, n) => n ? `${actionPercent.format(100 * mass / n)}%` : "—";
 const actionPP = pp => `${pp > 0 ? "+" : ""}${actionPercent.format(pp)} п.п.`;
 
-function actionRows(generation, filters) {
+function groupActionRows(groups, format, include) {
   const rows = new Map([...actionStreets, ["all", "Все улицы"]].map(([key, label]) => [
     key, { label, n: 0, mass: actionNames.map(() => 0), legal: actionNames.map(() => 0) },
   ]));
@@ -203,14 +205,18 @@ function actionRows(generation, filters) {
     g.actions.forEach((v, i) => { r.mass[i] += v; });
     g.opportunities.forEach((v, i) => { r.legal[i] += v; });
   };
-  const network = generation?.models.find(m => actionNetworkKey(m) === filters.network);
-  for (const g of network?.groups || []) {
-    if (g.source !== filters.source || (filters.format !== "all" && g.format !== filters.format) ||
+  for (const g of groups || []) {
+    if (!include(g.source) || (format !== "all" && g.format !== format) ||
         !rows.has(g.street) || g.street === "all") continue;
     add(rows.get(g.street), g);
     add(rows.get("all"), g);
   }
   return rows;
+}
+
+function actionRows(generation, filters) {
+  const network = generation?.models.find(m => actionNetworkKey(m) === filters.network);
+  return groupActionRows(network?.groups, filters.format, source => source === filters.source);
 }
 
 function actionShift(n, decisions, old, oldDecisions) {
@@ -219,7 +225,7 @@ function actionShift(n, decisions, old, oldDecisions) {
   return Math.abs(pp) < 1e-9 ? 0 : pp;
 }
 
-function actionMatrix(current, previous) {
+function actionMatrix(current, previous, showLegal = true, countLabel = "Решений") {
   let peak = 0;
   for (const [key, row] of current) {
     if (!row.n || key === "all") continue;
@@ -248,11 +254,11 @@ function actionMatrix(current, previous) {
     const old = previous?.get(key);
     return [
       row.label, int(row.n),
-      ...row.mass.map((n, i) => cell(n, row, old?.mass[i], old, key !== "all", row.legal[i])),
+      ...row.mass.map((n, i) => cell(n, row, old?.mass[i], old, key !== "all", showLegal ? row.legal[i] : undefined)),
       cell(coverageSum(row.mass), row, old ? coverageSum(old.mass) : 0, old, false),
     ];
   });
-  const grid = table(["Улица", "Решений", ...actionNames, "Всего"], rows);
+  const grid = table(["Улица", countLabel, ...actionNames, "Всего"], rows);
   grid.classList.add("coverage-table", "action-matrix");
   const legend = el("div", undefined, "coverage-legend");
   if (previous) {
@@ -267,7 +273,7 @@ function actionMatrix(current, previous) {
   return matrix;
 }
 
-function actionPicker(label, key, options) {
+function actionPicker(label, key, options, view = actionView) {
   const wrapper = el("label", label), input = el("select");
   input.setAttribute("aria-label", label);
   for (const [value, text] of options) {
@@ -275,23 +281,24 @@ function actionPicker(label, key, options) {
     option.value = value;
     input.append(option);
   }
-  if (options.length && !options.some(([x]) => x === actionView[key])) actionView[key] = options[0][0];
-  input.value = actionView[key];
+  if (options.length && !options.some(([x]) => x === view[key])) view[key] = options[0][0];
+  input.value = view[key];
   input.disabled = !options.length;
-  input.addEventListener("change", () => { actionView[key] = input.value; actions(); });
+  input.addEventListener("change", () => { view[key] = input.value; actions(); });
   wrapper.append(input);
   return wrapper;
 }
 
-function actionTrend() {
+function actionTrend(title, view, history, rowsFor) {
   const bar = el("div", undefined, "controls");
-  bar.append(actionPicker("Улица для графика", "street", [["all", "Все улицы"], ...actionStreets]),
-    actionPicker("Действие для графика", "action", actionNames.map((name, i) => [String(i), name])));
-  const points = actionHistory.map(g => {
-    const row = actionRows(g, actionView).get(actionView.street);
-    return [g.iteration, row.mass[Number(actionView.action)], row.n];
+  bar.append(actionPicker("Улица для графика", "street", [["all", "Все улицы"], ...actionStreets], view),
+    actionPicker("Действие для графика", "action", actionNames.map((name, i) => [String(i), name]), view));
+  const points = history.map(g => {
+    const rows = rowsFor(g, view);
+    const row = rows?.get(view.street);
+    return [g.iteration ?? g.generation, row?.mass[Number(view.action)] || 0, row?.n || 0];
   });
-  const box = section("Динамика действий", bar,
+  const box = section(title, bar,
     percentageGraph(points, "Доля выбранного действия по поколениям"));
   const details = el("details");
   details.append(el("summary", "Числа по поколениям"),
@@ -300,9 +307,56 @@ function actionTrend() {
   return box;
 }
 
+function traversalActionRows(generation, view) {
+  const line = generation?.lines.find(l => l.line === view.network);
+  if (!generation || !line || (!line.traversal_actions && !generation.protocol?.endsWith("-v3")) ||
+      (view.source !== "branches" && !line.sampled_actions_complete)) return undefined;
+  return groupActionRows(line.traversal_actions, view.format, source =>
+    view.source === "all-edges" || (view.source === "sampled" ? source !== "branches" : source === view.source));
+}
+
+function traversalActions() {
+  const box = section("Действия в regret-траверсе");
+  if (!traversalActionHistory.length) {
+    box.append(note("Данные появятся после сохранения regret-шардов."));
+    return box;
+  }
+  const v = traversalActionView, picker = el("div", undefined, "controls");
+  picker.append(actionPicker("Поколение траверса", "generation", [["0", "Последний собранный траверс"],
+    ...traversalActionHistory.slice().reverse().map(g => [String(g.generation), `G${g.generation}`])], v));
+  const g = traversalActionHistory.find(g => String(g.generation) === v.generation) || traversalActionHistory.at(-1);
+  picker.append(actionPicker("Обучаемая линия", "network", g.lines.map(l => [l.line, l.line]), v));
+  const line = g.lines.find(l => l.line === v.network);
+  picker.append(actionPicker("Формат траверса", "format", [["all", "Все"], ["3max", "3‑Max"], ["hu", "HU"]], v));
+  const modes = [["branches", "Перебранные ветки героя"]];
+  if (line?.sampled_actions_complete) modes.unshift(
+    ["all-edges", "Все посещённые действия"], ["sampled", "Только сэмплированные ходы"],
+    ["prefix-hero", "Герой до цели"], ["prefix-opponents", "Соперники до цели"], ["tree-opponents", "Соперники в дереве"],
+  );
+  picker.append(actionPicker("Что считали", "source", modes, v));
+  const prior = traversalActionHistory.filter(x => x.generation < g.generation).at(-1);
+  const previousRows = traversalActionRows(prior, v);
+  const mode = el("input");
+  mode.type = "checkbox"; mode.checked = v.compare; mode.disabled = !previousRows;
+  mode.addEventListener("change", () => { v.compare = mode.checked; actions(); });
+  const label = el("label", previousRows ? `Сравнить с G${prior.generation}` : "Нет сопоставимого предыдущего траверса");
+  label.prepend(mode); picker.append(label);
+  box.append(picker);
+  const current = traversalActionRows(g, v);
+  if (!current) {
+    box.append(note("Для этой линии данные о действиях не сохранены. Если исходные шарды уже удалены, восстановить перебор нельзя."));
+    return box;
+  }
+  box.append(note("Считаются действия во время сбора для выбранной линии, включая шаги её соперников. Перебор героя включает все легальные ветки и не равен частоте его игры. Сэмплированные ходы — это реальные выборки из стратегий во время симуляции."));
+  if (!line.sampled_actions_complete) box.append(note("Этот траверс не записывал сэмплированные ходы. Из сохранённых решений восстановлены только точные счётчики перебранных веток героя."));
+  const grid = actionMatrix(current, v.compare ? previousRows : undefined, false, "Действий");
+  box.append(grid);
+  return box;
+}
+
 function actions() {
   if (!actionHistory.length) {
-    content.replaceChildren(section("Распределение действий", note("Наблюдения будут доступны после коммита поколения.")));
+    content.replaceChildren(section("Распределение действий", note("Наблюдения будут доступны после коммита поколения.")), traversalActions());
     return;
   }
   const picker = el("div", undefined, "controls");
@@ -326,7 +380,8 @@ function actions() {
     note(`${source} на контрольных раздачах. Проценты считаются от числа решений на улице; «Все улицы» взвешено по числу решений. Прочерк означает отсутствие наблюдений.`));
   if (previous) summary.append(note("Цвет показывает изменение доли: рост — зелёный, снижение — красный, без изменения — нейтральный. Сравнение доступно только при наличии наблюдений в обоих поколениях."));
   summary.append(actionMatrix(current, previous));
-  content.replaceChildren(summary, actionTrend());
+  content.replaceChildren(summary, actionTrend("Динамика действий на контрольных раздачах", actionView, actionHistory, actionRows),
+    traversalActions(), actionTrend("Динамика действий в regret-траверсе", traversalActionView, traversalActionHistory, traversalActionRows));
 }
 
 function generationsPicker() {
@@ -648,7 +703,7 @@ function refresh(force = false) {
   if (active === "overview") { installFilters(); overview(latest); return; }
   const fitKey = active === "training" ? latest.fit_cursor : "";
   const coverageKey = active === "traversal" ? `${latest.coverage_revision}/${latest.iteration}/${latest.stage}` : "";
-  const actionKey = active === "actions" ? latest.actions_through : "";
+  const actionKey = active === "actions" ? `${latest.actions_through}/${latest.coverage_revision}` : "";
   const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${actionKey}/${selectedGen}/${JSON.stringify(prefs)}`;
   if (!force && signature === lastKey) {
     if (active === "traversal") $("traversal-live")?.replaceChildren(traversalCounters(latest));
@@ -673,9 +728,10 @@ function refresh(force = false) {
       installFilters();
       training();
     } else if (pane === "actions") {
-      const data = await json("/api/v1/actions", signal);
+      const [data, coverage] = await Promise.all([json("/api/v1/actions", signal), json("/api/v1/traversal", signal)]);
       if (revision !== epoch) return;
       actionHistory = data.generations || [];
+      traversalActionHistory = coverage.generations || [];
       controls.hidden = true;
       actions();
     } else if (pane === "traversal") {
@@ -716,6 +772,7 @@ function accept(s) {
     if (latest?.run !== s.run) {
       selectedTraversal = 0;
       actionView.generation = "0";
+      traversalActionView.generation = "0";
     }
     instance = s.instance; cursor = undefined; fitPoints = []; selectedGen = 0; history = [];
   }

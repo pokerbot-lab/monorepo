@@ -76,6 +76,17 @@ func TestChipEVLeaseMatchesInline(t *testing.T) {
 		if err != nil || len(want) == 0 || ref.GetMatchedHand().GetChipLeaves() == 0 || ref.GetCuts() != 0 {
 			t.Fatalf("invalid Chip EV receipt: %v / %v", ref, err)
 		}
+		a := ref.GetTraversalActions()
+		if len(a.GetTreeOpponents()) != cfr.ActionHistogramSize || len(a.GetPrefixHero()) != cfr.ActionHistogramSize {
+			t.Fatal("sampled action receipts were not preserved")
+		}
+		var sampled uint64
+		for _, n := range a.GetTreeOpponents() {
+			sampled += n
+		}
+		if sampled == 0 {
+			t.Fatal("no opponent actions recorded in nonempty regret trees")
+		}
 		s := NewServer(chipTestPredict, 4)
 		client := pipe(t, s)
 		ctx, cancel := context.WithCancel(t.Context())

@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	traversalCoverageVersion   = "chip-ev-traversal-coverage-v2"
+	traversalCoverageVersion   = "chip-ev-traversal-coverage-v3"
+	traversalCoverageMatrices  = "chip-ev-traversal-coverage-v2"
 	traversalCoverageAggregate = "chip-ev-traversal-coverage-v1"
 )
 
@@ -38,15 +39,17 @@ type handCoverage struct {
 }
 
 type coverageLine struct {
-	Line          string         `json:"line"`
-	Attempts      uint64         `json:"attempts"`
-	Reached       uint64         `json:"reached"`
-	DecisionTrees uint64         `json:"decision_trees"`
-	Rows          uint64         `json:"rows"`
-	Nodes         uint64         `json:"nodes"`
-	Leaves        uint64         `json:"settled_leaves"`
-	Aborted       uint64         `json:"aborted"`
-	Hands         []handCoverage `json:"hands,omitempty"`
+	Line          string               `json:"line"`
+	Attempts      uint64               `json:"attempts"`
+	Reached       uint64               `json:"reached"`
+	DecisionTrees uint64               `json:"decision_trees"`
+	Rows          uint64               `json:"rows"`
+	Nodes         uint64               `json:"nodes"`
+	Leaves        uint64               `json:"settled_leaves"`
+	Aborted       uint64               `json:"aborted"`
+	Hands         []handCoverage       `json:"hands,omitempty"`
+	Actions       []MonitorActionGroup `json:"traversal_actions,omitempty"`
+	Sampled       bool                 `json:"sampled_actions_complete,omitempty"`
 }
 
 type traversalCoverage struct {
@@ -77,7 +80,7 @@ func newCoverageBook(dir, run string) *coverageBook {
 		}
 		var report traversalCoverage
 		if json.Unmarshal(raw, &report) == nil &&
-			(report.Protocol == traversalCoverageVersion || report.Protocol == traversalCoverageAggregate) &&
+			(report.Protocol == traversalCoverageVersion || report.Protocol == traversalCoverageMatrices || report.Protocol == traversalCoverageAggregate) &&
 			report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
 			book.reports[p+1] = report
 			book.changes++
@@ -142,6 +145,7 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: b.run, Generation: it, Shards: want,
 		Lines: make([]coverageLine, o.PopulationSize)}
 	byLine := make([]coverageHands, o.PopulationSize)
+	actions := make([]coverageActions, o.PopulationSize)
 	for i := range byLine {
 		byLine[i] = make(coverageHands)
 	}
@@ -170,7 +174,7 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		if err := osrc.StreamVerified(ctx, task.Artifact, &data); err != nil {
 			return false, err
 		}
-		shard, err := decodeCoverageShard(ctx, data.Bytes(), it, sequence, &counts)
+		shard, err := decodeCoverageShard(ctx, data.Bytes(), it, sequence, &counts, &actions[slot].branches)
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", key, err)
 		}
@@ -180,6 +184,7 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 			treeCount += h.DecisionTrees
 		}
 		line := &report.Lines[slot]
+		actions[slot].sample(counts.TraversalActions)
 		line.Line = fmt.Sprintf("line-%02d", slot)
 		line.add(coverageLine{
 			Attempts: counts.Roots, Reached: sumCoverage(counts.RegretHandReached), DecisionTrees: treeCount,
@@ -187,6 +192,9 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		})
 	}
 	report.sealHands(byLine)
+	for i := range report.Lines {
+		actions[i].seal(&report.Lines[i], perLine)
+	}
 	if err := writeJSON(b.path(it), report); err != nil {
 		return false, err
 	}
@@ -195,6 +203,52 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	b.changes++
 	b.mu.Unlock()
 	return true, nil
+}
+
+type coverageActions struct {
+	branches cfr.ActionHistogram
+	sampled  [3][cfr.ActionHistogramSize]uint64
+	shards   int
+}
+
+func (a *coverageActions) sample(w *wire.TraversalActionCounts) {
+	if w == nil {
+		return
+	}
+	a.shards++
+	for i, counts := range [][]uint64{w.PrefixHero, w.PrefixOpponents, w.TreeOpponents} {
+		for k, n := range counts {
+			a.sampled[i][k] += n
+		}
+	}
+}
+
+func (a *coverageActions) seal(line *coverageLine, shards int) {
+	add := func(source string, counts []uint64) {
+		k := 0
+		for _, format := range []string{"hu", "3max"} {
+			for _, street := range monitorStreets {
+				g := MonitorActionGroup{Format: format, Street: street, Source: source}
+				for i := range g.Actions {
+					g.Actions[i] = float64(counts[k])
+					g.Decisions += counts[k]
+					k++
+				}
+				if g.Decisions > 0 {
+					line.Actions = append(line.Actions, g)
+				}
+			}
+		}
+	}
+	add("branches", a.branches.Flatten())
+	// A resumed generation can mix old and new shards. Never show partial
+	// sampled frequencies as if they described the whole traversal.
+	if a.shards == shards {
+		line.Sampled = true
+		for i, source := range []string{"prefix-hero", "prefix-opponents", "tree-opponents"} {
+			add(source, a.sampled[i][:])
+		}
+	}
 }
 
 type coverageHands map[int]*handCoverage
@@ -259,7 +313,9 @@ func validateCoverageReceipt(c *wire.TraverseCounts, roots int) error {
 	return traverse.CheckMatchedHandReceipt(j, c)
 }
 
-func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []int, receipt *wire.TraverseCounts) (map[int]*handCoverage, error) {
+func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []int, receipt *wire.TraverseCounts,
+	branches *cfr.ActionHistogram,
+) (map[int]*handCoverage, error) {
 	file, err := parquet.OpenFile(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
@@ -289,14 +345,19 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 		for _, row := range batch[:n] {
 			var obs wire.Observation
 			if row.Iteration != int32(it) || len(row.Target) != poker.ActionCount ||
-				proto.Unmarshal(row.Observation, &obs) != nil || len(obs.Globals) < 3 ||
-				!obs.ExactBlindClock || obs.Legal == 0 || len(obs.History)%6 != 0 {
+				proto.Unmarshal(row.Observation, &obs) != nil || len(obs.Globals) < 10 ||
+				!obs.ExactBlindClock || obs.Legal == 0 || obs.Legal >= 1<<poker.ActionCount || len(obs.History)%6 != 0 {
 				return nil, fmt.Errorf("invalid decision observation")
 			}
-			h, street := int(obs.Globals[2]), int(obs.Globals[0])
+			h, street, players, toCall := int(obs.Globals[2]), int(obs.Globals[0]), int(obs.Globals[1]), int(obs.Globals[9])
 			entry := hands[h]
-			if entry == nil || street < 0 || street >= 4 {
-				return nil, fmt.Errorf("decision outside the scheduled hand or street")
+			if entry == nil || street < 0 || street >= 4 || players < 2 || players > 3 || toCall < 0 {
+				return nil, fmt.Errorf("decision outside the scheduled hand, street or format")
+			}
+			for slot := range poker.ActionCount {
+				if obs.Legal&(1<<slot) != 0 {
+					branches.Add(players, street, toCall, slot)
+				}
 			}
 			rows[cfr.RegretHandBand(h)]++
 			entry.Rows[street]++

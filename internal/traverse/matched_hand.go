@@ -92,6 +92,9 @@ func (p matchedHandPlan) validateRoot(root *wire.TraverseRoot, j *wire.TraverseJ
 func CheckMatchedHandReceipt(j *wire.TraverseJob, s *wire.TraverseCounts) error {
 	x := s.GetMatchedHand()
 	if j.GetMatchedHandLeaf() == "" && x == nil {
+		if s.GetTraversalActions() != nil {
+			return fmt.Errorf("matched action counts on a non-matched job")
+		}
 		return nil
 	}
 	if x == nil || x.Leaf != cfr.MatchedChip || x.Leaf != j.GetMatchedHandLeaf() ||
@@ -102,6 +105,20 @@ func CheckMatchedHandReceipt(j *wire.TraverseJob, s *wire.TraverseCounts) error 
 	n := s.RegretHandReached[0] + s.RegretHandReached[1] + s.RegretHandReached[2]
 	if n > s.Roots || x.AbortedRoots > s.Roots-n || x.SettledLeaves < n || x.ChipLeaves != x.SettledLeaves {
 		return fmt.Errorf("invalid Chip EV settlement counts")
+	}
+	if a := s.GetTraversalActions(); a != nil {
+		var count uint64
+		for _, cells := range [][]uint64{a.PrefixHero, a.PrefixOpponents, a.TreeOpponents} {
+			if len(cells) != cfr.ActionHistogramSize {
+				return fmt.Errorf("invalid traversal action dimensions")
+			}
+			for _, x := range cells {
+				if x > s.GetNodes()-count {
+					return fmt.Errorf("more sampled actions than visited nodes")
+				}
+				count += x
+			}
+		}
 	}
 	return nil
 }

@@ -114,6 +114,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	var full cfr.FullRegretStats   // Full trees stream serially within a shard.
 	var chip wire.ChipRegretCounts // One hand root per shard at a time.
 	matchedCounts := &wire.MatchedHandCounts{Leaf: j.GetMatchedHandLeaf()}
+	var actionCounts cfr.TraversalActions
 	rootWork := func(ctx context.Context, i int, emit func(cfr.Example) error) error {
 		root := j.Roots[i]
 		if err := ctx.Err(); err != nil {
@@ -181,13 +182,17 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 						return err
 					}
 					target := cfr.MatchedHandTarget(root.Seed, seat)
-					result, err = cfr.HandRegretRoot(ctx, rules, root.Seed, seat, it, target, table, handFork, &c, record)
+					var sampled cfr.TraversalActions
+					result, err = cfr.HandRegretRootObserved(ctx, rules, root.Seed, seat, it, target, table, handFork, &c, &sampled, record)
 					if errors.Is(err, cfr.ErrFullRegretDepth) {
 						matchedCounts.AbortedRoots++
 						err = nil
 					} else if err == nil {
 						matchedCounts.SettledLeaves += result.SettledHands
 						matchedCounts.ChipLeaves += result.SettledHands
+						actionCounts.PrefixHero.Merge(&sampled.PrefixHero)
+						actionCounts.PrefixOpponents.Merge(&sampled.PrefixOpponents)
+						actionCounts.TreeOpponents.Merge(&sampled.TreeOpponents)
 					}
 				} else if j.HandChipRegret {
 					result, err = cfr.HandChipRegretRoot(ctx, rules, root.Seed, seat, it, table, late, handFork, &c, record)
@@ -277,6 +282,8 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	}
 	if j.GetMatchedHandLeaf() != "" {
 		out.MatchedHand = matchedCounts
+		out.TraversalActions = &wire.TraversalActionCounts{PrefixHero: actionCounts.PrefixHero.Flatten(),
+			PrefixOpponents: actionCounts.PrefixOpponents.Flatten(), TreeOpponents: actionCounts.TreeOpponents.Flatten()}
 	}
 	if err := CheckChipRegretReceipt(j.HandChipRegret, out); err != nil {
 		return nil, err

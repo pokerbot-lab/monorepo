@@ -18,7 +18,11 @@ import (
 func TestTraversalCoverageCountsTreesAndRowsSeparately(t *testing.T) {
 	row := func(hand, street int, actors ...int32) cfr.Example {
 		t.Helper()
-		obs := &wire.Observation{Globals: []int32{int32(street), 3, int32(hand)}, Legal: 3, ExactBlindClock: true}
+		obs := &wire.Observation{Globals: make([]int32, 10), Legal: 3, ExactBlindClock: true}
+		obs.Globals[0], obs.Globals[1], obs.Globals[2] = int32(street), 3, int32(hand)
+		if hand == 8 {
+			obs.Globals[9] = 10
+		}
 		for _, actor := range actors {
 			obs.History = append(obs.History, actor, 1, 0, 20, 20, 40)
 		}
@@ -42,7 +46,8 @@ func TestTraversalCoverageCountsTreesAndRowsSeparately(t *testing.T) {
 	}
 	receipt := &wire.TraverseCounts{Examples: 4, RegretHandRoots: []uint64{1, 2, 0},
 		RegretHandReached: []uint64{1, 1, 0}, RegretHandExamples: []uint64{3, 1, 0}}
-	got, err := decodeCoverageShard(t.Context(), payload.Bytes(), 10, []int{1, 8, 8}, receipt)
+	var branches cfr.ActionHistogram
+	got, err := decodeCoverageShard(t.Context(), payload.Bytes(), 10, []int{1, 8, 8}, receipt, &branches)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +57,35 @@ func TestTraversalCoverageCountsTreesAndRowsSeparately(t *testing.T) {
 	if x := got[8]; x.Attempts != 2 || x.DecisionTrees != 1 || x.Streets != [4]uint64{1, 0, 0, 0} {
 		t.Fatalf("wrong eighth hand coverage: %+v", x)
 	}
-	if _, err := decodeCoverageShard(t.Context(), payload.Bytes(), 10, []int{8, 8, 1}, receipt); err == nil {
+	if branches[1][0] != [7]uint64{2, 1, 1} || branches[1][1] != [7]uint64{2, 2} {
+		t.Fatalf("legal branch counts or check/call buckets differ: %v", branches)
+	}
+	if _, err := decodeCoverageShard(t.Context(), payload.Bytes(), 10, []int{8, 8, 1}, receipt, &branches); err == nil {
 		t.Fatal("accepted an impossible root ordering")
+	}
+}
+
+func TestMixedShardsDoNotLookLikeCompleteSampledActionHistory(t *testing.T) {
+	var trace coverageActions
+	trace.branches.Add(2, 3, 10, 1)
+	var sampled cfr.TraversalActions
+	sampled.TreeOpponents.Add(3, 0, 0, 1)
+	w := &wire.TraversalActionCounts{PrefixHero: sampled.PrefixHero.Flatten(),
+		PrefixOpponents: sampled.PrefixOpponents.Flatten(), TreeOpponents: sampled.TreeOpponents.Flatten()}
+	trace.sample(w)
+	trace.sample(nil) // resumed from an older binary
+	var old coverageLine
+	trace.seal(&old, 2)
+	if old.Sampled || len(old.Actions) != 1 || old.Actions[0].Source != "branches" ||
+		old.Actions[0].Street != "river" || old.Actions[0].Actions[2] != 1 {
+		t.Fatalf("partial sampled data was treated as complete: %+v", old)
+	}
+	trace.sample(w)
+	var current coverageLine
+	trace.seal(&current, 2)
+	if !current.Sampled || len(current.Actions) != 2 || current.Actions[1].Source != "tree-opponents" ||
+		current.Actions[1].Street != "preflop" || current.Actions[1].Actions[1] != 2 {
+		t.Fatalf("complete sampled data missing: %+v", current)
 	}
 }
 

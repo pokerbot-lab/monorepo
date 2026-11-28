@@ -24,25 +24,12 @@ const monitorMaxRegretRows = 192
 // sampled frequencies are from separate played trajectories, not tree edges.
 type monitorActionSet [2][4]MonitorActionGroup
 
-func monitorSlot(slot, toCall int) int {
-	switch {
-	case slot == 0:
-		return 0
-	case slot == 1 && toCall == 0:
-		return 1
-	case slot == 1:
-		return 2
-	default:
-		return slot + 1
-	}
-}
-
 func (s *monitorActionSet) add(players, street, toCall int, legal uint8, p cfr.Distribution) {
 	g := &s[players-2][street]
 	g.Decisions++
 	for slot, mass := range p {
 		if legal&(1<<slot) != 0 {
-			i := monitorSlot(slot, toCall)
+			i := cfr.ActionBucket(slot, toCall)
 			g.Actions[i] += mass
 			g.Opportunities[i]++
 		}

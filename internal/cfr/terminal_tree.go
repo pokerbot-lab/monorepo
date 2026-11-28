@@ -74,33 +74,53 @@ func HandChipRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, sea
 	if err != nil || !reached {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, nil, emit)
 }
 
 // HandRegretRoot expands one preselected target hand and scores settled chip shares.
 func HandRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, seat, iteration, target int, table Table,
 	fork AtomicBranches, c *Counters, emit func(Example) error,
 ) (RootEstimate, error) {
+	return HandRegretRootObserved(ctx, rules, seed, seat, iteration, target, table, fork, c, nil, emit)
+}
+
+// The caller merges the root's counters only when it succeeds; no action
+// counts from a depth-aborted root escape into the shard receipt.
+func HandRegretRootObserved(ctx context.Context, rules poker.Rules, seed uint64, seat, iteration, target int, table Table,
+	fork AtomicBranches, c *Counters, actions *TraversalActions, emit func(Example) error,
+) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	if fork == nil || seat < 0 || seat >= poker.Seats || target < 1 {
 		return out, fmt.Errorf("invalid scheduled hand traversal")
 	}
-	s, err := reachRegretHand(ctx, poker.New(rules, seed), seat, target, table,
-		poker.RNG(poker.Seed(seed, 20, uint64(seat))), c, nil)
+	var observe func(ObservedAction)
+	var tree *ActionHistogram
+	if actions != nil {
+		observe = func(a ObservedAction) {
+			h := &actions.PrefixOpponents
+			if a.Seat == seat {
+				h = &actions.PrefixHero
+			}
+			h.Add(a.Players, a.Street, a.ToCall, a.Slot)
+		}
+		tree = &actions.TreeOpponents
+	}
+	s, err := reachRegretHandObserved(ctx, poker.New(rules, seed), seat, target, table,
+		poker.RNG(poker.Seed(seed, 20, uint64(seat))), c, nil, observe)
 	if err != nil || !regretHandReached(s, seat, target) {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, tree, emit)
 }
 
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,
-	fork AtomicBranches, c *Counters, emit func(Example) error,
+	fork AtomicBranches, c *Counters, actions *ActionHistogram, emit func(Example) error,
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	stats := FullRegretStats{}
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
-		chipDenominator: float64(chips)}
+		chipDenominator: float64(chips), actions: actions}
 	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), true, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
@@ -119,6 +139,7 @@ type terminalWalk struct {
 	fork            AtomicBranches
 	c               *Counters
 	chipDenominator float64
+	actions         *ActionHistogram
 }
 
 func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key uint64, allowFork bool,
@@ -154,6 +175,9 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		if a < 0 || legal&(1<<a) == 0 {
 			return 0, fmt.Errorf("empty or invalid opponent policy")
 		}
+		if w.actions != nil {
+			w.actions.Add(s.Active(), s.Street, s.ToCall(), a)
+		}
 		return w.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
 	}
 	if allowFork && bits.OnesCount8(legal) > 1 {
@@ -186,17 +210,28 @@ func (w terminalWalk) split(ctx context.Context, s poker.State, depth int, key u
 		}
 	}
 	var childStats [poker.ActionCount]FullRegretStats
+	var childActions *[poker.ActionCount]ActionHistogram
+	if w.actions != nil {
+		childActions = new([poker.ActionCount]ActionHistogram)
+	}
 	err := w.fork(ctx, used, func(ctx context.Context, i int, emit func(Example) error) error {
 		a := actions[i]
-		v, err := w.child(ctx, s, grid[a], depth, key, a, false, &childStats[i], emit)
+		child := w
+		if childActions != nil {
+			child.actions = &childActions[i]
+		}
+		v, err := child.child(ctx, s, grid[a], depth, key, a, false, &childStats[i], emit)
 		q[a] = v
 		return err
 	}, emit)
 	if err != nil {
 		return 0, err
 	}
-	for _, st := range childStats[:used] {
+	for i, st := range childStats[:used] {
 		stats.Merge(st)
+		if childActions != nil {
+			w.actions.Merge(&childActions[i])
+		}
 	}
 	return w.record(s, legal, p, q, stats, emit)
 }
