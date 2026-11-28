@@ -156,36 +156,6 @@ func ArenaOutcomes(ctx context.Context, rules poker.Rules, seed uint64, blocks, 
 	return out, err
 }
 
-// CompareArenaOutcomes pairs published winner rotations by shared seed block.
-// Each outer element is a different line/lineup on those same blocks.
-func CompareArenaOutcomes(name string, hu bool, candidate, baseline [][][3]int) (Score, error) {
-	if len(candidate) == 0 || len(candidate) != len(baseline) || len(candidate[0]) < 2 {
-		return Score{}, fmt.Errorf("no comparable frozen outcome blocks")
-	}
-	slots := 3
-	if hu {
-		slots = 2
-	}
-	out := make([]pairedWins, len(candidate[0]))
-	for i, a := range candidate {
-		b := baseline[i]
-		if len(a) != len(out) || len(b) != len(out) {
-			return Score{}, fmt.Errorf("paired outcomes use different block counts")
-		}
-		for n := range out {
-			for h := range slots {
-				if a[n][h] == h {
-					out[n].candidate++
-				}
-				if b[n][h] == h {
-					out[n].base++
-				}
-			}
-		}
-	}
-	return summarizePaired(name, hu, slots*len(candidate), out), nil
-}
-
 // PairedArena retains the seed blocks so several fixed pairs/lineups can be
 // summarized without treating repeated deals as independent observations.
 type PairedArena struct {

@@ -13,7 +13,7 @@
       {"name":"arm","label":"Вариант","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-prom"},"query":"label_values(pokerlab_run_info{run=~\"${run:regex}\"}, arm)","refresh":2,"includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
       {"name":"origin","label":"Запись","type":"custom","query":"live,archive","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
       {"name":"line","label":"Линия","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-prom"},"query":"label_values(pokerlab_fit_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\"}, line)","refresh":2,"includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
-      {"name":"head","label":"Сеть","type":"custom","query":"policy,advantage,value","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
+      {"name":"head","label":"Сеть","type":"custom","query":"policy,advantage","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
       {"name":"format","label":"Формат","type":"custom","query":"3max,hu","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
       {"name":"street","label":"Улица","type":"custom","query":"preflop,flop,turn,river","includeAll":true,"multi":true,"current":{"text":"All","value":"$__all"}},
       {"name":"actions","label":"Действия","type":"custom","query":"expected,sampled","current":{"text":"expected","value":"expected"}}
@@ -29,7 +29,7 @@
     },
     {
       "id":2,"type":"timeseries","title":"Accuracy на отложенных данных",
-      "description":"Policy: уникальное лучшее действие учителя. Advantage: лучшее действие по regret-метке без ничьих. Value: факт первого места. Это не win rate агента.",
+      "description":"Policy: уникальное лучшее действие учителя. Advantage: лучшее действие по regret-метке без ничьих. Это не win rate агента.",
       "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
       "gridPos":{"x":12,"y":0,"w":12,"h":8},
       "fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1},"overrides":[]},
@@ -37,7 +37,7 @@
     },
     {
       "id":3,"type":"timeseries","title":"Распределение действий",
-      "description":"Масса вероятности (expected) или число выбранных действий (sampled), делённые на число решений. При нескольких линиях доля взвешивается по числу решений. Check отделён от call; Value не выбирает действия.",
+      "description":"Масса вероятности (expected) или число выбранных действий (sampled), делённые на число решений. При нескольких линиях доля взвешивается по числу решений. Check отделён от call.",
       "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
       "gridPos":{"x":0,"y":8,"w":17,"h":9},
       "fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1},"overrides":[]},
@@ -59,26 +59,9 @@
       "targets":[{"refId":"A","expr":"pokerlab_validation_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{line}} · {{metric}}"}]
     },
     {
-      "id":6,"type":"timeseries","title":"Value · Brier и базовая доля фишек",
-      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
-      "gridPos":{"x":12,"y":17,"w":12,"h":8},
-      "targets":[
-        {"refId":"A","expr":"pokerlab_value_brier{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}","legendFormat":"{{line}} Value"},
-        {"refId":"B","expr":"pokerlab_value_chip_baseline_brier{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}","legendFormat":"{{line}} baseline"}
-      ]
-    },
-    {
-      "id":7,"type":"table","title":"Value · прогноз и наблюдаемые победы по корзинам",
-      "description":"Учитываются только живые позиции. bin — нижняя граница интервала шириной 0,1.",
-      "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
-      "gridPos":{"x":0,"y":25,"w":14,"h":8},
-      "fieldConfig":{"defaults":{"custom":{"filterable":true}},"overrides":[]},
-      "targets":[{"refId":"A","instant":true,"range":false,"format":"table","expr":"{__name__=~\"pokerlab_value_probability_(mean|win_rate|seats)\",run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\"}"}]
-    },
-    {
       "id":8,"type":"timeseries","title":"Батчинг / узлы в секунду",
       "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
-      "gridPos":{"x":14,"y":25,"w":10,"h":8},
+      "gridPos":{"x":12,"y":17,"w":12,"h":8},
       "targets":[
         {"refId":"A","expr":"pokerlab_traversal_nodes_per_second{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\"}","legendFormat":"{{run}} · узлов/с"},
         {"refId":"B","expr":"pokerlab_inference_mean_batch{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\"}","legendFormat":"{{run}} · средний батч"}

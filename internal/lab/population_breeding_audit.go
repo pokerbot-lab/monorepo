@@ -151,7 +151,7 @@ func AuditPopulationBreeding(ctx context.Context, o PopulationBreedingOptions) (
 	// Local, temporary audit fits have the same training recipe but don't
 	// publish to MinIO or use the remote optimizer snapshot transport.
 	opt.Roots, opt.StrategyRoots = o.RegretRoots, o.StrategyRoots
-	opt.PopulationValues, opt.OptimizerEvery, opt.Traverser = false, 0, "inline"
+	opt.OptimizerEvery, opt.Traverser = 0, "inline"
 	opt.Seed = poker.Seed(o.Seed, 864)
 	b := neural.NewBatcher(ctx, opt.batcherConfig(), hub.Infer)
 	defer b.Close()

@@ -102,8 +102,8 @@ func NewBatcher(ctx context.Context, cfg Config, infer InferenceFunc) *Batcher {
 func (b *Batcher) Close() { b.cancel() }
 
 func (b *Batcher) Predict(ctx context.Context, model *wire.Model, observation []byte) (Vector, error) {
-	if model.GetHead() == "value" && model.GetExactBlindClock() {
-		return Vector{}, fmt.Errorf("Value does not use obs-v2")
+	if model.GetHead() != "advantage" && model.GetHead() != "policy" {
+		return Vector{}, fmt.Errorf("unsupported inference head %q", model.GetHead())
 	}
 	if len(observation) > maxBatchObservationBytes-8 {
 		return Vector{}, fmt.Errorf("inference observation exceeds RPC payload limit")
@@ -118,9 +118,7 @@ func (b *Batcher) Predict(ctx context.Context, model *wire.Model, observation []
 	if b.cfg.CacheBytes > 0 {
 		h := sha256.New()
 		version := poker.ObservationVersion
-		if model.Head == "value" {
-			version = poker.BoundaryVersion
-		} else if model.ExactBlindClock {
+		if model.ExactBlindClock {
 			version = poker.ExactClockObservationVersion
 		}
 		h.Write([]byte(version + "\x00" + model.Id + "\x00" + model.Head + "\x00" + model.ProfileId + "\x00"))

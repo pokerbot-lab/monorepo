@@ -34,23 +34,18 @@ func matchedRetirementPlan(history []Generation, nameOf func(string) string) (ma
 			return nil, fmt.Errorf("invalid matched cohort for artifact retention")
 		}
 		for i, c := range g.Population.Candidates {
-			if c == nil || c.Member == nil || c.Member.Value == nil ||
+			if c == nil || c.Member == nil ||
 				c.Member.ID != memberID(g.Iteration, fmt.Sprintf("learner-%02d", i)) {
 				return nil, fmt.Errorf("invalid matched lineage for artifact retention")
 			}
 			m := c.Member
-			for _, stage := range []struct {
-				kind  string
-				paths []string
-			}{{"strategy", m.Strategy}, {"value", m.Value.Shards}} {
-				for part, path := range stage.paths {
-					name := nameOf(path)
-					key := fmt.Sprintf("%s-%s-%04d-%05d", m.ID, stage.kind, g.Iteration, part)
-					if !fixedTaskArtifact(name, key, ".parquet") {
-						return nil, fmt.Errorf("refusing to retire unexpected matched %s payload %q", stage.kind, path)
-					}
-					retired[name] = true
+			for part, path := range m.Strategy {
+				name := nameOf(path)
+				key := fmt.Sprintf("%s-strategy-%04d-%05d", m.ID, g.Iteration, part)
+				if !fixedTaskArtifact(name, key, ".parquet") {
+					return nil, fmt.Errorf("refusing to retire unexpected strategy payload %q", path)
 				}
+				retired[name] = true
 			}
 			if g.Iteration > last-retainedCohortWeights {
 				continue
@@ -58,8 +53,7 @@ func matchedRetirementPlan(history []Generation, nameOf func(string) string) (ma
 			for _, head := range []struct {
 				kind string
 				ref  string
-			}{{"advantage", m.Advantage.GetModel().GetPath()}, {"policy", m.Policy.GetModel().GetPath()},
-				{"value", memberValue(m).GetPath()}} {
+			}{{"advantage", m.Advantage.GetModel().GetPath()}, {"policy", m.Policy.GetModel().GetPath()}} {
 				name := nameOf(head.ref)
 				key := fmt.Sprintf("%s-%s-%04d", m.ID, head.kind, g.Iteration)
 				if !fixedTaskArtifact(name, key, ".pt") {

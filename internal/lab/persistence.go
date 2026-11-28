@@ -24,9 +24,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const recoveryVersion = "pokerlab-recovery-v1:" + poker.ObservationVersion + ":" + poker.BoundaryVersion
+// Preserve the serialized historical namespace for read-only audits.
+const recoveryVersion = "pokerlab-recovery-v1:" + poker.ObservationVersion + ":boundary-v1"
 
 func recoveryVersionFor(o Options) string {
+	return storedRecoveryVersion(o, false)
+}
+
+// The old Chip EV run is readable with its original recipe fingerprint,
+// but cannot be resumed as a two-head run.
+func storedRecoveryVersion(o Options, archivedChip bool) string {
 	v := recoveryVersion
 	if o.TeacherGatePrior {
 		v += ":" + teacherGatePriorMethod
@@ -48,7 +55,7 @@ func recoveryVersionFor(o Options) string {
 	if o.PolicyWidth != 0 || o.PolicyBlocks != 0 || o.PolicySteps != 0 || o.PolicyLearningRate != 0 {
 		v += ":independent-policy-fit-v1"
 	}
-	if o.ValueWidth != 0 || o.ValueBlocks != 0 {
+	if archivedChip {
 		v += ":independent-value-shape-v1"
 	}
 	if o.PopulationSize > 0 {
@@ -90,26 +97,27 @@ func recoveryVersionFor(o Options) string {
 	if o.MatchedArena != nil {
 		v += ":" + matchedArenaProtocol
 	}
-	if o.MatchedWarmStart != nil {
-		v += ":" + matchedWarmProtocol
-	}
 	if o.ExpireRegretPayloads {
 		v += ":expire-committed-regret-payload-v1"
+	}
+	if o.MatchedHandLeaf == cfr.MatchedChip && !archivedChip {
+		v += ":two-head-chip-ev-v1"
 	}
 	return v
 }
 
 type runSetup struct {
-	options   Options
-	rules     poker.Rules
-	dir       string
-	store     *ledger.Store
-	history   []Generation
-	artifacts map[string]ledger.Artifact
-	usedBytes int64
-	created   time.Time
-	objects   *objectstore.Store
-	committed int
+	options      Options
+	rules        poker.Rules
+	dir          string
+	store        *ledger.Store
+	history      []Generation
+	artifacts    map[string]ledger.Artifact
+	usedBytes    int64
+	created      time.Time
+	objects      *objectstore.Store
+	committed    int
+	archivedChip bool // read-only loading of existing A checkpoints
 }
 
 func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
@@ -157,10 +165,6 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 		return out, err
 	}
 	out.rules.ExactBlindClock = opt.ExactBlindClock
-	if err := pinMatchedWarmStart(ctx, &opt, out.rules); err != nil {
-		return out, err
-	}
-	out.options = opt
 	base, err := filepath.Abs(opt.Directory)
 	if err != nil {
 		return out, err
@@ -206,8 +210,11 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	if err := json.Unmarshal(run.Options, &o.options); err != nil {
 		return err
 	}
-	if run.Version != recoveryVersionFor(o.options) {
+	if o.options.MatchedHandLeaf != cfr.MatchedChip || run.Version != recoveryVersionFor(o.options) {
 		return fmt.Errorf("run %s uses an incompatible pipeline version", run.ID)
+	}
+	if o.options.Continuation != cfr.MatchedChip {
+		return fmt.Errorf("run %s did not commit the two-head Chip EV recipe", run.ID)
 	}
 	if requested.ExactBlindClock && !o.options.ExactBlindClock {
 		return fmt.Errorf("cannot enable obs-v2 while resuming an obs-v1 run")
@@ -234,16 +241,6 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	if requested.MatchedArena != nil && (o.options.MatchedArena == nil || *requested.MatchedArena != *o.options.MatchedArena) {
 		return fmt.Errorf("cannot change the frozen matched arena plan when resuming")
 	}
-	if requested.MatchedWarmStart != nil {
-		a, b := requested.MatchedWarmStart, o.options.MatchedWarmStart
-		if b == nil || a.Run != b.Run || a.Generation != b.Generation {
-			return fmt.Errorf("cannot change the warm source when resuming")
-		}
-	}
-	if requested.ValueWidth != 0 && requested.ValueWidth != o.options.ValueWidth ||
-		requested.ValueBlocks != 0 && requested.ValueBlocks != o.options.ValueBlocks {
-		return fmt.Errorf("cannot change Value architecture when resuming")
-	}
 	if requested.guardedFullRegret() && (requested.FullRegretMaxHands != o.options.FullRegretMaxHands ||
 		requested.FullRegretMaxActions != o.options.FullRegretMaxActions) {
 		return fmt.Errorf("cannot change full tournament depth guards when resuming")
@@ -263,12 +260,6 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	}
 	if err := o.options.validate(); err != nil {
 		return err
-	}
-	if err := o.options.validatePinnedWarmStart(); err != nil {
-		return err
-	}
-	if o.options.MatchedWarmStart != nil && o.options.MatchedWarmStart.Run == run.ID {
-		return fmt.Errorf("run cannot be its own warm source")
 	}
 	if err := json.Unmarshal(run.Rules, &o.rules); err != nil {
 		return err
@@ -468,12 +459,6 @@ func (o *runSetup) loadHistory(history [][]byte) error {
 			}
 		}
 		shards := append(append([]string(nil), g.RegretShards...), g.StrategyShards...)
-		if g.Value != nil {
-			if !checkpoint(g.Value.Checkpoint.GetModel()) {
-				return fmt.Errorf("generation %d references an uncommitted Value checkpoint", i+1)
-			}
-			shards = append(shards, g.Value.Shards...)
-		}
 		for _, ref := range shards {
 			if o.artifacts[refName(ref)].Name == "" {
 				return fmt.Errorf("generation %d references an uncommitted shard", i+1)

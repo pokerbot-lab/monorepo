@@ -1,7 +1,6 @@
 package lab
 
 import (
-	"bytes"
 	"testing"
 
 	"pokerlab/internal/cfr"
@@ -62,21 +61,6 @@ func TestDecisionFixtureReferences(t *testing.T) {
 		})
 	}
 
-	f := fixtures[0]
-	h := f.holes
-	h[1] = f.values[len(f.values)-1]
-	other, err := poker.NewDecisionAuditHand(r, f.stacks, f.start.Hand, f.start.Button, f.start.Clock, h, f.board)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := cfr.PublicBoundary(f.start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := cfr.PublicBoundary(other)
-	if err != nil || !bytes.Equal(a.Observation, b.Observation) {
-		t.Fatal("Value input changed with the hidden deal")
-	}
 }
 
 func TestDecisionPredictionDiscountsUncertainErrors(t *testing.T) {

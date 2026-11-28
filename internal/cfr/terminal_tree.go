@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"math/bits"
 
 	"pokerlab/internal/poker"
@@ -27,10 +26,6 @@ func (l FullRegretLimits) Valid() bool {
 // rows and emits them only if every child succeeds. It must not reveal
 // partial output if any child exceeds the depth guard.
 type AtomicBranches func(context.Context, int, Root, func(Example) error) error
-
-// HandLeaf values a settled target hand independently of the within-hand
-// traversal RNG. A nil evaluator uses the original Chip EV payoff.
-type HandLeaf func(context.Context, poker.State, int, uint64) (float64, error)
 
 // TerminalRegretRoot uses a path-keyed opponent draw, identical for serial
 // and parallel schedules. The shuffled cards belong to State and are not
@@ -79,13 +74,12 @@ func HandChipRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, sea
 	if err != nil || !reached {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, nil, fork, c, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, emit)
 }
 
-// HandRegretRoot expands one preselected target hand. Alternate leaf
-// evaluators can be compared on exactly the same tree for a frozen table.
+// HandRegretRoot expands one preselected target hand and scores settled chip shares.
 func HandRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, seat, iteration, target int, table Table,
-	leaf HandLeaf, fork AtomicBranches, c *Counters, emit func(Example) error,
+	fork AtomicBranches, c *Counters, emit func(Example) error,
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	if fork == nil || seat < 0 || seat >= poker.Seats || target < 1 {
@@ -96,17 +90,17 @@ func HandRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, seat, i
 	if err != nil || !regretHandReached(s, seat, target) {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, leaf, fork, c, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, emit)
 }
 
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,
-	leaf HandLeaf, fork AtomicBranches, c *Counters, emit func(Example) error,
+	fork AtomicBranches, c *Counters, emit func(Example) error,
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	stats := FullRegretStats{}
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
-		chipDenominator: float64(chips), handLeaf: leaf}
+		chipDenominator: float64(chips)}
 	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), true, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
@@ -125,7 +119,6 @@ type terminalWalk struct {
 	fork            AtomicBranches
 	c               *Counters
 	chipDenominator float64
-	handLeaf        HandLeaf
 }
 
 func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key uint64, allowFork bool,
@@ -137,13 +130,6 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 	if s.Terminal() || s.Players[w.seat].Finish != 0 {
 		if w.chipDenominator > 0 {
 			stats.SettledHands++
-			if w.handLeaf != nil {
-				value, err := w.handLeaf(ctx, s, w.seat, key)
-				if err == nil && (math.IsNaN(value) || value < 0 || value > 1) {
-					return 0, fmt.Errorf("hand leaf returned invalid payoff %v", value)
-				}
-				return value, err
-			}
 			return float64(s.Players[w.seat].Stack) / w.chipDenominator, nil
 		}
 		if s.Winner() == w.seat {

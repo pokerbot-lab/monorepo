@@ -81,7 +81,7 @@ func auditAdvantageSize(ctx context.Context, o PolicyScaleOptions, curveBlocks i
 		opt.policyStepBudget() > 4096 || opt.StrategyRoots < 1 || opt.StrategyRoots > 65536 ||
 		opt.Workers < 1 || opt.ShardSize < 1 || opt.ShardSize > 4096 ||
 		opt.Reservoir < opt.TrainBatch || opt.Reservoir > 1<<30 || opt.TrainBatch < 1 ||
-		g.Advantage.GetExamples() < int64(opt.TrainBatch) || !g.admitsTeacher() || opt.valueEnabled() {
+		g.Advantage.GetExamples() < int64(opt.TrainBatch) || !g.admitsTeacher() {
 		return out, fmt.Errorf("audit requires a complete rollout run with 128×3 Advantage, 256×5 Policy and an admitted teacher")
 	}
 	teachers, err := frozenStrategyTeachers(history, o.Generation)

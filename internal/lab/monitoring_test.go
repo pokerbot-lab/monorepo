@@ -2,7 +2,6 @@ package lab
 
 import (
 	"encoding/json"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,7 +73,7 @@ func TestMonitorLiveAndBoundedHistory(t *testing.T) {
 	}
 }
 
-func TestMonitorActionMassAndValueMetrics(t *testing.T) {
+func TestMonitorActionMassMetrics(t *testing.T) {
 	var expected, sampled monitorActionSet
 	expected.add(3, 0, 0, 0b110, cfr.Distribution{1: .75, 2: .25})
 	expected.add(3, 0, 20, 0b111, cfr.Distribution{0: .25, 1: .5, 2: .25})
@@ -88,28 +87,18 @@ func TestMonitorActionMassAndValueMetrics(t *testing.T) {
 	if a := sampled.groups("sampled")[0]; a.Actions[2] != 1 || a.Source != "sampled" {
 		t.Fatalf("bad sampled action: %+v", a)
 	}
-	var block tournamentErrors
-	block[0].count = 1
-	block[0].recordValue([3]float64{.2, .8, 0}, cfr.ValueSample{Boundary: cfr.Boundary{Live: 3}, Winner: 1})
-	v := summarizeQuality([]tournamentErrors{block}, 0)
-	if *v.WinnerTop1 != 1 || math.Abs(*v.LogLoss+math.Log(.8)) > 1e-8 ||
-		v.ProbabilityBins[8].Wins != 1 || v.ProbabilityBins[2].Seats != 1 || v.ProbabilityBins[0].Seats != 0 {
-		t.Fatalf("bad Value calibration or eliminated seat included: %+v", v)
-	}
 	m := NewMonitor("run-ui", 8, nil)
 	trained := &wire.Trained{Loss: .4}
 	m.Add(Generation{Iteration: 4, Population: &PopulationReport{
-		Candidates: []*PopulationCandidate{{Member: &PopulationMember{Lineage: "line-00", Policy: trained,
-			Value: &ValueReport{Checkpoint: trained, Validation: ValueValidation{Overall: *v}}}}},
+		Candidates: []*PopulationCandidate{{Member: &PopulationMember{Lineage: "line-00", Policy: trained}}},
 		Monitoring: []ModelObservation{
 			{Line: "line-00", Head: "policy", Actions: groups, Accuracy: &monitorAccuracy{Metric: "teacher_action_top1", Eligible: 2, Correct: 1}},
-			{Line: "line-00", Head: "value", Actions: groups}, // Value must not publish fake action rates.
 		},
 	}})
 	w := monitorRecorder(m, "/metrics")
 	if got := w.Body.String(); !strings.Contains(got, `pokerlab_accuracy{run="run-ui",arm="legacy",run_source="live",line="line-00",head="policy",metric="teacher_action_top1"} 0.5`) ||
 		!strings.Contains(got, `action="check"} 0.75`) || !strings.Contains(got, `action="call"} 0.5`) ||
-		!strings.Contains(got, `pokerlab_value_probability_win_rate`) || strings.Contains(got, `head="value",format=`) {
+		strings.Contains(got, `pokerlab_value_`) {
 		t.Fatalf("incorrect exposition:\n%s", got)
 	}
 	if w.Header().Get("Content-Type") != "text/plain; version=0.0.4; charset=utf-8" {

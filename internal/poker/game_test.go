@@ -138,28 +138,6 @@ func TestForkFutureDealsPreservesCurrentHand(t *testing.T) {
 	}
 }
 
-func TestFreshHandBoundaryHasNoCards(t *testing.T) {
-	s := NewHeadsUp(rules(t), 202, 850, 1)
-	a, ok := s.Boundary()
-	if !ok || a.Legal != 0 || len(a.History) != 0 || len(a.Globals) != 32 {
-		t.Fatalf("invalid opening boundary: %v", a)
-	}
-	for _, card := range a.Cards {
-		if card != 0 {
-			t.Fatal("private or future card leaked")
-		}
-	}
-	s.holes = [3][2]Card{{1, 2}, {3, 4}, {5, 6}}
-	s.board = [5]Card{7, 8, 9, 10, 11}
-	b, _ := s.Boundary()
-	if !proto.Equal(a, b) {
-		t.Fatal("hidden state changes boundary features")
-	}
-	if _, ok := next(t, s, Action{Kind: CheckCall}).Boundary(); ok {
-		t.Fatal("a mid-hand state was accepted as a Value boundary")
-	}
-}
-
 func TestSeededTournaments(t *testing.T) {
 	r := rules(t)
 	var sawHU bool

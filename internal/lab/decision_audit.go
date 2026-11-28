@@ -70,13 +70,10 @@ type DecisionCohort struct {
 }
 
 type DecisionLine struct {
-	Lineage         string               `json:"lineage"`
-	Policy          string               `json:"policy_sha256"`
-	Advantage       string               `json:"advantage_sha256"`
-	Value           string               `json:"value_sha256"`
-	Decisions       []DecisionPrediction `json:"decisions"`
-	ValueExamples   []DecisionBoundary   `json:"public_value_examples"`
-	ValueValidation ValueValidation      `json:"committed_held_out_value_validation"`
+	Lineage   string               `json:"lineage"`
+	Policy    string               `json:"policy_sha256"`
+	Advantage string               `json:"advantage_sha256"`
+	Decisions []DecisionPrediction `json:"decisions"`
 }
 
 type DecisionPrediction struct {
@@ -90,12 +87,6 @@ type DecisionPrediction struct {
 	AdvantageBadMass float64          `json:"advantage_clearly_worse_mass"`
 	PolicyPass       *bool            `json:"policy_pass,omitempty"`
 	AdvantagePass    *bool            `json:"advantage_pass,omitempty"`
-}
-
-type DecisionBoundary struct {
-	Fixture string     `json:"fixture"`
-	Stack   [3]int     `json:"start_stack_by_seat"`
-	Winner  [3]float64 `json:"winner_probability_by_seat"`
 }
 
 var decisionActionNames = [poker.ActionCount]string{"fold", "call", "min_raise", "half_pot_raise", "pot_raise", "all_in"}
@@ -135,7 +126,6 @@ func decisionReference(ctx context.Context, f decisionFixture, blocks int, seed 
 	var wins [poker.ActionCount]int
 	counters := new(cfr.Counters)
 	table := cfr.Table{checkCallAudit, checkCallAudit, checkCallAudit}
-	evaluate := cfr.SettledTournamentRollout(table, counters)
 	for n := range blocks {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -169,11 +159,22 @@ func decisionReference(ctx context.Context, f decisionFixture, blocks int, seed 
 					return out, err
 				}
 			}
-			value, err := evaluate(ctx, next, f.hero, key)
+			if next.Players[f.hero].Finish > 1 {
+				continue
+			}
+			next, err = next.ResumeAfterHand()
 			if err != nil {
 				return out, err
 			}
-			wins[slot] += int(value)
+			end, err := cfr.PlayUntil(ctx, next, table, poker.Seed(key, 2), counters, func(s poker.State) bool {
+				return s.Players[f.hero].Finish != 0
+			})
+			if err != nil {
+				return out, err
+			}
+			if end.Winner() == f.hero {
+				wins[slot]++
+			}
 		}
 	}
 	out.Best = bits.TrailingZeros8(mask)
@@ -310,14 +311,14 @@ func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python 
 	var models []*wire.Model
 	for _, c := range g.Population.Candidates {
 		m := c.Member
-		models = append(models, m.Policy.GetModel(), m.Advantage.GetModel(), memberValue(m))
+		models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
 	}
 	if err := cfr.Parallel(ctx, len(models), 2, func(ctx context.Context, i int) error {
 		return setup.objects.RegisterCheckpoint(ctx, models[i].Path, models[i].Id)
 	}); err != nil {
 		return out, "", err
 	}
-	device, stop, err := startAuditWorker(ctx, hub, python, "cpu", 3)
+	device, stop, err := startAuditWorker(ctx, hub, python, "cpu", 2)
 	if err != nil {
 		return out, "", err
 	}
@@ -326,10 +327,9 @@ func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python 
 	defer b.Close()
 	for i, c := range g.Population.Candidates {
 		m := c.Member
-		policy, adv, value := models[3*i], models[3*i+1], models[3*i+2]
+		policy, adv := models[2*i], models[2*i+1]
 		policyAgent, advAgent := cfr.Network(b, policy), cfr.Network(b, adv)
-		line := DecisionLine{Lineage: m.Lineage, Policy: policy.Id, Advantage: adv.Id,
-			Value: value.Id, ValueValidation: m.Value.Validation}
+		line := DecisionLine{Lineage: m.Lineage, Policy: policy.Id, Advantage: adv.Id}
 		for _, f := range fixtures {
 			v, err := f.state.SearchPublic()
 			if err != nil {
@@ -351,31 +351,6 @@ func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python 
 				}
 			}
 			line.Decisions = append(line.Decisions, DecisionPrediction{Policy: p, Advantage: a})
-		}
-		model, err := cfr.BindBoundaryModel(b, value, m.Value.ProfileID)
-		if err != nil {
-			return out, "", err
-		}
-		for _, f := range fixtures {
-			switch f.id {
-			case "nuts-ace-quads", "price-cheap", "side-pot-save":
-				boundary, err := cfr.PublicBoundary(f.start)
-				if err != nil {
-					return out, "", err
-				}
-				p, err := model.Predict(ctx, boundary)
-				if err != nil {
-					return out, "", err
-				}
-				if err := checkAuditProbabilities(p[:], boundary.Live); err != nil {
-					return out, "", err
-				}
-				example := DecisionBoundary{Fixture: f.id, Stack: f.stacks}
-				for seat := range example.Winner {
-					example.Winner[seat] = p[f.start.RelativeSeat(seat)]
-				}
-				line.ValueExamples = append(line.ValueExamples, example)
-			}
 		}
 		out.Lines = append(out.Lines, line)
 	}

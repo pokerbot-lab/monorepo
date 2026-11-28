@@ -39,7 +39,6 @@ type Generation struct {
 	PolicyValidation  *PolicyValidation        `json:"policy_validation,omitempty"`
 	TeacherGate       *TeacherGateReport       `json:"teacher_gate,omitempty"`
 	TrainingOpponents *TrainingOpponentsReport `json:"training_opponents,omitempty"`
-	Value             *ValueReport             `json:"value,omitempty"`
 	League            *LeagueReport            `json:"league,omitempty"`
 	Population        *PopulationReport        `json:"population,omitempty"`
 	Crossover         *CrossoverReport         `json:"policy_crossover,omitempty"`

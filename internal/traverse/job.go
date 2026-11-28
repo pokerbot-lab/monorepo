@@ -27,7 +27,7 @@ func Execute(ctx context.Context, j *wire.TraverseJob, predictor neural.Predicto
 func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.Predictor, workers, rolloutWorkers int,
 	emit func(cfr.Example) error,
 ) (*wire.TraverseCounts, error) {
-	if j.Iteration < 1 || len(j.Roots) == 0 || len(j.Roots) > MaxShardRoots {
+	if j.Iteration < 1 || len(j.Roots) == 0 || len(j.Roots) > MaxShardRoots || len(j.ProtoReflect().GetUnknown()) != 0 {
 		return nil, fmt.Errorf("invalid traversal job %q", j.Shard)
 	}
 	if workers < 1 || workers > MaxRootWorkers {
@@ -59,10 +59,6 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 		switch m.Head {
 		case "advantage", "policy":
 			agents[m.Id] = cfr.Network(predictor, m)
-		case "value":
-			if m.ExactBlindClock {
-				return nil, fmt.Errorf("Value does not use obs-v2")
-			}
 		default:
 			return nil, fmt.Errorf("invalid traversal model head %q", m.Head)
 		}
@@ -77,20 +73,11 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	}
 	var strategyLabel cfr.Agent
 	if id := j.StrategyLabelModelId; id != "" {
-		if j.Kind != "strategy" || j.ValueModelId != "" || models[id].GetHead() != "advantage" ||
+		if j.Kind != "strategy" || models[id].GetHead() != "advantage" ||
 			agents[id] == nil {
 			return nil, fmt.Errorf("solo label requires a focal Strategy job and an approved Advantage teacher")
 		}
 		strategyLabel = agents[id]
-	}
-	var continuation cfr.Continuation
-	if j.ValueModelId != "" {
-		v := models[j.ValueModelId]
-		m, err := cfr.BindBoundaryModel(predictor, v, v.GetProfileId())
-		if err != nil {
-			return nil, err
-		}
-		continuation = m.Continuation
 	}
 	var c cfr.Counters
 	var handRoots, handReached, handExamples [3]atomic.Uint64
@@ -98,21 +85,21 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	if j.WideRegretHands && j.Kind != "regret" {
 		return nil, fmt.Errorf("wide hand schedule is only valid for regret")
 	}
-	if j.LateRegretCoverage && (!j.WideRegretHands || continuation != nil || usesTrainingOpponents(j)) {
+	if j.LateRegretCoverage && (!j.WideRegretHands || usesTrainingOpponents(j)) {
 		return nil, fmt.Errorf("late coverage requires wide, frozen-network regret rollouts")
 	}
-	if j.CommonRolloutRng && (!j.WideRegretHands || continuation != nil || usesTrainingOpponents(j)) {
+	if j.CommonRolloutRng && (!j.WideRegretHands || usesTrainingOpponents(j)) {
 		return nil, fmt.Errorf("common action RNG requires wide, frozen-network regret rollouts")
 	}
 	if j.FullTournamentRegret && (j.Kind != "regret" || j.WideRegretHands || j.LateRegretCoverage ||
-		j.CommonRolloutRng || continuation != nil || usesTrainingOpponents(j)) {
+		j.CommonRolloutRng || usesTrainingOpponents(j)) {
 		return nil, fmt.Errorf("full tournament regret requires a frozen table without hand scheduling or cutoff rollouts")
 	}
 	if j.HandChipRegret && (!j.WideRegretHands || j.FullTournamentRegret || j.CommonRolloutRng ||
-		continuation != nil || usesTrainingOpponents(j)) {
+		usesTrainingOpponents(j)) {
 		return nil, fmt.Errorf("hand Chip EV requires a scheduled hand without a continuation")
 	}
-	matched, err := bindMatchedHand(j, rules, models, agents, predictor)
+	matched, err := bindMatchedHand(j, models)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +132,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 			return fmt.Errorf("invalid focal seat")
 		}
 		styles := root.GetTrainingOpponents()
-		if len(styles) > 0 && (j.Kind != "regret" || continuation != nil || seat < 0 || len(styles) != len(table)) {
+		if len(styles) > 0 && (j.Kind != "regret" || seat < 0 || len(styles) != len(table)) {
 			return fmt.Errorf("training opponent styles require a regret rollout table")
 		}
 		for pos, id := range root.ModelIds {
@@ -160,9 +147,6 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 			}
 			if table[pos] = agents[id]; table[pos] == nil {
 				return fmt.Errorf("unknown policy %q", id)
-			}
-			if continuation != nil && ProfileName(id) != models[j.ValueModelId].ProfileId {
-				return fmt.Errorf("Value does not match root profile")
 			}
 		}
 		var err error
@@ -193,29 +177,17 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 				schedule := cfr.RegretSchedule{Wide: true, LateMode: late, CommonRolloutRNG: j.CommonRolloutRng}
 				var result cfr.RootEstimate
 				if j.GetMatchedHandLeaf() != "" {
-					var tail cfr.Counters
-					leaf, bindErr := matched.evaluator(root, j, &tail, agents, models)
-					if bindErr != nil {
-						return bindErr
+					if err := matched.validateRoot(root, j, models); err != nil {
+						return err
 					}
 					target := cfr.MatchedHandTarget(root.Seed, seat)
-					result, err = cfr.HandRegretRoot(ctx, rules, root.Seed, seat, it, target, table, leaf, handFork, &c, record)
+					result, err = cfr.HandRegretRoot(ctx, rules, root.Seed, seat, it, target, table, handFork, &c, record)
 					if errors.Is(err, cfr.ErrFullRegretDepth) {
 						matchedCounts.AbortedRoots++
 						err = nil
 					} else if err == nil {
 						matchedCounts.SettledLeaves += result.SettledHands
-						switch {
-						case leaf == nil:
-							matchedCounts.ChipLeaves += result.SettledHands
-						case j.MatchedHandLeaf == cfr.MatchedRollout:
-							matchedCounts.RolloutLeaves += tail.Cuts.Load()
-							matchedCounts.RolloutNodes += tail.Nodes.Load()
-							matchedCounts.ExactLeaves += result.SettledHands - tail.Cuts.Load()
-						default:
-							matchedCounts.ValueLeaves += tail.Cuts.Load()
-							matchedCounts.ExactLeaves += result.SettledHands - tail.Cuts.Load()
-						}
+						matchedCounts.ChipLeaves += result.SettledHands
 					}
 				} else if j.HandChipRegret {
 					result, err = cfr.HandChipRegretRoot(ctx, rules, root.Seed, seat, it, table, late, handFork, &c, record)
@@ -226,7 +198,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 						chip.SettledLeaves += result.SettledHands
 					}
 				} else {
-					result, err = cfr.RegretRootScheduled(ctx, rules, root.Seed, seat, it, table, continuation, rollouts, schedule, &c, record)
+					result, err = cfr.RegretRootScheduled(ctx, rules, root.Seed, seat, it, table, nil, rollouts, schedule, &c, record)
 				}
 				if err == nil {
 					band := cfr.RegretHandBand(result.TargetHand)
@@ -244,7 +216,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 					}
 				}
 			} else {
-				_, err = cfr.RegretRootWithRollouts(ctx, rules, root.Seed, seat, it, table, continuation, rollouts, &c, emit)
+				_, err = cfr.RegretRootWithRollouts(ctx, rules, root.Seed, seat, it, table, nil, rollouts, &c, emit)
 			}
 		case "strategy":
 			if len(teachers) == 0 {
@@ -260,8 +232,6 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 			} else {
 				err = cfr.FocalStrategyRoot(ctx, rules, root.Seed, teachers, table, seat, &c, emit)
 			}
-		case "value":
-			err = cfr.ValueRoot(ctx, rules, root.Seed, table, &c, func(s cfr.ValueSample) error { return emit(s.Example()) })
 		default:
 			return fmt.Errorf("unknown dataset kind %q", j.Kind)
 		}
@@ -368,7 +338,7 @@ func usesTrainingOpponents(j *wire.TraverseJob) bool {
 }
 
 func rolloutWorkersFor(j *wire.TraverseJob, workers int) int {
-	if j.Kind != "regret" || j.ValueModelId != "" || j.FullTournamentRegret || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
+	if j.Kind != "regret" || j.FullTournamentRegret || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
 		return 0
 	}
 	return workers
@@ -388,13 +358,6 @@ func rootWorkersFor(j *wire.TraverseJob, workers int) int {
 
 func guardedFullRegret(j *wire.TraverseJob) bool {
 	return j.GetFullRegretMaxHands() != 0 || j.GetFullRegretMaxActions() != 0
-}
-
-func ProfileName(modelID string) string {
-	if modelID == "" {
-		return "uniform-legal-v1"
-	}
-	return modelID
 }
 
 // ApprovedPredictor ignores every worker-supplied field except the ID. The

@@ -64,7 +64,7 @@ func TestFreshRegretAuditCountsLegalSignalAndTies(t *testing.T) {
 }
 
 func TestMatchedReplayAuditCountsCounterfactualLeaves(t *testing.T) {
-	l := FixedReplayLine{MatchedHand: &MatchedHandStats{Leaf: cfr.MatchedValue}}
+	l := FixedReplayLine{MatchedHand: &MatchedHandStats{Leaf: cfr.MatchedChip}}
 	rules := poker.Rules{Levels: [][2]int{{10, 20}}}
 	raw, err := proto.Marshal(&wire.Observation{Legal: 0b101101, Globals: []int32{0, 3, 1, 0, 0, 0}})
 	if err != nil {

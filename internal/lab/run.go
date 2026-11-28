@@ -28,70 +28,64 @@ import (
 )
 
 type Options struct {
-	Directory, Rules, Python, Device, HTTP, GRPC                           string
-	Continuation                                                           string
-	Traverser                                                              string
-	Resume                                                                 string          `json:"-"`
-	ArtifactBucket                                                         string          `json:"artifact_bucket,omitempty"`
-	WorkerTLS                                                              workertls.Files `json:"-"`
-	OverridePython, OverrideTraverser                                      bool            `json:"-"`
-	LocalWorkerResident                                                    int             `json:"-"`
-	ShardRetries                                                           int
-	Iterations, Roots, StrategyRoots, EvalSeeds, ProbeRoots                int
-	PolicyValidationRoots                                                  int  `json:"policy_validation_roots,omitempty"`
-	MonitorSampleRoots                                                     int  `json:"monitor_sample_roots,omitempty"`
-	TeacherGateSeeds                                                       int  `json:"teacher_gate_seeds,omitempty"`
-	TeacherGatePrior                                                       bool `json:"teacher_gate_prior,omitempty"`
-	BatchProfileRoots                                                      int  `json:"batch_profile_roots,omitempty"`
-	ValueRoots, ValueValidationRoots, ValueProbeRoots, ValueStartIteration int
-	LeagueSize, LeagueEvalSeeds, LeagueReplay                              int
-	PopulationSize                                                         int                  `json:"population_size,omitempty"`
-	PopulationReplay                                                       int                  `json:"population_replay,omitempty"`
-	PopulationValues                                                       bool                 `json:"population_shadow_values,omitempty"`
-	PopulationSoloTeacher                                                  bool                 `json:"population_solo_teacher,omitempty"`
-	PopulationFixedLines                                                   bool                 `json:"population_fixed_lines,omitempty"`
-	PopulationValueSteps                                                   int                  `json:"population_value_steps,omitempty"`
-	PopulationLateCoverage                                                 bool                 `json:"population_late_coverage,omitempty"`
-	PopulationAveragePolicy                                                bool                 `json:"population_average_policy,omitempty"`
-	ExactBlindClock                                                        bool                 `json:"exact_blind_clock,omitempty"`
-	StableAdvantageInference                                               bool                 `json:"stable_advantage_inference,omitempty"`
-	CommonRolloutRNG                                                       bool                 `json:"common_rollout_rng,omitempty"`
-	FullTournamentRegret                                                   bool                 `json:"full_tournament_regret,omitempty"`
-	HandChipRegret                                                         bool                 `json:"hand_chip_regret,omitempty"`
-	MatchedHandLeaf                                                        string               `json:"matched_hand_leaf,omitempty"`
-	MatchedWarmup                                                          bool                 `json:"matched_warmup,omitempty"`
-	MatchedWarmStart                                                       *MatchedWarmStart    `json:"matched_warm_start,omitempty"`
-	MatchedArena                                                           *MatchedArenaOptions `json:"matched_arena,omitempty"`
-	FullRegretMaxHands                                                     int                  `json:"full_regret_max_hands,omitempty"`
-	FullRegretMaxActions                                                   int                  `json:"full_regret_max_actions,omitempty"`
-	ArchiveExpiredRegret                                                   bool                 `json:"archive_expired_regret,omitempty"`
-	ExpireRegretPayloads                                                   bool                 `json:"expire_regret_payloads,omitempty"`
-	CrossoverSeeds                                                         int                  `json:"policy_crossover_seeds,omitempty"`
-	LeagueCurrentShare                                                     float64
-	TrainingOpponentShare                                                  float64       `json:"training_opponent_share,omitempty"`
-	TrainingOpponentStart                                                  int           `json:"training_opponent_start,omitempty"`
-	FrozenPrefix                                                           *FrozenPrefix `json:"frozen_prefix,omitempty"`
-	AdvantageCurrentReplayCap                                              int64         `json:"advantage_current_replay_cap,omitempty"`
-	RiverSeeds, RiverIterations, RiverNodes, RiverLikelihood               int
-	RiverAuditRoots, RiverAuditReplays                                     int
-	RiverBlend                                                             float64
-	Workers, ShardSize, InferenceBatch, CacheMiB, DatasetMiB               int
-	TraverseRootWorkers                                                    int `json:"traverse_root_workers,omitempty"`
-	TraverseRolloutWorkers                                                 int `json:"traverse_rollout_workers,omitempty"`
-	Steps, TrainBatch, Reservoir, Width, Blocks, TorchThreads              int
-	PolicyWidth                                                            int     `json:"policy_width,omitempty"`
-	PolicyBlocks                                                           int     `json:"policy_blocks,omitempty"`
-	PolicySteps                                                            int     `json:"policy_steps,omitempty"`
-	PolicyLearningRate                                                     float64 `json:"policy_learning_rate,omitempty"`
-	ValueWidth                                                             int     `json:"value_width,omitempty"`
-	ValueBlocks                                                            int     `json:"value_blocks,omitempty"`
-	AdvantageOpeningQuota                                                  int     `json:"advantage_opening_quota,omitempty"`
-	AdvantageOpeningStart                                                  int     `json:"advantage_opening_start,omitempty"`
-	OptimizerEvery                                                         int     `json:"optimizer_checkpoint_every,omitempty"`
-	Seed                                                                   uint64
-	BatchWait                                                              time.Duration
-	InferenceTimeline                                                      bool `json:"inference_timeline,omitempty"`
-	Stay                                                                   bool
+	Directory, Rules, Python, Device, HTTP, GRPC              string
+	Continuation                                              string
+	Traverser                                                 string
+	Resume                                                    string          `json:"-"`
+	ArtifactBucket                                            string          `json:"artifact_bucket,omitempty"`
+	WorkerTLS                                                 workertls.Files `json:"-"`
+	OverridePython, OverrideTraverser                         bool            `json:"-"`
+	LocalWorkerResident                                       int             `json:"-"`
+	ShardRetries                                              int
+	Iterations, Roots, StrategyRoots, EvalSeeds, ProbeRoots   int
+	PolicyValidationRoots                                     int  `json:"policy_validation_roots,omitempty"`
+	MonitorSampleRoots                                        int  `json:"monitor_sample_roots,omitempty"`
+	TeacherGateSeeds                                          int  `json:"teacher_gate_seeds,omitempty"`
+	TeacherGatePrior                                          bool `json:"teacher_gate_prior,omitempty"`
+	BatchProfileRoots                                         int  `json:"batch_profile_roots,omitempty"`
+	LeagueSize, LeagueEvalSeeds, LeagueReplay                 int
+	PopulationSize                                            int                  `json:"population_size,omitempty"`
+	PopulationReplay                                          int                  `json:"population_replay,omitempty"`
+	PopulationSoloTeacher                                     bool                 `json:"population_solo_teacher,omitempty"`
+	PopulationFixedLines                                      bool                 `json:"population_fixed_lines,omitempty"`
+	PopulationLateCoverage                                    bool                 `json:"population_late_coverage,omitempty"`
+	PopulationAveragePolicy                                   bool                 `json:"population_average_policy,omitempty"`
+	ExactBlindClock                                           bool                 `json:"exact_blind_clock,omitempty"`
+	StableAdvantageInference                                  bool                 `json:"stable_advantage_inference,omitempty"`
+	CommonRolloutRNG                                          bool                 `json:"common_rollout_rng,omitempty"`
+	FullTournamentRegret                                      bool                 `json:"full_tournament_regret,omitempty"`
+	HandChipRegret                                            bool                 `json:"hand_chip_regret,omitempty"`
+	MatchedHandLeaf                                           string               `json:"matched_hand_leaf,omitempty"`
+	MatchedWarmup                                             bool                 `json:"matched_warmup,omitempty"`
+	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
+	FullRegretMaxHands                                        int                  `json:"full_regret_max_hands,omitempty"`
+	FullRegretMaxActions                                      int                  `json:"full_regret_max_actions,omitempty"`
+	ArchiveExpiredRegret                                      bool                 `json:"archive_expired_regret,omitempty"`
+	ExpireRegretPayloads                                      bool                 `json:"expire_regret_payloads,omitempty"`
+	CrossoverSeeds                                            int                  `json:"policy_crossover_seeds,omitempty"`
+	LeagueCurrentShare                                        float64
+	TrainingOpponentShare                                     float64       `json:"training_opponent_share,omitempty"`
+	TrainingOpponentStart                                     int           `json:"training_opponent_start,omitempty"`
+	FrozenPrefix                                              *FrozenPrefix `json:"frozen_prefix,omitempty"`
+	AdvantageCurrentReplayCap                                 int64         `json:"advantage_current_replay_cap,omitempty"`
+	RiverSeeds, RiverIterations, RiverNodes, RiverLikelihood  int
+	RiverAuditRoots, RiverAuditReplays                        int
+	RiverBlend                                                float64
+	Workers, ShardSize, InferenceBatch, CacheMiB, DatasetMiB  int
+	TraverseRootWorkers                                       int `json:"traverse_root_workers,omitempty"`
+	TraverseRolloutWorkers                                    int `json:"traverse_rollout_workers,omitempty"`
+	Steps, TrainBatch, Reservoir, Width, Blocks, TorchThreads int
+	PolicyWidth                                               int     `json:"policy_width,omitempty"`
+	PolicyBlocks                                              int     `json:"policy_blocks,omitempty"`
+	PolicySteps                                               int     `json:"policy_steps,omitempty"`
+	PolicyLearningRate                                        float64 `json:"policy_learning_rate,omitempty"`
+	AdvantageOpeningQuota                                     int     `json:"advantage_opening_quota,omitempty"`
+	AdvantageOpeningStart                                     int     `json:"advantage_opening_start,omitempty"`
+	OptimizerEvery                                            int     `json:"optimizer_checkpoint_every,omitempty"`
+	Seed                                                      uint64
+	BatchWait                                                 time.Duration
+	InferenceTimeline                                         bool `json:"inference_timeline,omitempty"`
+	Stay                                                      bool
 }
 
 func (o Options) validate() error {
@@ -118,14 +112,11 @@ func (o Options) validate() error {
 		o.PolicyLearningRate != 0 && !(o.PolicyLearningRate >= 1e-6 && o.PolicyLearningRate <= 1e-2) {
 		return fmt.Errorf("invalid independent Policy architecture, step budget or AdamW rate")
 	}
-	if err := o.validateValueShape(); err != nil {
-		return err
-	}
 	if o.LocalWorkerResident < 0 || o.LocalWorkerResident > 64 {
 		return fmt.Errorf("--resident-checkpoints must be in 0..64")
 	}
-	if o.Continuation != "rollout" && o.Continuation != "value" {
-		return fmt.Errorf("--continuation must be rollout or value")
+	if o.Continuation != "rollout" && (o.Continuation != cfr.MatchedChip || o.MatchedHandLeaf != cfr.MatchedChip) {
+		return fmt.Errorf("unsupported historical continuation mode")
 	}
 	if o.PolicyValidationRoots < 0 || o.PolicyValidationRoots > 100000 {
 		return fmt.Errorf("--policy-validation-roots must be in 0..100000")
@@ -179,30 +170,21 @@ func (o Options) validate() error {
 	if !(o.TrainingOpponentShare >= 0 && o.TrainingOpponentShare <= 1) ||
 		o.TrainingOpponentStart < 0 || o.TrainingOpponentStart > o.Iterations ||
 		o.TrainingOpponentStart > 0 && o.TrainingOpponentShare == 0 ||
-		o.TrainingOpponentShare > 0 && (o.Continuation != "rollout" || o.valueEnabled()) {
-		return fmt.Errorf("training opponents require rollout without Value, a seat share in [0,1], and a valid start generation")
+		o.TrainingOpponentShare > 0 && o.Continuation != "rollout" {
+		return fmt.Errorf("training opponents require a seat share in [0,1] and a valid start generation")
 	}
 	if p := o.FrozenPrefix; p != nil && (!p.valid(o.Iterations) || o.ArtifactBucket == "" ||
-		o.valueEnabled() || o.hasTrainingOpponents(p.Through)) {
+		o.hasTrainingOpponents(p.Through)) {
 		return fmt.Errorf("invalid frozen prefix or training opponents scheduled within it")
 	}
 	if o.AdvantageCurrentReplayCap < 0 || o.AdvantageCurrentReplayCap > 1<<40 ||
 		o.AdvantageCurrentReplayCap > 0 && o.FrozenPrefix == nil {
 		return fmt.Errorf("Advantage current replay cap is a frozen-fork option and must be in [0, 2^40]")
 	}
-	if o.ValueProbeRoots < 0 || o.ValueProbeRoots > 10000 ||
-		(o.valueEnabled() && (o.ValueRoots <= 0 || o.ValueRoots > 1<<30 ||
-			o.ValueValidationRoots <= 0 || o.ValueValidationRoots > 100000 ||
-			o.ValueStartIteration < 1 || o.ValueStartIteration > o.Iterations)) {
-		return fmt.Errorf("invalid Value training, validation or probe budget")
-	}
 	if o.LeagueSize != 0 {
 		if o.LeagueSize < 2 || o.LeagueSize > maxLeagueSize || o.LeagueEvalSeeds <= 0 || o.LeagueEvalSeeds > 100000 ||
 			o.LeagueReplay <= 0 || o.LeagueReplay > 10000 || !(o.LeagueCurrentShare >= 0 && o.LeagueCurrentShare <= 1) {
 			return fmt.Errorf("invalid league settings: size 2–%d, positive budgets and current share in [0,1] required", maxLeagueSize)
-		}
-		if o.valueEnabled() {
-			return fmt.Errorf("league mode requires rollout: Value is fitted to one fixed self-play profile")
 		}
 	}
 	if err := o.validatePopulation(); err != nil {
@@ -228,45 +210,6 @@ func (o Options) validate() error {
 		}
 	}
 	return nil
-}
-
-func (o Options) valueEnabled() bool { return o.Continuation == "value" || o.ValueProbeRoots > 0 }
-
-func (o Options) validateValueShape() error {
-	if o.ValueWidth < 0 || o.ValueWidth > 512 || o.ValueWidth%32 != 0 ||
-		o.ValueBlocks < 0 || o.ValueBlocks > 12 {
-		return fmt.Errorf("invalid independent Value architecture")
-	}
-	if (o.ValueWidth != 0 || o.ValueBlocks != 0) && !o.valueEnabled() && !o.PopulationValues {
-		return fmt.Errorf("--value-width and --value-blocks require an enabled Value fit")
-	}
-	return nil
-}
-
-func (o Options) applyValuePlan(m *wire.Training) {
-	if m.Head != "value" {
-		return
-	}
-	if o.ValueWidth != 0 {
-		m.Width = int32(o.ValueWidth)
-	}
-	if o.ValueBlocks != 0 {
-		m.Blocks = int32(o.ValueBlocks)
-	}
-	if o.PopulationFixedLines && o.PopulationValueSteps > 0 {
-		m.Steps = int32(o.PopulationValueSteps)
-	}
-}
-
-func (o Options) valueShape() (w, b int) {
-	w, b = o.Width, o.Blocks
-	if o.ValueWidth != 0 {
-		w = o.ValueWidth
-	}
-	if o.ValueBlocks != 0 {
-		b = o.ValueBlocks
-	}
-	return w, b
 }
 
 func (o Options) policyShape() (width, blocks int) {
@@ -365,12 +308,10 @@ type run struct {
 	objects       *objectstore.Store
 	datasetStages []DatasetStage
 	matchedArena  *matchedArenaSource
-	warmStart     *matchedWarmSource
 }
 
 type manifest struct {
 	Schema       string      `json:"schema"`
-	ValueSchema  string      `json:"value_schema,omitempty"`
 	Options      Options     `json:"options"`
 	Rules        poker.Rules `json:"rules"`
 	Status       Status      `json:"status"`
@@ -380,14 +321,14 @@ type manifest struct {
 const wireLimit = 16 << 20
 
 func Run(ctx context.Context, opt Options) (dir string, runErr error) {
-	if opt.Continuation == "" {
-		opt.Continuation = "rollout"
+	if opt.Resume == "" {
+		if opt.MatchedHandLeaf != cfr.MatchedChip || opt.Continuation != "" && opt.Continuation != cfr.MatchedChip {
+			return "", fmt.Errorf("new training runs require the Chip EV recipe")
+		}
+		opt.Continuation = cfr.MatchedChip
 	}
 	if opt.Traverser == "" {
 		opt.Traverser = "process"
-	}
-	if opt.ValueStartIteration == 0 {
-		opt.ValueStartIteration = 1
 	}
 	transport, err := opt.WorkerTLS.ServerOptions()
 	if err != nil {
@@ -415,17 +356,10 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	if err != nil {
 		return dir, err
 	}
-	warm, err := openMatchedWarm(ctx, opt)
-	if err != nil {
-		return dir, err
-	}
 	if setup.objects != nil {
 		hub.SetCheckpointSource(func(ctx context.Context, ref string) (*wire.ArtifactLink, error) {
 			if arena != nil && ref == arena.rival.GetPath() {
 				return arena.objects.Download(ctx, ref)
-			}
-			if warm != nil && warm.refs[ref] {
-				return warm.objects.Download(ctx, ref)
 			}
 			return setup.objects.Download(ctx, ref)
 		})
@@ -438,7 +372,7 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 		m.view.WorkerTransport = "mtls"
 	}
 	r := &run{options: opt, rules: setup.rules, dir: dir, hub: hub, batcher: b, monitor: m,
-		store: setup.store, history: setup.history, artifacts: setup.artifacts, objects: setup.objects, matchedArena: arena, warmStart: warm}
+		store: setup.store, history: setup.history, artifacts: setup.artifacts, objects: setup.objects, matchedArena: arena}
 	if r.objects != nil {
 		m.SetArtifactStorage("minio")
 	}
@@ -587,7 +521,7 @@ func (r *run) execute(ctx context.Context) error {
 		return r.executePopulation(ctx)
 	}
 	opt := r.options
-	current, incumbent := cfr.Agent(cfr.Random), cfr.Agent(cfr.Random)
+	incumbent := cfr.Agent(cfr.Random)
 	previous := cfr.Agent(cfr.Random)
 	snapshots := []teacherPlan{{weight: 1}}
 	lineups := cfr.Baselines()
@@ -604,7 +538,6 @@ func (r *run) execute(ctx context.Context) error {
 		addReplay(g.RegretShards)
 		if g.admitsTeacher() {
 			currentModel = g.Advantage.Model
-			current = cfr.Network(r.batcher, currentModel)
 			snapshots = append(snapshots, teacherPlan{model: currentModel, weight: g.Iteration + 1})
 		}
 		candidate := cfr.Network(r.batcher, g.Policy.Model)
@@ -629,7 +562,6 @@ func (r *run) execute(ctx context.Context) error {
 	}
 	for it := len(r.history) + 1; it <= opt.Iterations; it++ {
 		r.datasetStages = nil
-		profile := cfr.Table{current, current, current}
 		g := Generation{Iteration: it, Continuation: "rollout"}
 		var roster leagueRoster
 		var traverseDraws, distillDraws leagueDraws
@@ -638,24 +570,12 @@ func (r *run) execute(ctx context.Context) error {
 			g.League = &LeagueReport{Before: roster.members, CurrentID: checkpointName(currentModel),
 				BaselineID: checkpointName(previousModel)}
 		}
-		var leafModel *wire.Model
-		if opt.valueEnabled() && it >= opt.ValueStartIteration {
-			var err error
-			g.Value, err = r.prepareValue(ctx, it, currentModel, profile)
-			if err != nil {
-				return err
-			}
-			g.Continuation = opt.Continuation
-			if opt.Continuation == "value" {
-				leafModel = g.Value.Checkpoint.Model
-			}
-		}
 		var extra *trainingOpponentDraws
 		if opt.hasTrainingOpponents(it) {
 			extra = &trainingOpponentDraws{share: opt.TrainingOpponentShare}
 		}
 		regrets, err := r.shards(ctx, it, "traverse", "regret", opt.Roots, datasetPlan{
-			value: leafModel, trainingOpponents: extra, root: func(i int) rootPlan {
+			trainingOpponents: extra, root: func(i int) rootPlan {
 				key := poker.Seed(opt.Seed, 100, uint64(it), uint64(i))
 				seat := i % poker.Seats
 				table := uniformTable(currentModel)
@@ -693,7 +613,6 @@ func (r *run) execute(ctx context.Context) error {
 		}
 		if g.admitsTeacher() {
 			currentModel = adv.Model
-			current = cfr.Network(r.batcher, currentModel)
 			snapshots = proposed
 		}
 		if it == 1 && opt.ProbeRoots > 0 {
@@ -838,12 +757,11 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 	init *wire.PolicyInit, parent *wire.Model, seed uint64,
 ) (*wire.Trained, error) {
 	opt := r.options
-	m := &wire.Training{Head: head, Shards: shards, ExactBlindClock: opt.ExactBlindClock && head != "value",
+	m := &wire.Training{Head: head, Shards: shards, ExactBlindClock: opt.ExactBlindClock,
 		Seed: seed, Steps: int32(opt.Steps), BatchSize: int32(opt.TrainBatch),
 		ReservoirSize: int32(opt.Reservoir), Width: int32(opt.Width), Blocks: int32(opt.Blocks), ProfileId: profileID,
 		CheckpointEvery: int32(opt.OptimizerEvery), PolicyInit: init, LineageParent: parent}
 	opt.applyPolicyPlan(m)
-	opt.applyValuePlan(m)
 	if opt.MatchedWarmup && it <= 5 {
 		m.Steps = max(1, m.Steps/2)
 	}
@@ -892,7 +810,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 				}
 			}
 			if parent != nil && r.objects != nil && m.ResumeStep == 0 {
-				link, err := r.downloadLineageParent(ctx, parent.Path)
+				link, err := r.objects.Download(ctx, parent.Path)
 				if err != nil {
 					return nil, err
 				}
@@ -990,11 +908,7 @@ func (r *run) probe(ctx context.Context, model *wire.Model) error {
 }
 
 func (r *run) save() error {
-	valueSchema := ""
-	if r.options.valueEnabled() || r.options.ExactBlindClock && r.options.PopulationValues {
-		valueSchema = poker.BoundaryVersion
-	}
 	return writeJSON(filepath.Join(r.dir, "manifest.json"),
-		manifest{Schema: r.rules.ObservationSchema(), ValueSchema: valueSchema, Options: r.options, Rules: r.rules,
+		manifest{Schema: r.rules.ObservationSchema(), Options: r.options, Rules: r.rules,
 			Status: r.monitor.Snapshot(), DatasetBytes: r.budget.Used()})
 }

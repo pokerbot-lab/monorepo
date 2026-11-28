@@ -3,8 +3,6 @@ package poker
 import (
 	"reflect"
 	"testing"
-
-	"google.golang.org/protobuf/proto"
 )
 
 func TestContinuationRedealsWithoutChangingPublicBoundary(t *testing.T) {
@@ -16,10 +14,6 @@ func TestContinuationRedealsWithoutChangingPublicBoundary(t *testing.T) {
 		b, ok := s.ContinuationStart()
 		if !ok {
 			t.Fatal("fresh public boundary rejected")
-		}
-		orig, ok := s.Boundary()
-		if !ok {
-			t.Fatal("invalid boundary fixture")
 		}
 		hidden := s
 		hidden.seed ^= 233
@@ -34,9 +28,9 @@ func TestContinuationRedealsWithoutChangingPublicBoundary(t *testing.T) {
 		if err != nil || err2 != nil || a.holes == d.holes {
 			t.Fatalf("redeal did not renew hidden cards: %v %v", err, err2)
 		}
-		x, ax := a.Boundary()
-		y, ay := d.Boundary()
-		if !ax || !ay || !proto.Equal(orig, x) || !proto.Equal(orig, y) {
+		x, ax := a.ContinuationStart()
+		y, ay := d.ContinuationStart()
+		if !ax || !ay || !reflect.DeepEqual(b, x) || !reflect.DeepEqual(b, y) {
 			t.Fatal("redeal changed actor, clock, blinds or public stacks")
 		}
 		next, err := s.Next(Action{Kind: CheckCall})

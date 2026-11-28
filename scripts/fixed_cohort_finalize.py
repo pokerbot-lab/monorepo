@@ -16,7 +16,7 @@ LINEUPS = (
     "tight HU",
     "population fixed cross-play 3-max",
 )
-HEADS = ("advantage", "policy", "value")
+HEADS = ("advantage", "policy")
 
 
 def describe_history(manifest):
@@ -46,8 +46,7 @@ def describe_history(manifest):
             demand(len(replay) == count and replay[:-1] == retained,
                    f"{line}: lost or changed prior replay")
             stages = member["dataset_stages"]
-            heads = {"advantage": member["advantage"], "policy": member["policy"],
-                     "value": member["shadow_value"]["checkpoint"]}
+            heads = {head: member[head] for head in HEADS}
             old_ids = lines[line][-1]["head_sha256"] if old else {}
             demand(all(h["model"]["head"] == key and h.get("lineage_parent_id", "") == old_ids.get(key, "")
                        for key, h in heads.items()), f"{line}: mixed heads")
@@ -62,7 +61,6 @@ def describe_history(manifest):
                 "regret_rows_scan": rows,
                 "regret_rows_in_reservoir": heads["advantage"]["examples"],
                 "strategy_rows": member["strategy_rows"],
-                "shadow_value": member["shadow_value"]["validation"]["overall"],
             }
             if "full_tournament_regret" in stages[0]:
                 point["full_tournament_regret"] = stages[0]["full_tournament_regret"]

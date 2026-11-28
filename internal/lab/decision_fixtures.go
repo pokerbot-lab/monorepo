@@ -9,7 +9,7 @@ import (
 
 type decisionFixture struct {
 	id, rangeLabel string
-	start, state   poker.State
+	state          poker.State
 	hero           int
 	stacks         [poker.Seats]int
 	holes          [poker.Seats][2]poker.Card
@@ -124,7 +124,6 @@ func decisionFixtures(r poker.Rules) ([]decisionFixture, error) {
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.id, err)
 		}
-		f.start = s
 		for n, slot := range f.slots {
 			grid, mask := s.Grid()
 			if mask&(1<<slot) == 0 {

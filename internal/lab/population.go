@@ -30,7 +30,6 @@ type PopulationMember struct {
 	Policy       *wire.Trained      `json:"policy"`
 	Advantage    *wire.Trained      `json:"advantage"`
 	LabelTeacher *wire.Model        `json:"active_label_teacher,omitempty"`
-	Value        *ValueReport       `json:"shadow_value,omitempty"`
 	Replay       []PopulationReplay `json:"regret_replay"`
 	Strategy     []string           `json:"strategy_shards"`
 	StrategyRows uint64             `json:"strategy_rows"`
@@ -161,11 +160,8 @@ func (o Options) validatePopulation() error {
 	if o.ExpireRegretPayloads && (!o.boundedRegretReplay() || o.ArchiveExpiredRegret) {
 		return fmt.Errorf("physical regret expiry requires a bounded replay recipe without archival")
 	}
-	if o.PopulationValueSteps < 0 || o.PopulationValueSteps > 1<<30 || o.PopulationValueSteps != 0 && !o.PopulationFixedLines {
-		return fmt.Errorf("independent shadow Value steps require fixed population lines")
-	}
 	if o.PopulationSize == 0 {
-		if o.PopulationValues || o.PopulationSoloTeacher || o.PopulationFixedLines {
+		if o.PopulationSoloTeacher || o.PopulationFixedLines {
 			return fmt.Errorf("population options require --population-size")
 		}
 		return nil
@@ -175,17 +171,14 @@ func (o Options) validatePopulation() error {
 		o.Reservoir < o.TrainBatch || o.EvalSeeds < 2 || o.EvalSeeds > 8192 {
 		return fmt.Errorf("invalid population size, replay window, model or training budget")
 	}
-	if o.LeagueSize != 0 || o.valueEnabled() || o.ProbeRoots != 0 || o.TeacherGateSeeds != 0 ||
+	if o.LeagueSize != 0 || o.ProbeRoots != 0 || o.TeacherGateSeeds != 0 ||
 		o.PolicyValidationRoots != 0 || o.CrossoverSeeds != 0 || o.TrainingOpponentShare != 0 ||
 		o.RiverSeeds != 0 || o.RiverAuditRoots != 0 || o.FrozenPrefix != nil || o.AdvantageCurrentReplayCap != 0 {
 		return fmt.Errorf("population mode replaces single-learner league/gates/crossover/probes and uses rollout only")
 	}
-	if o.PopulationValues && (o.ValueRoots < 1 || o.ValueRoots > 65536 || o.ValueValidationRoots < 2 || o.ValueValidationRoots > 8192) {
-		return fmt.Errorf("invalid shadow Value budget")
-	}
-	if o.PopulationFixedLines && (o.PopulationSoloTeacher || !o.PopulationValues ||
+	if o.PopulationFixedLines && (o.PopulationSoloTeacher ||
 		!o.boundedRegretReplay() && o.PopulationReplay < o.Iterations) {
-		return fmt.Errorf("fixed population lines require shadow Value, no solo-teacher selection, and full replay in legacy mode")
+		return fmt.Errorf("fixed lines require no solo-teacher selection and full replay in legacy mode")
 	}
 	return nil
 }
@@ -387,7 +380,7 @@ func (r *run) executePopulation(ctx context.Context) error {
 		}
 		g := Generation{Iteration: it, Continuation: "rollout", Population: p, Policy: winner.Policy, Advantage: winner.Advantage,
 			RegretShards: winner.Replay[len(winner.Replay)-1].Shards, StrategyShards: winner.Strategy,
-			Value: winner.Value, Promoted: champion == nil || winner.ID != champion.ID}
+			Promoted: champion == nil || winner.ID != champion.ID}
 		for _, c := range p.Candidates {
 			if c.Member.ID == winner.ID {
 				g.Results, g.DatasetStages = c.Results, c.Member.Stages
@@ -450,9 +443,6 @@ func (r *run) populationRound(ctx context.Context, it int, pool []*PopulationMem
 			log.Printf("%s solo teacher: %.12s (new %.12s)", m.ID, m.LabelTeacher.Id, next.Id)
 		}
 		if err := r.populationPolicy(ctx, it, i, m, roster, teachers); err != nil {
-			return nil, err
-		}
-		if err := r.populationShadowValue(ctx, it, i, m, roster); err != nil {
 			return nil, err
 		}
 		learned = append(learned, m)
@@ -565,14 +555,14 @@ func (o *runSetup) validatePopulationGeneration(g Generation, nameOf func(string
 			return fmt.Errorf("uncommitted population Policy or Strategy")
 		}
 		if !full {
-			if m.Advantage != nil || len(m.Replay) != 0 || m.Value != nil {
+			if m.Advantage != nil || len(m.Replay) != 0 {
 				return fmt.Errorf("rejected birth published a fit or replay")
 			}
 			return nil
 		}
 		if !checkpoint(m.Advantage, "advantage") || len(m.Replay) == 0 || len(m.Replay) > o.options.PopulationReplay ||
-			m.Replay[len(m.Replay)-1].Generation != g.Iteration || (m.Value != nil) != o.options.PopulationValues {
-			return fmt.Errorf("invalid population Advantage, replay window or Value receipt")
+			m.Replay[len(m.Replay)-1].Generation != g.Iteration {
+			return fmt.Errorf("invalid population Advantage or replay window")
 		}
 		var rows uint64
 		for i, span := range m.Replay {
@@ -583,10 +573,8 @@ func (o *runSetup) validatePopulationGeneration(g Generation, nameOf func(string
 			}
 			rows += span.Rows
 		}
-		if int64(rows) != m.Advantage.GetSeen() || !validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) ||
-			m.Value != nil && (!checkpoint(m.Value.Checkpoint, "value") || m.Value.Checkpoint.Model.ProfileId != m.Value.ProfileID ||
-				!shards(m.Value.Shards) || !scoped(m.Value.Shards, m.ID+"-value")) {
-			return fmt.Errorf("population replay or shadow Value does not match training receipt")
+		if int64(rows) != m.Advantage.GetSeen() || !validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) {
+			return fmt.Errorf("population replay does not match training receipt")
 		}
 		return nil
 	}

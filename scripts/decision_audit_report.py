@@ -46,18 +46,6 @@ def render(report):
             cols.append(f"{100*p:.1f}% / {100*a:.1f}%")
         yield (f"| {f['id']} | {' '.join(f['hero_cards'])} | {' '.join(f['board'])} | "
                + ", ".join(actions) + " | " + " | ".join(cols) + " |")
-    yield ""
-    yield "`Value` не выбирает действия. Ниже сохранённая валидация на отдельных турнирах каждого среза, а не повторный парный замер."
-    yield ""
-    yield "| Срез | Brier Value ↓ | Brier доли фишек ↓ | Границ раздач |"
-    yield "|---|---:|---:|---:|"
-    for label, c in zip(labels, cohorts, strict=True):
-        q = [l["committed_held_out_value_validation"]["overall"] for l in c["lines"]]
-        n = sum(x["boundaries"] for x in q)
-        if n:
-            v = sum(x["value_brier"] * x["boundaries"] for x in q) / n
-            chip = sum(x["chip_share_brier"] * x["boundaries"] for x in q) / n
-            yield f"| {label} | {v:.4f} | {chip:.4f} | {n:,} |"
 
 
 def main():

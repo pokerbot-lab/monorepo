@@ -26,7 +26,6 @@ def small_history():
                 "id": f"v{it}-{i}", "lineage": line, "regret_replay": old["replay"],
                 "dataset_stages": [{"examples": 12, "regret_hand_bands": {}}],
                 "advantage": heads["advantage"], "policy": heads["policy"],
-                "shadow_value": {"checkpoint": heads["value"], "validation": {"overall": {}}},
                 "strategy_rows": 30,
             }
             c = {"member": m}

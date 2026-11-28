@@ -9,7 +9,6 @@ from .proto.lab_pb2 import Observation
 
 SCHEMA = "obs-v1:grid-v1"
 EXACT_CLOCK_SCHEMA = "obs-v2:grid-v1"
-VALUE_SCHEMA = "boundary-v1"
 ACTIONS = 6
 GLOBALS = 32
 EVENT = 6
@@ -54,57 +53,6 @@ def batch_observations(records, device, exact_blind_clock=False):
         events = torch.zeros((n, 0, EVENT), dtype=torch.long)
         padding = torch.ones((n, 0), dtype=torch.bool)
     return tuple(x.to(device) for x in (cards, g, events, padding, legal))
-
-
-def batch_boundaries(records, device):
-    rows = []
-    for raw in records:
-        row = Observation.FromString(raw)
-        if (
-            len(row.cards) != 7
-            or any(row.cards)
-            or row.legal
-            or row.history
-            or row.exact_blind_clock
-            or len(row.globals) != GLOBALS
-            or row.globals[0] != 0
-            or row.globals[5] != 0
-        ):
-            raise ValueError("Value requires a public fresh-hand boundary")
-        active = sum(row.globals[i] > 0 for i in (19, 23, 27))
-        if active not in (2, 3) or active != row.globals[1]:
-            raise ValueError("invalid active seats at Value boundary")
-        rows.append(list(row.globals))
-    return torch.tensor(rows, dtype=torch.float32, device=device)
-
-
-def boundary_mask(globals_):
-    return globals_[:, [19, 23, 27]] > 0
-
-
-class ValueNetwork(nn.Module):
-    """One probability distribution over the remaining tournament winners."""
-
-    def __init__(self, width=128, blocks=3):
-        super().__init__()
-        self.features = nn.Linear(GLOBALS + 6, width)
-        self.blocks = nn.ModuleList(
-            nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, width))
-            for _ in range(blocks)
-        )
-        self.output = nn.Linear(width, 3)
-        nn.init.zeros_(self.output.weight)
-        nn.init.zeros_(self.output.bias)
-
-    def forward(self, g):
-        chips = g[:, [16, 20, 24]] + g[:, [17, 21, 25]]
-        share = chips / g[:, 15:16].clamp_min(1)
-        relative = torch.log1p(chips / g[:, 7:8].clamp_min(1))
-        x = self.features(torch.cat((torch.log1p(g) / 5, share, relative), dim=1))
-        for block in self.blocks:
-            x = x + block(x)
-        # Start at the chip share baseline and learn a residual in log space.
-        return share.clamp_min(1e-12).log() + self.output(x)
 
 
 class PokerNetwork(nn.Module):

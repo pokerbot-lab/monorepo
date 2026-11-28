@@ -55,7 +55,7 @@ func (m *Monitor) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 		if s.PeakAllocated > 0 {
 			put("fit_peak_gpu_bytes", key, float64(s.PeakAllocated))
 		}
-		if s.Accuracy != nil || s.Value != nil || len(s.Actions) > 0 {
+		if s.Accuracy != nil || len(s.Actions) > 0 {
 			put("validation_generation", key, float64(s.ValidationIteration))
 		}
 		if q := s.Accuracy; q != nil {
@@ -68,30 +68,8 @@ func (m *Monitor) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 				put("validation_loss", add(key, metricLabel{"metric", q.LossMetric}), *q.Loss)
 			}
 		}
-		if v := s.Value; v != nil && v.Overall.Boundaries > 0 {
-			q := v.Overall
-			put("value_brier", key, q.ValueBrier)
-			put("value_chip_baseline_brier", key, q.ChipsBrier)
-			if q.WinnerTop1 != nil {
-				quality := add(key, metricLabel{"metric", "winner_top1"})
-				put("accuracy", quality, *q.WinnerTop1)
-				put("accuracy_eligible", quality, float64(q.Boundaries))
-			}
-			if q.LogLoss != nil {
-				put("validation_loss", add(key, metricLabel{"metric", "winner_log_loss"}), *q.LogLoss)
-			}
-			for _, bin := range q.ProbabilityBins {
-				if bin.Seats <= 0 {
-					continue
-				}
-				binKey := add(key, metricLabel{"bin", fmt.Sprintf("%.1f", float64(bin.Bin)/10)})
-				put("value_probability_seats", binKey, float64(bin.Seats))
-				put("value_probability_mean", binKey, bin.ProbabilitySum/float64(bin.Seats))
-				put("value_probability_win_rate", binKey, float64(bin.Wins)/float64(bin.Seats))
-			}
-		}
 		for _, g := range s.Actions {
-			if g.Decisions == 0 || s.Head == "value" {
+			if g.Decisions == 0 {
 				continue
 			}
 			group := add(key, metricLabel{"format", g.Format}, metricLabel{"street", g.Street}, metricLabel{"source", g.Source})

@@ -4,7 +4,6 @@ import "pokerlab/internal/wire"
 
 const ObservationVersion = "obs-v1:grid-v1"
 const ExactClockObservationVersion = "obs-v2:grid-v1"
-const BoundaryVersion = "boundary-v1"
 
 func (r Rules) ObservationSchema() string {
 	if r.ExactBlindClock {
@@ -54,16 +53,6 @@ func (s State) ObservationWithClock(exact bool) *wire.Observation {
 }
 
 func (s State) RelativeSeat(seat int) int32 { return int32((seat - s.Actor + Seats) % Seats) }
-
-// Boundary represents the first decision of a fresh hand from the next
-// actor's public perspective. Neither hole cards (even that actor's) nor
-// future board cards are exposed. The output seat order uses RelativeSeat.
-func (s State) Boundary() (*wire.Observation, bool) {
-	if !s.isFreshDecision() {
-		return nil, false
-	}
-	return &wire.Observation{Cards: make([]uint32, 7), Globals: append(s.publicGlobals(), 0, 0, 0, 0)}, true
-}
 
 func (s State) isFreshDecision() bool {
 	return !s.Terminal() && s.Street == 0 && len(s.history) == 0 && s.Clock == s.HandStart

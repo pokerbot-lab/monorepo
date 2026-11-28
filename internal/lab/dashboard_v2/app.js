@@ -8,7 +8,7 @@ const actionNames = ["Fold", "Check", "Call", "Min-raise", "Half-pot", "Pot", "A
 const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
   "cohort-matched-regret": "Траверс A/B/C", "cohort-chip-regret": "Траверс Chip EV",
-  "value-validation": "Валидация Value", "monitor-holdout": "Контрольная выборка",
+  "monitor-holdout": "Контрольная выборка",
   "matched-arena": "Независимая арена",
 };
 const metrics = {
@@ -79,6 +79,7 @@ function select(label, key, options) {
     s.append(o);
   }
   s.value = options.some(([x]) => x === prefs[key]) ? prefs[key] : options[0][0];
+  prefs[key] = s.value;
   s.addEventListener("change", () => {
     prefs[key] = s.value;
     try { localStorage.setItem(prefsKey, JSON.stringify(prefs)); } catch { /* storage optional */ }
@@ -99,7 +100,7 @@ function installFilters() {
   controls.dataset.key = key;
   controls.replaceChildren(
     select("Линия", "line", [["all", "Все"], ...lines.map(x => [x, x])]),
-    select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"], ["value", "Value"]]),
+    select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"]]),
   );
   if (active === "actions") controls.append(
     select("Формат", "format", [["all", "Все"], ["3max", "3‑Max"], ["hu", "HU"]]),
@@ -166,14 +167,14 @@ const selected = () => measures.filter(s => s.head === prefs.head && (prefs.line
 function training() {
   const data = selected();
   const rows = data.map(x => {
-    const q = x.accuracy, v = x.value?.overall;
-    const acc = q?.eligible ? q.correct / q.eligible : v?.winner_top1;
+    const q = x.accuracy;
+    const acc = q?.eligible ? q.correct / q.eligible : undefined;
     return [
       x.line, `G${x.iteration}`, x.steps ? `${int(x.step)} / ${int(x.steps)}` : "—", num(x.loss, 5),
       x.validation_iteration ? `G${x.validation_iteration}` : "—",
-      q?.metric ? metrics[q.metric] : v ? "Победитель top‑1" : "—",
-      pct(acc), int(q?.eligible ?? v?.boundaries),
-      q?.loss_metric ? `${metrics[q.loss_metric]} · ${num(q.validation_loss, 5)}` : v ? `NLL · ${num(v.log_loss, 5)}` : "—",
+      q?.metric ? metrics[q.metric] : "—",
+      pct(acc), int(q?.eligible),
+      q?.loss_metric ? `${metrics[q.loss_metric]} · ${num(q.validation_loss, 5)}` : "—",
       int(x.rows), mib(x.peak_allocated_bytes),
     ];
   });
@@ -183,23 +184,6 @@ function training() {
 
 function actions() {
   const data = selected();
-  if (prefs.head === "value") {
-    const rows = [];
-    for (const m of data) {
-      const q = ({ "all": m.value?.overall, "hu": m.value?.heads_up, "3max": m.value?.three_max })[prefs.format];
-      if (q) rows.push([m.line, `G${m.validation_iteration}`, int(q.boundaries), num(q.value_brier, 4), num(q.chip_share_brier, 4), pct(q.winner_top1)]);
-    }
-    const bins = data.flatMap(m => {
-      const q = ({ "all": m.value?.overall, "hu": m.value?.heads_up, "3max": m.value?.three_max })[prefs.format];
-      return (q?.probability_bins || []).filter(b => b.seats > 0).map(b =>
-        [m.line, `${b.bin * 10}–${(b.bin + 1) * 10}%`, int(b.seats), pct(b.probability_sum / b.seats), pct(b.wins / b.seats)]);
-    });
-    content.replaceChildren(section("Value · вероятность первого места",
-      note("Сеть не выбирает действия. Ниже — прогноз против фактического исхода, только по живым местам."),
-      rows.length ? table(["Линия", "Поколение", "Границ", "Brier Value", "Brier долей фишек", "Winner top‑1"], rows) : note("Валидации Value пока нет."),
-      bins.length ? table(["Линия", "Корзина", "Мест", "Средний прогноз", "Фактические победы"], bins) : note("Корзины прогноза не записаны в этом снимке.")));
-    return;
-  }
   const totals = actionNames.map(() => 0), opportunities = actionNames.map(() => 0);
   let n = 0;
   const rows = [];
@@ -264,7 +248,7 @@ function traversal() {
     (m.dataset_stages || []).map(x => {
       const h = x.regret_hand_bands, q = x.matched_hand_regret;
       return [m.lineage, x.kind, int(x.roots), int(h?.reached?.reduce((a, b) => a + b, 0)),
-        int(x.examples), int(q?.chip_leaves), int(q?.rollout_leaves), int(q?.value_leaves), int(q?.exact_leaves),
+        int(x.examples), int(q?.chip_leaves),
         int(q?.aborted_roots ?? x.hand_chip_regret?.aborted_roots),
         num(x.inference?.query_weighted_median_batch_size ?? x.inference?.mean_batch_size, 1)];
     }));
@@ -273,7 +257,7 @@ function traversal() {
   counters.append(traversalCounters(latest));
   content.replaceChildren(section("Траверс · текущая фаза", counters), section(g ? `Данные поколения G${g.iteration}` : "Поколения", generationsPicker(),
     g ? note(g.population?.joint_regret_seconds ? `Общий сбор regret: ${num(g.population.joint_regret_seconds, 2)} с` : "Отдельные фазы сборки") : note("Нет закоммиченных поколений."),
-    items.length ? table(["Линия", "Фаза", "Корни", "Достигли", "Строки", "Chip", "Rollout", "Value", "Точные 0/1", "Отмены", "Батч"], items) : note("Отдельных квитанций пока нет.")));
+    items.length ? table(["Линия", "Фаза", "Корни", "Достигли", "Строки", "Chip EV листья", "Отмены", "Батч"], items) : note("Отдельных квитанций пока нет.")));
 }
 
 function arena() {
@@ -288,19 +272,14 @@ function arena() {
     return [line, s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, num(s.delta_pct_points, 2),
       ci ? `${num(ci[0], 2)} … ${num(ci[1], 2)}` : "—"];
   });
-  const matched = ["chip", "rollout", "value"].includes(latest.arm);
+  const matched = latest.arm === "chip";
   const absolute = (measured?.lines || []).flatMap(line => line.lineups.map(s =>
     [line.lineage, s.lineup, int(measured.seed_blocks), `${num(s.win_pct, 2)}%`,
       (s.win_pct_ci95 || []).map(x => num(x, 2)).join(" … ")]));
-  const paired = (measured?.paired_by_mode || []).map(s => [
-    s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, `${num(s.base_win_pct, 2)}%`,
-    num(s.delta_pct_points, 2), (s.delta_pct_points_ci95 || []).map(x => num(x, 2)).join(" … "),
-  ]);
   const n = latest.committed;
   const recent = count => n ? `G${Math.max(1, n - count + 1)}–G${n}` : "—";
   content.replaceChildren(section(g ? `Арена G${g.iteration}` : "Арена", generationsPicker(),
-    paired.length ? table(["Формат", "Seed-блоков", "Первые места B", `База G${measured.baseline_generation}`, "Δ п.п.", "Парный 95% ДИ"], paired)
-      : absolute.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
+    absolute.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
       : data.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "Δ п.п.", "95% ДИ"], data)
       : note("Арена для этого поколения не записана. Loss и accuracy не заменяют турнирный результат.")),
     section("Политика хранения", cards([

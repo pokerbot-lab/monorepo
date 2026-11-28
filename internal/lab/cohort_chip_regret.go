@@ -35,16 +35,8 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 		plan.exactBlindClock = r.rules.ExactBlindClock
 		plan.wideRegretHands, plan.handChipRegret, plan.lateRegretCoverage = true, o.HandChipRegret, o.PopulationLateCoverage
 		plan.matchedHandLeaf = o.MatchedHandLeaf
-		if o.MatchedHandLeaf != "" && o.hasCohortParent(it) {
-			plan.matchedWarmStart = it == 1
+		if o.MatchedHandLeaf != "" && it > 1 {
 			plan.matchedRoster, plan.matchedHeroPolicy = roster, parent.Policy.GetModel()
-			if o.MatchedHandLeaf == cfr.MatchedValue {
-				plan.matchedValue = memberValue(parent)
-				profile, err := o.cohortValueProfile(r.rules, plan.matchedHeroPolicy, roster)
-				if err != nil || plan.matchedValue.GetProfileId() != profile {
-					return fmt.Errorf("line %d: previous Value model does not match the frozen rollout roster", i)
-				}
-			}
 		}
 		plans[i] = plan
 	}
@@ -146,9 +138,8 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 		replay := append(slices.Clone(parents[i].Replay), PopulationReplay{it, s.Examples, paths})
 		m.Replay = replay[max(0, len(replay)-terminalReplayWindow):]
 		if s.MatchedHand != nil {
-			log.Printf("%s matched %s: %d leaves, %d rollouts (%d nodes), %d Value calls, %d rows, %d depth aborts",
-				m.ID, s.MatchedHand.Leaf, s.MatchedHand.Settled, s.MatchedHand.Rollouts, s.MatchedHand.TailNodes,
-				s.MatchedHand.Values, s.Examples, s.MatchedHand.Aborted)
+			log.Printf("%s Chip EV: %d leaves, %d rows, %d depth aborts",
+				m.ID, s.MatchedHand.Settled, s.Examples, s.MatchedHand.Aborted)
 		} else {
 			log.Printf("%s settled hand regret: %d/%d reached, %d leaves, %d examples, %d depth aborts", m.ID,
 				s.RegretHands.Reached[0]+s.RegretHands.Reached[1]+s.RegretHands.Reached[2], s.Roots,

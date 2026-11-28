@@ -183,11 +183,15 @@ func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, 
 	if err := json.Unmarshal(source.Rules, &setup.rules); err != nil {
 		return setup, err
 	}
-	if !setup.options.PopulationFixedLines || setup.options.ArtifactBucket == "" || source.Version != recoveryVersionFor(setup.options) {
+	o := setup.options
+	setup.archivedChip = o.MatchedHandLeaf == cfr.MatchedChip && source.Version == storedRecoveryVersion(o, true)
+	if !o.PopulationFixedLines || o.ArtifactBucket == "" ||
+		o.MatchedHandLeaf != "" && o.MatchedHandLeaf != cfr.MatchedChip ||
+		source.Version != recoveryVersionFor(o) && !setup.archivedChip {
 		return setup, fmt.Errorf("source is not a durable fixed cohort")
 	}
-	if err := setup.options.validatePinnedWarmStart(); err != nil {
-		return setup, err
+	if o.MatchedHandLeaf == cfr.MatchedChip && !setup.archivedChip && o.Continuation != cfr.MatchedChip {
+		return setup, fmt.Errorf("invalid two-head Chip EV recipe")
 	}
 	if setup.rules.ExactBlindClock != setup.options.ExactBlindClock {
 		return setup, fmt.Errorf("source clock schema does not match the run options")

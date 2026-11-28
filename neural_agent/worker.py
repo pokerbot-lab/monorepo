@@ -23,11 +23,7 @@ from .network import (
     EXACT_CLOCK_SCHEMA,
     PokerNetwork,
     SCHEMA,
-    VALUE_SCHEMA,
-    ValueNetwork,
-    batch_boundaries,
     batch_observations,
-    boundary_mask,
 )
 from .optimizer import OptimizerState, checkpoint_file
 from .proto import lab_pb2 as pb
@@ -119,12 +115,12 @@ class OpeningReplay:
 
 
 def checkpoint_schema(message):
+    if message.head not in ("advantage", "policy"):
+        raise ValueError(f"unsupported network head: {message.head}")
+    if message.profile_id:
+        raise ValueError("action heads cannot have a continuation profile")
     if message.stable_advantage_inference and message.head != "advantage":
         raise ValueError("stable Advantage inference requires an Advantage head")
-    if message.head == "value":
-        if message.exact_blind_clock:
-            raise ValueError("Value requires the unchanged public boundary schema")
-        return VALUE_SCHEMA
     return EXACT_CLOCK_SCHEMA if message.exact_blind_clock else SCHEMA
 
 
@@ -147,6 +143,7 @@ class Worker:
         self.artifacts = cache
 
     def read_checkpoint(self, model, remote, cancel):
+        schema = checkpoint_schema(model)
         ensure_active(cancel)
         if remote is not None:
             if remote.sha256 != model.id:
@@ -159,14 +156,11 @@ class Worker:
                 raise ValueError(f"checkpoint digest mismatch: {path.name}")
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         ensure_active(cancel)
-        is_value = model.head == "value"
-        schema = checkpoint_schema(model)
         if (
             checkpoint["schema"] != schema
             or checkpoint["head"] != model.head
             or checkpoint.get("profile_id", "") != model.profile_id
             or checkpoint.get("stable_advantage_inference", False) != model.stable_advantage_inference
-            or (is_value and not model.profile_id)
         ):
             raise ValueError(f"checkpoint schema or head mismatch: {model.id[:12]}")
         return checkpoint
@@ -180,8 +174,7 @@ class Worker:
         checkpoint = self.read_checkpoint(model, remote, cancel)
         if len(self.models) == self.resident:
             self.models.popitem(last=False)
-        cls = ValueNetwork if model.head == "value" else PokerNetwork
-        net = cls(checkpoint["width"], checkpoint["blocks"])
+        net = PokerNetwork(checkpoint["width"], checkpoint["blocks"])
         net.load_state_dict(checkpoint["weights"])
         net.to(self.device).eval()
         if model.stable_advantage_inference:
@@ -223,7 +216,7 @@ class Worker:
                 or parent.exact_blind_clock != job.exact_blind_clock
                 or parent.stable_advantage_inference != job.stable_advantage_inference
                 or not re.fullmatch(r"[a-f0-9]{64}", parent.id)
-                or bool(parent.profile_id) != (job.head == "value")
+                or parent.profile_id
                 or has_link != bool(remote and not job.resume_step)):
             raise ValueError("invalid same-lineage initialization")
         if job.resume_step:
@@ -232,8 +225,6 @@ class Worker:
         ckpt = self.read_checkpoint(parent, job.lineage_parent_link if remote else None, cancel)
         if (ckpt["width"], ckpt["blocks"]) != (job.width, job.blocks):
             raise ValueError("lineage parent architecture differs from training")
-        # A new Value profile is fitted to the new frozen table. Its
-        # previous weights may initialize it but never label a rollout.
         return ckpt["weights"]
 
     @torch.inference_mode()
@@ -243,13 +234,7 @@ class Worker:
         remote = data.checkpoint if data.HasField("checkpoint") else None
         net = self.load(data.model, remote, cancel)
         ensure_active(cancel)
-        if data.model.head == "value":
-            g = batch_boundaries(data.observations, self.device)
-            # Match the six-float transport. Only the first three logits
-            # represent players; Go masks eliminated seats and normalizes.
-            logits = torch.nn.functional.pad(net(g), (0, 3))
-        else:
-            logits = net(*batch_observations(data.observations, self.device, data.model.exact_blind_clock))
+        logits = net(*batch_observations(data.observations, self.device, data.model.exact_blind_clock))
         result = logits.float().cpu().tolist()
         ensure_active(cancel)
         return pb.Predictions(rows=[pb.Prediction(values=row) for row in result])
@@ -271,12 +256,7 @@ class Worker:
 
     def train(self, job, send_progress, cancel=None, send_checkpoint=None):
         ensure_active(cancel)
-        if job.head not in ("advantage", "policy", "value"):
-            raise ValueError(f"unsupported backpropagation head: {job.head}")
         schema = checkpoint_schema(job)
-        is_value = job.head == "value"
-        if is_value != bool(job.profile_id):
-            raise ValueError("Value training requires the frozen profile ID")
         if min(job.steps, job.batch_size, job.reservoir_size) <= 0:
             raise ValueError("training budget must be positive")
         policy_lr = job.policy_learning_rate
@@ -324,8 +304,7 @@ class Worker:
         batch_size = min(job.batch_size, len(rows))
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
-        cls = ValueNetwork if is_value else PokerNetwork
-        net = cls(job.width, job.blocks).to(self.device)
+        net = PokerNetwork(job.width, job.blocks).to(self.device)
         if job.HasField("policy_init"):
             initial = self.policy_weights(job, remote, cancel)
             if initial is not None:
@@ -367,17 +346,9 @@ class Worker:
             obs, targets, iterations = zip(*records)
             target = torch.tensor(targets, device=self.device, dtype=torch.float32)
             weight = torch.tensor(iterations, device=self.device, dtype=torch.float32)
-            if is_value:
-                g = batch_boundaries(obs, self.device)
-                pred = net(g).float()
-                legal = boundary_mask(g)
-                target = target[:, :3]
-                if not ((target.sum(dim=1) == 1).all() and (target.masked_select(~legal) == 0).all()):
-                    raise ValueError("invalid Value winner label")
-            else:
-                x = batch_observations(obs, self.device, job.exact_blind_clock)
-                legal = x[-1]
-                pred = net(*x).float()
+            x = batch_observations(obs, self.device, job.exact_blind_clock)
+            legal = x[-1]
+            pred = net(*x).float()
             if job.head == "advantage":
                 errors = ((pred - target).square() * legal).sum(dim=1) / legal.sum(dim=1)
             else:

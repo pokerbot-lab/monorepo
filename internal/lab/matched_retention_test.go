@@ -3,7 +3,6 @@ package lab
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -25,8 +24,6 @@ func TestMatchedRetentionAndTeacherWindows(t *testing.T) {
 			p.Candidates = append(p.Candidates, &PopulationCandidate{Member: &PopulationMember{
 				ID: id, Advantage: head("advantage"), Policy: head("policy"),
 				Strategy: []string{fmt.Sprintf("%s-strategy-%04d-00000-a0001.parquet", id, g)},
-				Value: &ValueReport{Checkpoint: head("value"),
-					Shards: []string{fmt.Sprintf("%s-value-%04d-00000-a0001.parquet", id, g)}},
 			}})
 		}
 		history = append(history, Generation{Iteration: g, Population: p})
@@ -40,12 +37,12 @@ func TestMatchedRetentionAndTeacherWindows(t *testing.T) {
 				got++
 			}
 		}
-		if got != max(0, g-3)*15 || len(retired) != got+10*g {
+		if got != max(0, g-3)*10 || len(retired) != got+5*g {
 			t.Fatalf("G%d: retired %d weights, %d total payloads", g, got, len(retired))
 		}
 	}
 	lastMember := history[last-1].Population.Candidates[0].Member
-	o := Options{MatchedHandLeaf: cfr.MatchedValue, PopulationAveragePolicy: true}
+	o := Options{MatchedHandLeaf: cfr.MatchedChip, PopulationAveragePolicy: true}
 	teachers := o.cohortTeachers(history[:last-1], 0, lastMember.Advantage.Model)
 	if len(teachers) != 3 {
 		t.Fatalf("used %d teachers", len(teachers))
@@ -63,21 +60,22 @@ func TestMatchedRetentionAndTeacherWindows(t *testing.T) {
 }
 
 func TestMatchedProductionDefaultsAndDistinctRecoveryModes(t *testing.T) {
-	o := Options{MatchedHandLeaf: cfr.MatchedChip, ArtifactBucket: "fixture", TrainBatch: 64, DatasetMiB: 2048}
-	o.ApplyNewFixedCohortDefaults(nil)
+	o := Options{ArtifactBucket: "fixture", TrainBatch: 64, DatasetMiB: 2048}
+	o.ApplyChipEVDefaults(nil)
 	if err := o.validateMatchedHand(); err != nil || !o.MatchedWarmup || o.Iterations != 8 ||
-		o.Roots != 2048 || o.StrategyRoots != 8192 || o.Width != 256 || o.Blocks != 5 || o.ValueWidth != 448 ||
-		o.ValueBlocks != 5 || o.Steps != 12288 || o.PopulationValueSteps != 2048 {
+		o.MatchedHandLeaf != cfr.MatchedChip || o.Roots != 2048 || o.StrategyRoots != 8192 ||
+		o.Width != 256 || o.Blocks != 5 || o.Steps != 12288 {
 		t.Fatalf("unexpected production defaults: %+v / %v", o, err)
 	}
-	var versions []string
-	for _, leaf := range []string{cfr.MatchedChip, cfr.MatchedRollout, cfr.MatchedValue} {
-		o.MatchedHandLeaf = leaf
-		version := recoveryVersionFor(o)
-		if slices.Contains(versions, version) || version == recoveryVersionFor(Options{}) {
-			t.Fatalf("matched leaf recovery version is not isolated: %q", version)
+	if recoveryVersionFor(o) == storedRecoveryVersion(o, true) {
+		t.Fatal("the archived three-head run must not be resumable")
+	}
+	for _, leaf := range []string{"rollout", "value"} {
+		removed := o
+		removed.MatchedHandLeaf = leaf
+		if removed.validateMatchedHand() == nil {
+			t.Fatalf("accepted deleted mode %q", leaf)
 		}
-		versions = append(versions, version)
 	}
 	o.PopulationLateCoverage = true
 	if o.validateMatchedHand() == nil {

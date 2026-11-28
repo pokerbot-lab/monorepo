@@ -19,13 +19,12 @@ import (
 const populationCrossplayName = "population fixed cross-play 3-max"
 
 type PopulationArchiveEntry struct {
-	ID          string      `json:"id"`
-	Generation  int         `json:"generation"`
-	Policy      *wire.Model `json:"policy"`
-	Advantage   *wire.Model `json:"advantage"`
-	ShadowValue *wire.Model `json:"shadow_value,omitempty"`
-	Worst       float64     `json:"worst_anchor_win_pct"`
-	Mean        float64     `json:"mean_anchor_win_pct"`
+	ID         string      `json:"id"`
+	Generation int         `json:"generation"`
+	Policy     *wire.Model `json:"policy"`
+	Advantage  *wire.Model `json:"advantage"`
+	Worst      float64     `json:"worst_anchor_win_pct"`
+	Mean       float64     `json:"mean_anchor_win_pct"`
 }
 
 // The archive is a deterministic index of SHA-pinned artifacts, not a
@@ -42,9 +41,6 @@ func advancePopulationArchive(previous []PopulationArchiveEntry, generation int,
 			return
 		}
 		e := PopulationArchiveEntry{ID: m.ID, Generation: generation, Policy: m.Policy.Model, Advantage: m.Advantage.Model, Worst: 100}
-		if m.Value != nil {
-			e.ShadowValue = m.Value.Checkpoint.Model
-		}
 		for _, s := range scores[:anchors] {
 			e.Worst = min(e.Worst, s.WinPct)
 			e.Mean += s.WinPct / float64(anchors)
@@ -360,5 +356,5 @@ func (r *run) populationBreed(ctx context.Context, it, slot int, kind string, pa
 	if err := r.populationAdvantage(ctx, it, slot, m); err != nil {
 		return out, err
 	}
-	return out, r.populationShadowValue(ctx, it, slot, m, roster)
+	return out, nil
 }

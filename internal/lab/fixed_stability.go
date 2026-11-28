@@ -140,7 +140,7 @@ func AuditCohortStability(ctx context.Context, o CohortStabilityOptions) (Cohort
 	for _, g := range source.Status.History {
 		for _, c := range g.Population.Candidates {
 			m := c.Member
-			committed = append(committed, m.Policy.Model, m.Advantage.Model, memberValue(m))
+			committed = append(committed, m.Policy.Model, m.Advantage.Model)
 		}
 	}
 	if err := cfr.Parallel(ctx, len(committed), min(8, o.Workers), func(ctx context.Context, i int) error {

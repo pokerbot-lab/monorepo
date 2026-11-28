@@ -210,12 +210,8 @@ func (r *run) monitorAdvantageAccuracy(ctx context.Context, it, slot int, member
 	}
 	p := r.populationPlan(it, slot, 9813, populationTrainingModel(parent), roster, nil)
 	p.exactBlindClock, p.wideRegretHands, p.matchedHandLeaf = r.rules.ExactBlindClock, true, r.options.MatchedHandLeaf
-	if r.options.hasCohortParent(it) {
-		p.matchedWarmStart = it == 1
+	if it > 1 {
 		p.matchedRoster, p.matchedHeroPolicy = roster, parent.Policy.GetModel()
-		if p.matchedHandLeaf == cfr.MatchedValue {
-			p.matchedValue = memberValue(parent)
-		}
 	}
 	j, models := p.job("monitor-regret", "regret", raw, it, 0, r.options.MonitorSampleRoots)
 	var samples []cfr.Example

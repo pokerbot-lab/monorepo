@@ -77,7 +77,7 @@ func ForkRun(ctx context.Context, requested ForkOptions) (ForkResult, error) {
 	o := &branch.options
 	if source.State != "complete" || source.Iteration != o.Iterations ||
 		source.Version != recoveryVersionFor(*o) || o.ArtifactBucket != objectstore.Bucket() ||
-		o.valueEnabled() || o.PopulationSize != 0 {
+		o.PopulationSize != 0 {
 		return result, fmt.Errorf("fork requires a compatible complete MinIO rollout run")
 	}
 	through, err := forkTrainingPlan(o, requested)
@@ -232,7 +232,7 @@ func rewriteFrozenPrefix(history [][]byte, known map[string]ledger.Artifact, nam
 		if err := json.Unmarshal(record, &g); err != nil {
 			return nil, nil, err
 		}
-		if g.Iteration != i+1 || g.Value != nil || len(g.RegretShards) == 0 || len(g.StrategyShards) == 0 {
+		if g.Iteration != i+1 || len(g.RegretShards) == 0 || len(g.StrategyShards) == 0 {
 			return nil, nil, fmt.Errorf("invalid frozen rollout generation %d", i+1)
 		}
 		models := []*wire.Model{g.Advantage.GetModel(), g.Policy.GetModel()}

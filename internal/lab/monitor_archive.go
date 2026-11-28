@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"pokerlab/internal/cfr"
@@ -41,6 +42,9 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 	}
 	if archive.Status.Run == "" {
 		return fmt.Errorf("manifest does not describe a run")
+	}
+	if leaf := archive.Options.MatchedHandLeaf; leaf != "" && leaf != cfr.MatchedChip {
+		return fmt.Errorf("archive uses a retired training recipe")
 	}
 	if o.SampleRoots > 0 {
 		h := archive.Status.History
@@ -87,25 +91,45 @@ func archiveMonitor(archive manifest) *Monitor {
 	}
 	m.stopped = m.view.StartedAt.Add(time.Duration(s.Elapsed * float64(time.Second)))
 	for _, g := range generations {
+		if p := g.Population; p != nil {
+			copyReport := *p
+			copyReport.Candidates = slices.Clone(p.Candidates)
+			for i, c := range p.Candidates {
+				if c != nil && c.Member != nil && slices.ContainsFunc(c.Member.Stages, archivedStage) {
+					candidate, member := *c, *c.Member
+					member.Stages = slices.DeleteFunc(slices.Clone(member.Stages), archivedStage)
+					candidate.Member = &member
+					copyReport.Candidates[i] = &candidate
+				}
+			}
+			g.Population = &copyReport
+		}
 		m.Add(g)
 	}
 	for _, loss := range losses {
 		if !validLoss(loss.Loss) {
 			continue
 		}
-		m.lossSeq++
-		loss.Sequence, loss.Line = m.lossSeq, fitLine(loss.Head)
 		if loss.Network == "" {
-			for _, h := range []string{"advantage", "policy", "value"} {
+			for _, h := range []string{"advantage", "policy"} {
 				if len(loss.Head) >= len(h) && loss.Head[len(loss.Head)-len(h):] == h {
 					loss.Network = h
 					break
 				}
 			}
 		}
+		if loss.Network != "advantage" && loss.Network != "policy" {
+			continue
+		}
+		m.lossSeq++
+		loss.Sequence, loss.Line = m.lossSeq, fitLine(loss.Head)
 		m.view.Losses = append(m.view.Losses, loss)
 	}
 	return m
+}
+
+func archivedStage(s DatasetStage) bool {
+	return s.Kind != "regret" && s.Kind != "strategy"
 }
 
 func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonitorOptions) (Generation, error) {
@@ -122,8 +146,8 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 	p.Monitoring = nil
 	p.Candidates = make([]*PopulationCandidate, len(g.Population.Candidates))
 	for i, c := range g.Population.Candidates {
-		candidate, member, value := *c, *c.Member, *c.Member.Value
-		member.Value, candidate.Member = &value, &member
+		candidate, member := *c, *c.Member
+		candidate.Member = &member
 		p.Candidates[i] = &candidate
 	}
 	g.Population = &p
@@ -131,7 +155,7 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 	for _, previous := range h[max(0, len(h)-3):] {
 		for _, c := range previous.Population.Candidates {
 			m := c.Member
-			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel(), memberValue(m))
+			models = append(models, m.Policy.GetModel(), m.Advantage.GetModel())
 		}
 	}
 	err = cfr.Parallel(ctx, len(models), 4, func(ctx context.Context, i int) error {
@@ -141,19 +165,7 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 		return Generation{}, err
 	}
 	hub := neural.NewHub()
-	var warm *matchedWarmSource
-	if it == 1 {
-		warm, err = openMatchedWarm(ctx, setup.options)
-		if err != nil {
-			return Generation{}, err
-		}
-	}
-	hub.SetCheckpointSource(func(ctx context.Context, ref string) (*wire.ArtifactLink, error) {
-		if warm != nil && warm.refs[ref] {
-			return warm.objects.Download(ctx, ref)
-		}
-		return setup.objects.Download(ctx, ref)
-	})
+	hub.SetCheckpointSource(setup.objects.Download)
 	device, stop, err := startAuditWorker(ctx, hub, o.Python, o.Device, 12)
 	if err != nil {
 		return Generation{}, err
@@ -164,34 +176,13 @@ func probeArchivedCohort(ctx context.Context, id string, it int, o ArchiveMonito
 	defer b.Close()
 	opt := setup.options
 	opt.MonitorSampleRoots = o.SampleRoots
-	opt.ValueValidationRoots = max(16, o.SampleRoots)
 	r := run{options: opt, rules: setup.rules, history: h[:len(h)-1], batcher: b, monitor: NewMonitor(id, it, b)}
-	parents := opt.cohortFounders()
+	parents := fixedFounders(opt.PopulationSize)
 	if len(h) > 1 {
 		for i, c := range h[len(h)-2].Population.Candidates {
 			parents[i] = c.Member
 		}
 	}
 	r.collectModelObservations(ctx, it, &p, parents, populationPolicies(parents))
-	current := make([]*PopulationMember, len(p.Candidates))
-	for i, c := range p.Candidates {
-		current[i] = c.Member
-	}
-	roster := populationPolicies(current)
-	for i, member := range current {
-		model, err := cfr.BindBoundaryModel(b, memberValue(member), member.Value.ProfileID)
-		if err != nil {
-			return Generation{}, err
-		}
-		q, err := r.validateValueTables(ctx, it, func(n int) (uint64, cfr.Table) {
-			root, _ := populationRoot(opt.Seed, 9815, it, i, n, member.Policy.GetModel(), roster)
-			return root.seed, r.monitorTable(root.table)
-		}, model)
-		if err != nil {
-			log.Printf("archive G%d %s Value: %v", it, member.Lineage, err)
-		} else {
-			member.Value.Validation = q
-		}
-	}
 	return g, nil
 }

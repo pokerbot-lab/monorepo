@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from .network import PokerNetwork, ValueNetwork, batch_boundaries, batch_observations, boundary_mask
+from .network import PokerNetwork, batch_observations
 from .proto.lab_pb2 import Observation
 
 
@@ -73,20 +73,6 @@ class NetworkTest(unittest.TestCase):
             only = model(*batch_observations([row], dev))[0]
             mixed = model(*batch_observations([row, second.SerializeToString()], dev))[0]
         torch.testing.assert_close(only, mixed, atol=5e-6, rtol=5e-6)
-
-    def test_boundary_model_starts_from_masked_chip_share(self):
-        g = [0] * 32
-        g[1], g[7], g[15] = 2, 20, 1500
-        g[16:24] = [990, 10, 10, 3, 480, 20, 20, 3]
-        obs = Observation(cards=[0] * 7, globals=g)
-        data = batch_boundaries([obs.SerializeToString()], "cpu")
-        logits = ValueNetwork(32, 1)(data)
-        p = logits.masked_fill(~boundary_mask(data), -1e9).softmax(dim=1)
-        torch.testing.assert_close(p, torch.tensor([[2 / 3, 1 / 3, 0]]))
-        obs.cards[0] = 1
-        with self.assertRaisesRegex(ValueError, "public fresh-hand boundary"):
-            batch_boundaries([obs.SerializeToString()], "cpu")
-
 
 if __name__ == "__main__":
     unittest.main()

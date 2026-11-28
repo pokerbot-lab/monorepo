@@ -23,7 +23,6 @@ const (
 
 // Cards use 1..52, with 0 reserved for padding. Global and history fields
 // follow the versioned layout in internal/poker/observation.go.
-// A public Value boundary uses zero cards, no history, and legal=0.
 type Observation struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Cards           []uint32               `protobuf:"varint,1,rep,packed,name=cards,proto3" json:"cards,omitempty"`
@@ -105,8 +104,8 @@ type Model struct {
 	Id                       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // SHA-256 of the immutable weights file.
 	Head                     string                 `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
 	Path                     string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                                                                            // Local path or stable s3:// artifact reference.
-	ProfileId                string                 `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`                                                 // Frozen self-play teacher, for Value only.
-	ExactBlindClock          bool                   `protobuf:"varint,5,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // obs-v2 checkpoint, never set on Value.
+	ProfileId                string                 `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`                                                 // Legacy metadata, empty for new heads.
+	ExactBlindClock          bool                   `protobuf:"varint,5,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // obs-v2 checkpoint.
 	StableAdvantageInference bool                   `protobuf:"varint,6,opt,name=stable_advantage_inference,json=stableAdvantageInference,proto3" json:"stable_advantage_inference,omitempty"` // Use the training encoder path; Advantage only.
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
@@ -1523,7 +1522,6 @@ type TraverseJob struct {
 	Models               []*Model               `protobuf:"bytes,5,rep,name=models,proto3" json:"models,omitempty"` // Paths are omitted.
 	Roots                []*TraverseRoot        `protobuf:"bytes,6,rep,name=roots,proto3" json:"roots,omitempty"`
 	Teachers             []*TraverseTeacher     `protobuf:"bytes,7,rep,name=teachers,proto3" json:"teachers,omitempty"`
-	ValueModelId         string                 `protobuf:"bytes,8,opt,name=value_model_id,json=valueModelId,proto3" json:"value_model_id,omitempty"`
 	StrategyLabelModelId string                 `protobuf:"bytes,9,opt,name=strategy_label_model_id,json=strategyLabelModelId,proto3" json:"strategy_label_model_id,omitempty"` // Focal Strategy labels only; does not drive actions.
 	WideRegretHands      bool                   `protobuf:"varint,10,opt,name=wide_regret_hands,json=wideRegretHands,proto3" json:"wide_regret_hands,omitempty"`                // Pre-sampled 1, 2–9, or 10+ target bands.
 	ExactBlindClock      bool                   `protobuf:"varint,11,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                // Requires a traverser that knows obs-v2.
@@ -1533,11 +1531,9 @@ type TraverseJob struct {
 	FullRegretMaxHands   int32                  `protobuf:"varint,15,opt,name=full_regret_max_hands,json=fullRegretMaxHands,proto3" json:"full_regret_max_hands,omitempty"`     // Both guards zero preserves the original serial experiment.
 	FullRegretMaxActions int32                  `protobuf:"varint,16,opt,name=full_regret_max_actions,json=fullRegretMaxActions,proto3" json:"full_regret_max_actions,omitempty"`
 	HandChipRegret       bool                   `protobuf:"varint,17,opt,name=hand_chip_regret,json=handChipRegret,proto3" json:"hand_chip_regret,omitempty"`               // Expand through settlement of one sampled hand; reward is final chip share.
-	MatchedHandLeaf      string                 `protobuf:"bytes,18,opt,name=matched_hand_leaf,json=matchedHandLeaf,proto3" json:"matched_hand_leaf,omitempty"`             // Empty = legacy; chip, rollout, or value.
+	MatchedHandLeaf      string                 `protobuf:"bytes,18,opt,name=matched_hand_leaf,json=matchedHandLeaf,proto3" json:"matched_hand_leaf,omitempty"`             // Empty for legacy bench jobs; chip for Chip EV.
 	MatchedPolicyRoster  []string               `protobuf:"bytes,19,rep,name=matched_policy_roster,json=matchedPolicyRoster,proto3" json:"matched_policy_roster,omitempty"` // Ordered frozen Policy IDs; empty in G1.
 	MatchedHeroPolicyId  string                 `protobuf:"bytes,20,opt,name=matched_hero_policy_id,json=matchedHeroPolicyId,proto3" json:"matched_hero_policy_id,omitempty"`
-	MatchedValueModelId  string                 `protobuf:"bytes,21,opt,name=matched_value_model_id,json=matchedValueModelId,proto3" json:"matched_value_model_id,omitempty"` // C only, starting in G2.
-	MatchedWarmStart     bool                   `protobuf:"varint,22,opt,name=matched_warm_start,json=matchedWarmStart,proto3" json:"matched_warm_start,omitempty"`           // G1 of a warm rollout fork, never a uniform founder.
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1619,13 +1615,6 @@ func (x *TraverseJob) GetTeachers() []*TraverseTeacher {
 		return x.Teachers
 	}
 	return nil
-}
-
-func (x *TraverseJob) GetValueModelId() string {
-	if x != nil {
-		return x.ValueModelId
-	}
-	return ""
 }
 
 func (x *TraverseJob) GetStrategyLabelModelId() string {
@@ -1710,20 +1699,6 @@ func (x *TraverseJob) GetMatchedHeroPolicyId() string {
 		return x.MatchedHeroPolicyId
 	}
 	return ""
-}
-
-func (x *TraverseJob) GetMatchedValueModelId() string {
-	if x != nil {
-		return x.MatchedValueModelId
-	}
-	return ""
-}
-
-func (x *TraverseJob) GetMatchedWarmStart() bool {
-	if x != nil {
-		return x.MatchedWarmStart
-	}
-	return false
 }
 
 type TraverseExample struct {
@@ -2127,10 +2102,6 @@ type MatchedHandCounts struct {
 	Leaf          string                 `protobuf:"bytes,1,opt,name=leaf,proto3" json:"leaf,omitempty"`
 	SettledLeaves uint64                 `protobuf:"varint,2,opt,name=settled_leaves,json=settledLeaves,proto3" json:"settled_leaves,omitempty"`
 	AbortedRoots  uint64                 `protobuf:"varint,3,opt,name=aborted_roots,json=abortedRoots,proto3" json:"aborted_roots,omitempty"`
-	RolloutLeaves uint64                 `protobuf:"varint,4,opt,name=rollout_leaves,json=rolloutLeaves,proto3" json:"rollout_leaves,omitempty"`
-	RolloutNodes  uint64                 `protobuf:"varint,5,opt,name=rollout_nodes,json=rolloutNodes,proto3" json:"rollout_nodes,omitempty"`
-	ValueLeaves   uint64                 `protobuf:"varint,6,opt,name=value_leaves,json=valueLeaves,proto3" json:"value_leaves,omitempty"`
-	ExactLeaves   uint64                 `protobuf:"varint,7,opt,name=exact_leaves,json=exactLeaves,proto3" json:"exact_leaves,omitempty"`
 	ChipLeaves    uint64                 `protobuf:"varint,8,opt,name=chip_leaves,json=chipLeaves,proto3" json:"chip_leaves,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2183,34 +2154,6 @@ func (x *MatchedHandCounts) GetSettledLeaves() uint64 {
 func (x *MatchedHandCounts) GetAbortedRoots() uint64 {
 	if x != nil {
 		return x.AbortedRoots
-	}
-	return 0
-}
-
-func (x *MatchedHandCounts) GetRolloutLeaves() uint64 {
-	if x != nil {
-		return x.RolloutLeaves
-	}
-	return 0
-}
-
-func (x *MatchedHandCounts) GetRolloutNodes() uint64 {
-	if x != nil {
-		return x.RolloutNodes
-	}
-	return 0
-}
-
-func (x *MatchedHandCounts) GetValueLeaves() uint64 {
-	if x != nil {
-		return x.ValueLeaves
-	}
-	return 0
-}
-
-func (x *MatchedHandCounts) GetExactLeaves() uint64 {
-	if x != nil {
-		return x.ExactLeaves
 	}
 	return 0
 }
@@ -2722,7 +2665,7 @@ const file_lab_proto_rawDesc = "" +
 	"\x12late_coverage_mode\x18\x05 \x01(\x05R\x10lateCoverageMode\"D\n" +
 	"\x0fTraverseTeacher\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x16\n" +
-	"\x06weight\x18\x02 \x01(\x05R\x06weight\"\xe2\a\n" +
+	"\x06weight\x18\x02 \x01(\x05R\x06weight\"\xeb\x06\n" +
 	"\vTraverseJob\x12\x14\n" +
 	"\x05shard\x18\x01 \x01(\tR\x05shard\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
@@ -2731,8 +2674,7 @@ const file_lab_proto_rawDesc = "" +
 	"rules_json\x18\x04 \x01(\fR\trulesJson\x12*\n" +
 	"\x06models\x18\x05 \x03(\v2\x12.pokerlab.v1.ModelR\x06models\x12/\n" +
 	"\x05roots\x18\x06 \x03(\v2\x19.pokerlab.v1.TraverseRootR\x05roots\x128\n" +
-	"\bteachers\x18\a \x03(\v2\x1c.pokerlab.v1.TraverseTeacherR\bteachers\x12$\n" +
-	"\x0evalue_model_id\x18\b \x01(\tR\fvalueModelId\x125\n" +
+	"\bteachers\x18\a \x03(\v2\x1c.pokerlab.v1.TraverseTeacherR\bteachers\x125\n" +
 	"\x17strategy_label_model_id\x18\t \x01(\tR\x14strategyLabelModelId\x12*\n" +
 	"\x11wide_regret_hands\x18\n" +
 	" \x01(\bR\x0fwideRegretHands\x12*\n" +
@@ -2745,9 +2687,7 @@ const file_lab_proto_rawDesc = "" +
 	"\x10hand_chip_regret\x18\x11 \x01(\bR\x0ehandChipRegret\x12*\n" +
 	"\x11matched_hand_leaf\x18\x12 \x01(\tR\x0fmatchedHandLeaf\x122\n" +
 	"\x15matched_policy_roster\x18\x13 \x03(\tR\x13matchedPolicyRoster\x123\n" +
-	"\x16matched_hero_policy_id\x18\x14 \x01(\tR\x13matchedHeroPolicyId\x123\n" +
-	"\x16matched_value_model_id\x18\x15 \x01(\tR\x13matchedValueModelId\x12,\n" +
-	"\x12matched_warm_start\x18\x16 \x01(\bR\x10matchedWarmStart\"i\n" +
+	"\x16matched_hero_policy_id\x18\x14 \x01(\tR\x13matchedHeroPolicyIdJ\x04\b\b\x10\tJ\x04\b\x15\x10\x16J\x04\b\x16\x10\x17\"i\n" +
 	"\x0fTraverseExample\x12 \n" +
 	"\vobservation\x18\x01 \x01(\fR\vobservation\x12\x16\n" +
 	"\x06target\x18\x02 \x03(\x02R\x06target\x12\x1c\n" +
@@ -2785,17 +2725,13 @@ const file_lab_proto_rawDesc = "" +
 	"fullRegret\x12>\n" +
 	"\vchip_regret\x18\r \x01(\v2\x1d.pokerlab.v1.ChipRegretCountsR\n" +
 	"chipRegret\x12A\n" +
-	"\fmatched_hand\x18\x0e \x01(\v2\x1e.pokerlab.v1.MatchedHandCountsR\vmatchedHand\"\xa6\x02\n" +
+	"\fmatched_hand\x18\x0e \x01(\v2\x1e.pokerlab.v1.MatchedHandCountsR\vmatchedHand\"\x9a\x01\n" +
 	"\x11MatchedHandCounts\x12\x12\n" +
 	"\x04leaf\x18\x01 \x01(\tR\x04leaf\x12%\n" +
 	"\x0esettled_leaves\x18\x02 \x01(\x04R\rsettledLeaves\x12#\n" +
-	"\raborted_roots\x18\x03 \x01(\x04R\fabortedRoots\x12%\n" +
-	"\x0erollout_leaves\x18\x04 \x01(\x04R\rrolloutLeaves\x12#\n" +
-	"\rrollout_nodes\x18\x05 \x01(\x04R\frolloutNodes\x12!\n" +
-	"\fvalue_leaves\x18\x06 \x01(\x04R\vvalueLeaves\x12!\n" +
-	"\fexact_leaves\x18\a \x01(\x04R\vexactLeaves\x12\x1f\n" +
+	"\raborted_roots\x18\x03 \x01(\x04R\fabortedRoots\x12\x1f\n" +
 	"\vchip_leaves\x18\b \x01(\x04R\n" +
-	"chipLeaves\"^\n" +
+	"chipLeavesJ\x04\b\x04\x10\b\"^\n" +
 	"\x10ChipRegretCounts\x12%\n" +
 	"\x0esettled_leaves\x18\x01 \x01(\x04R\rsettledLeaves\x12#\n" +
 	"\raborted_roots\x18\x02 \x01(\x04R\fabortedRoots\"o\n" +

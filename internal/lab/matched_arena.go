@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"reflect"
 
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
@@ -30,34 +29,28 @@ type matchedArenaSource struct {
 }
 
 type MatchedArenaReport struct {
-	Protocol           string             `json:"protocol"`
-	Iteration          int                `json:"iteration"`
-	Arm                string             `json:"arm"`
-	Rival              string             `json:"rival_sha256"`
-	Seed               uint64             `json:"seed"` // Actual seed after separating the generation.
-	Blocks             int                `json:"seed_blocks"`
-	Lines              []MatchedArenaLine `json:"lines"`
-	BaselineRun        string             `json:"baseline_run,omitempty"`
-	BaselineGeneration int                `json:"baseline_generation,omitempty"`
-	Paired             []cfr.Score        `json:"paired_by_mode,omitempty"`
+	Protocol  string             `json:"protocol"`
+	Iteration int                `json:"iteration"`
+	Arm       string             `json:"arm"`
+	Rival     string             `json:"rival_sha256"`
+	Seed      uint64             `json:"seed"` // Actual seed after separating the generation.
+	Blocks    int                `json:"seed_blocks"`
+	Lines     []MatchedArenaLine `json:"lines"`
 }
 
 type MatchedArenaLine struct {
-	Lineage        string               `json:"lineage"`
-	Policy         string               `json:"policy_sha256"`
-	BaselinePolicy string               `json:"baseline_policy_sha256,omitempty"`
-	Lineups        []MatchedArenaLineup `json:"lineups"`
+	Lineage string               `json:"lineage"`
+	Policy  string               `json:"policy_sha256"`
+	Lineups []MatchedArenaLineup `json:"lineups"`
 }
 
 type MatchedArenaLineup struct {
-	Name                 string     `json:"lineup"`
-	HeadsUp              bool       `json:"heads_up"`
-	Games                int        `json:"games"`
-	WinPct               float64    `json:"win_pct"`
-	Interval             [2]float64 `json:"win_pct_ci95"`
-	WinnerBySeat         [][3]int   `json:"winner_by_block_and_hero_seat"`
-	BaselineWinnerBySeat [][3]int   `json:"baseline_winner_by_block_and_hero_seat,omitempty"`
-	Paired               *cfr.Score `json:"paired,omitempty"`
+	Name         string     `json:"lineup"`
+	HeadsUp      bool       `json:"heads_up"`
+	Games        int        `json:"games"`
+	WinPct       float64    `json:"win_pct"`
+	Interval     [2]float64 `json:"win_pct_ci95"`
+	WinnerBySeat [][3]int   `json:"winner_by_block_and_hero_seat"`
 }
 
 func prepareMatchedArena(ctx context.Context, o Options, rules poker.Rules) (*matchedArenaSource, error) {
@@ -130,27 +123,16 @@ func summarizeMatchedLineup(lineup cfr.Lineup, rows [][3]int) (MatchedArenaLineu
 
 func (r *run) runMatchedArena(ctx context.Context, it int, pop *PopulationReport) error {
 	a := r.options.MatchedArena
-	warm := r.options.MatchedWarmStart
 	report := &MatchedArenaReport{Protocol: matchedArenaProtocol, Iteration: it, Arm: r.options.MatchedHandLeaf,
 		Rival: a.RivalSHA, Seed: poker.Seed(a.Seed, 954, uint64(it)), Blocks: r.options.EvalSeeds}
-	multiplier := 1
-	if warm != nil {
-		report.BaselineRun, report.BaselineGeneration = warm.Run, warm.Generation
-		multiplier = 2
-	}
 	b := neural.NewBatcher(ctx, auditBatchConfig(), r.hub.Infer)
 	defer b.Close()
 	lineups := matchedArenaLineups(cfr.Network(b, r.matchedArena.rival))
 	counts := &cfr.Counters{}
-	r.monitor.Stage(it, "matched-arena", "Независимая арена · парные блоки", "seed blocks", multiplier*len(pop.Candidates)*len(lineups)*report.Blocks, counts)
-	for i, c := range pop.Candidates {
+	r.monitor.Stage(it, "matched-arena", "Независимая арена · парные блоки", "seed blocks", len(pop.Candidates)*len(lineups)*report.Blocks, counts)
+	for _, c := range pop.Candidates {
 		m := c.Member
 		line := MatchedArenaLine{Lineage: m.Lineage, Policy: m.Policy.GetModel().GetId()}
-		var baseline *wire.Model
-		if warm != nil {
-			baseline = warm.Lines[i].Policy
-			line.BaselinePolicy = baseline.GetId()
-		}
 		for _, lineup := range lineups {
 			rows, err := cfr.ArenaOutcomes(ctx, r.rules, report.Seed, report.Blocks, a.Workers, counts,
 				cfr.Network(b, m.Policy.GetModel()), lineup)
@@ -161,29 +143,10 @@ func (r *run) runMatchedArena(ctx context.Context, it int, pop *PopulationReport
 			if err != nil {
 				return err
 			}
-			if baseline != nil {
-				baseRows, err := cfr.ArenaOutcomes(ctx, r.rules, report.Seed, report.Blocks, a.Workers, counts,
-					cfr.Network(b, baseline), lineup)
-				if err != nil {
-					return err
-				}
-				score, err := matchedPair(lineup, rows, baseRows)
-				if err != nil {
-					return err
-				}
-				out.BaselineWinnerBySeat, out.Paired = baseRows, &score
-			}
 			line.Lineups = append(line.Lineups, out)
 		}
 		report.Lines = append(report.Lines, line)
 		log.Printf("matched arena G%d %s: %d lineups, %d shared seed blocks", it, m.Lineage, len(line.Lineups), report.Blocks)
-	}
-	if warm != nil {
-		scores, err := matchedPairedByMode(report)
-		if err != nil {
-			return err
-		}
-		report.Paired = scores
 	}
 	pop.MatchedArena = report
 	return nil
@@ -200,19 +163,11 @@ func validMatchedArena(o Options, it int, pop *PopulationReport) bool {
 		report.Blocks != o.EvalSeeds || len(report.Lines) != len(pop.Candidates) {
 		return false
 	}
-	warm := o.MatchedWarmStart
-	if warm == nil && (report.BaselineRun != "" || report.BaselineGeneration != 0 || len(report.Paired) != 0) ||
-		warm != nil && (report.BaselineRun != warm.Run || report.BaselineGeneration != warm.Generation) {
-		return false
-	}
 	lineups := matchedArenaLineups(nil)
 	for i, got := range report.Lines {
 		c := pop.Candidates[i]
 		if c == nil || c.Member == nil || got.Lineage != c.Member.Lineage ||
 			got.Policy != c.Member.Policy.GetModel().GetId() || len(got.Lineups) != len(lineups) {
-			return false
-		}
-		if warm == nil && got.BaselinePolicy != "" || warm != nil && got.BaselinePolicy != warm.Lines[i].Policy.GetId() {
 			return false
 		}
 		for j, l := range got.Lineups {
@@ -221,49 +176,7 @@ func validMatchedArena(o Options, it int, pop *PopulationReport) bool {
 				l.Games != calc.Games || l.WinPct != calc.WinPct || l.Interval != calc.Interval {
 				return false
 			}
-			if warm == nil {
-				if len(l.BaselineWinnerBySeat) != 0 || l.Paired != nil {
-					return false
-				}
-			} else {
-				score, err := matchedPair(lineups[j], l.WinnerBySeat, l.BaselineWinnerBySeat)
-				if err != nil || l.Paired == nil || !reflect.DeepEqual(score, *l.Paired) {
-					return false
-				}
-			}
 		}
-	}
-	if warm != nil {
-		pairs, err := matchedPairedByMode(report)
-		return err == nil && reflect.DeepEqual(pairs, report.Paired)
 	}
 	return true
-}
-
-func matchedPair(l cfr.Lineup, rows, base [][3]int) (cfr.Score, error) {
-	if _, err := summarizeMatchedLineup(l, base); err != nil {
-		return cfr.Score{}, err
-	}
-	return cfr.CompareArenaOutcomes(l.Name, l.HeadsUp, [][][3]int{rows}, [][][3]int{base})
-}
-
-func matchedPairedByMode(report *MatchedArenaReport) ([]cfr.Score, error) {
-	var out []cfr.Score
-	for mode, name := range []string{"whole cohort 3-max", "whole cohort HU"} {
-		hu := mode == 1
-		var rows, base [][][3]int
-		for _, line := range report.Lines {
-			for _, l := range line.Lineups {
-				if l.HeadsUp == hu {
-					rows, base = append(rows, l.WinnerBySeat), append(base, l.BaselineWinnerBySeat)
-				}
-			}
-		}
-		s, err := cfr.CompareArenaOutcomes(name, hu, rows, base)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, nil
 }

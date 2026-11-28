@@ -118,7 +118,7 @@ func measureHandCoverage(ctx context.Context, o TournamentLengthOptions, lines i
 		local := make(map[handCoverageKey][2]uint64)
 		firstDepth := -1
 		var first handCoverageKey
-		out, err := cfr.HandRegretRoot(ctx, rules, root.seed, root.seat, 1, target, table, nil, serial, counts, func(e cfr.Example) error {
+		out, err := cfr.HandRegretRoot(ctx, rules, root.seed, root.seat, 1, target, table, serial, counts, func(e cfr.Example) error {
 			cell, depth, multi, err := classifyCoverageRow(e.Observation)
 			if err != nil {
 				return err

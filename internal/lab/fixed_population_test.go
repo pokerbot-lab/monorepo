@@ -53,8 +53,8 @@ func TestFullTournamentRequiresItsOwnTraversalReceipt(t *testing.T) {
 }
 
 func TestNewFixedCohortDefaultsDoNotChangeLegacyOrResume(t *testing.T) {
-	o := Options{PopulationFixedLines: true, PopulationSize: 5, Iterations: 8, PopulationValues: true,
-		ValueRoots: 64, ValueValidationRoots: 16, Roots: 64, StrategyRoots: 64, DatasetMiB: 64, EvalSeeds: 16}
+	o := Options{PopulationFixedLines: true, PopulationSize: 5, Iterations: 8,
+		Roots: 64, StrategyRoots: 64, DatasetMiB: 64, EvalSeeds: 16}
 	old := o
 	old.PopulationReplay = 8
 	old.ApplyNewFixedCohortDefaults(map[string]bool{"full-tournament-regret": true})
@@ -97,8 +97,7 @@ func TestRetireOnlyCommittedRegretOutsideTheLatestWindow(t *testing.T) {
 
 func TestFixedCohortRejectsOtherSlotsAndUnorderedReplay(t *testing.T) {
 	setup := runSetup{options: Options{
-		PopulationSize: 2, Roots: 4, StrategyRoots: 4, ValueRoots: 2,
-		ValueValidationRoots: 3, ShardSize: 2, Reservoir: 12,
+		PopulationSize: 2, Roots: 4, StrategyRoots: 4, ShardSize: 2, Reservoir: 12,
 	}, artifacts: map[string]ledger.Artifact{}}
 	artifact := func(name string) ledger.Artifact {
 		a := ledger.Artifact{Name: name, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(name)))}
@@ -125,15 +124,9 @@ func TestFixedCohortRejectsOtherSlotsAndUnorderedReplay(t *testing.T) {
 		m.Replay = []PopulationReplay{{1, 20, shards("regret", 2)}}
 		m.Strategy, m.StrategyRows = shards("strategy", 2), 12
 		m.Advantage, m.Policy = head("advantage", "", 20), head("policy", "", 12)
-		profile, err := populationValueProfile(setup.rules, m.Policy.Model, roster)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m.Value = &ValueReport{Checkpoint: head("value", profile, 7), ProfileID: profile, Shards: shards("value", 1),
-			Validation: ValueValidation{Tournaments: 3}}
 		m.Stages = []DatasetStage{
 			{Kind: "regret", Roots: 4, Examples: 20, RegretHands: &RegretHandStats{[3]uint64{2, 1, 1}, [3]uint64{2, 0, 0}, [3]uint64{20, 0, 0}}},
-			{Kind: "strategy", Roots: 4, Examples: 12}, {Kind: "value", Roots: 2, Examples: 7},
+			{Kind: "strategy", Roots: 4, Examples: 12},
 		}
 		p.Next = append(p.Next, m.ID)
 		p.Candidates = append(p.Candidates, &PopulationCandidate{Member: m,
@@ -146,20 +139,12 @@ func TestFixedCohortRejectsOtherSlotsAndUnorderedReplay(t *testing.T) {
 	}
 	a, b := p.Candidates[0].Member, p.Candidates[1].Member
 	a.Policy, b.Policy = b.Policy, a.Policy
-	for _, m := range []*PopulationMember{a, b} {
-		profile, _ := populationValueProfile(setup.rules, m.Policy.Model, roster)
-		m.Value.ProfileID, m.Value.Checkpoint.Model.ProfileId = profile, profile
-	}
 	if err := setup.validateFixedCohort(g, filepath.Base); err == nil {
 		t.Fatal("accepted a same-version Policy from a different line")
 	}
 	a.Policy, b.Policy = b.Policy, a.Policy
-	if err := setup.validateFixedCohort(g, filepath.Base); err == nil {
-		t.Fatal("accepted a different policy's self-consistent Value profile")
-	}
-	for _, m := range []*PopulationMember{a, b} {
-		profile, _ := populationValueProfile(setup.rules, m.Policy.Model, roster)
-		m.Value.ProfileID, m.Value.Checkpoint.Model.ProfileId = profile, profile
+	if err := setup.validateFixedCohort(g, filepath.Base); err != nil {
+		t.Fatalf("restoring the right Policy failed: %v", err)
 	}
 	shards := a.Replay[0].Shards
 	shards[0], shards[1] = shards[1], shards[0]

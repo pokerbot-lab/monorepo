@@ -30,9 +30,9 @@
   <h2>Обучение</h2>
   <p id="loss" class="dim">Нет данных</p>
   <svg viewBox="0 0 600 130" preserveAspectRatio="none" aria-label="История лоссов">
-    <polyline id="adv" stroke="#65d4ae"></polyline><polyline id="policy" stroke="#80b0ff"></polyline><polyline id="value" stroke="#ffc685"></polyline>
+    <polyline id="adv" stroke="#65d4ae"></polyline><polyline id="policy" stroke="#80b0ff"></polyline>
   </svg>
-  <small>Advantage — зелёный, Policy — синий, Value — оранжевый. Шкалы независимы.</small>
+  <small>Advantage — зелёный, Policy — синий. Шкалы независимы.</small>
 </article>
 <article id="dataset-stages-report" class="scroll" hidden>
   <h2>Сбор данных: батчинг по фазам</h2>
@@ -48,10 +48,6 @@
   <p class="dim" id="batch-profile-details"></p>
   <table><thead><tr><th>Воркеров</th><th>Окно (мс)</th><th>Запросов / с</th><th>p95 запроса (мс)</th><th>Средний батч</th><th>Макс. Δ логита</th></tr></thead><tbody id="batch-profile-results"></tbody></table>
 </article>
-<article id="value-report" class="scroll" hidden>
-  <h2>Value: отложенные турниры и сравнение с rollout</h2>
-  <table><thead><tr><th>Итерация</th><th>Режим</th><th>Границ</th><th>Brier Value / доля фишек</th><th>Подготовка</th><th>Rollout / Value</th><th>Δ в корне (MAE)</th></tr></thead><tbody id="value-results"></tbody></table>
-</article>
 <article class="scroll">
   <h2>Модели и арена</h2>
   <table><thead><tr><th>Итерация</th><th>Состав</th><th>Матчей на модель</th><th>1-е место</th><th>Δ п.п. (95% ДИ)</th><th>Δ EV₄</th><th>Учитель</th><th>Отбор Policy</th></tr></thead><tbody id="models"></tbody></table>
@@ -66,7 +62,7 @@
   <h2>Популяция: замороженный вход, отбор и потомки</h2>
   <table><thead><tr><th>Поколение</th><th>Прежняя элита</th><th>Текущие победители</th><th>Гибриды</th><th>Следующие слоты</th><th>Чемпион</th></tr></thead><tbody id="population-pools"></tbody></table>
   <h3>Оценки кандидатов по составам</h3>
-  <table><thead><tr><th>Агент</th><th>Оценка</th><th>Состав</th><th>Δ п.п. (95% ДИ)</th><th>Regret / Policy примеров</th><th>Теневой Brier / фишки</th></tr></thead><tbody id="population-scores"></tbody></table>
+  <table><thead><tr><th>Агент</th><th>Оценка</th><th>Состав</th><th>Δ п.п. (95% ДИ)</th><th>Regret / Policy примеров</th></tr></thead><tbody id="population-scores"></tbody></table>
 </article>
 <article id="crossover-report" class="scroll" hidden>
   <h2>Кроссовер Policy: замена блока против обычного дообучения</h2>
@@ -100,10 +96,10 @@
     byId('error').hidden = !s.error;
     byId('error').textContent = s.error || '';
     const n = s.inference || {};
-    const cuda = (s.models || []).flatMap(g => [g.advantage, g.policy, g.value?.checkpoint,
+    const cuda = (s.models || []).flatMap(g => [g.advantage, g.policy,
        g.policy_crossover?.child, g.policy_crossover?.control,
        ...[...(g.population?.candidates || []), ...(g.population?.births || [])]
-         .flatMap(({member:m}) => [m.advantage, m.policy, m.shadow_value?.checkpoint])])
+         .flatMap(({member:m}) => [m.advantage, m.policy])])
       .map(m => m?.cuda_memory).filter(Boolean);
     const peakMiB = key => fmt(cuda.reduce((peak, m) => Math.max(peak, m[key] || 0), 0) / (1 << 20), 1);
     const items = [
@@ -128,7 +124,7 @@
     const losses = s.losses || [];
     const tail = losses.at(-1);
     byId('loss').textContent = tail ? `${tail.head}: ${fmt(tail.loss,5)} (шаг ${tail.step})` : 'Нет данных';
-    for (const [head,id] of [['advantage','adv'],['policy','policy'],['value','value']]) {
+    for (const [head,id] of [['advantage','adv'],['policy','policy']]) {
       const p = losses.filter(x => x.head === head || x.head.endsWith(`-${head}`)).map(x => x.loss);
       const lo = Math.min(...p), hi = Math.max(...p);
       byId(id).setAttribute('points',p.map((x,i) => `${10+580*i/Math.max(1,p.length-1)},${120-110*(x-lo)/Math.max(1e-8,hi-lo)}`).join(' '));
@@ -184,16 +180,6 @@
         fmt(c.median_request_p95_ms,2), fmt(c.median_batch_size,1), fmt(c.max_abs_logit_delta,7),
       ])));
     }
-    const value = (s.models || []).filter(g => g.value);
-    byId('value-report').hidden = value.length === 0;
-    byId('value-results').replaceChildren(...value.map(g => {
-      const v = g.value, q = v.validation.overall, ab = v.cutoff_probe;
-      const tr = document.createElement('tr');
-      for (const text of [g.iteration,g.continuation,q.boundaries,`${fmt(q.value_brier,4)} / ${fmt(q.chip_share_brier,4)}`,`${fmt(v.setup_seconds,3)} с`,ab ? `${fmt(ab.rollout.seconds,3)} / ${fmt(ab.value.seconds,3)} с` : '—',fmt(ab?.root_value_mae,4)]) {
-        const td = document.createElement('td'); td.textContent = text; tr.append(td);
-      }
-      return tr;
-    }));
     const league = (s.models || []).filter(g => g.league);
     byId('league-report').hidden = league.length === 0;
     const roster = m => (m || []).map(e => seatLabel(e.iteration)).join(', ') || '—';
@@ -218,10 +204,9 @@
         p.next_slots.join(', '), p.fixed_cohort ? 'без отбора' : p.champion]);
     }));
     const popRows = (m, mode, scores) => (scores || []).map(r => {
-      const ci = r.delta_pct_points_ci95, q = m.shadow_value?.validation.overall;
+      const ci = r.delta_pct_points_ci95;
       return leagueRow([m.id, mode, r.lineup, `${fmt(r.delta_pct_points)} ${ci ? `[${fmt(ci[0])}; ${fmt(ci[1])}]` : ''}`,
-        `${m.advantage?.seen ?? '—'} / ${m.policy?.seen ?? '—'}`,
-        q ? `${fmt(q.value_brier,4)} / ${fmt(q.chip_share_brier,4)}` : '—']);
+        `${m.advantage?.seen ?? '—'} / ${m.policy?.seen ?? '—'}`]);
     });
     byId('population-scores').replaceChildren(...population.flatMap(g => {
       const p = g.population;

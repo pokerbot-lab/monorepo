@@ -37,13 +37,6 @@ func TestExpiredBlindClockDistinguishesLegalTournamentContinuations(t *testing.T
 	if a.Hand != 3 || b.Hand != 3 || a.HandStart != 106 || b.HandStart != 114 {
 		t.Fatalf("wrong hand three boundary: %d/%d", a.HandStart, b.HandStart)
 	}
-	legacy := a
-	legacy.rules.ExactBlindClock = false
-	ba, okA := a.Boundary()
-	bl, okL := legacy.Boundary()
-	if !okA || !okL || !proto.Equal(ba, bl) {
-		t.Fatal("changed the fresh-hand Value contract")
-	}
 	a, b = play(a, 4, check), play(b, 4, check)
 	oldA, oldB := a.ObservationWithClock(false), b.ObservationWithClock(false)
 	newA, newB := a.Observation(), b.Observation()

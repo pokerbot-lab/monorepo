@@ -186,30 +186,23 @@ class TestWorker(unittest.TestCase):
             cache = ArtifactCache(directory, 0)
             worker = Worker(torch.device(device), 2, cache)
             reference = Worker(torch.device("cpu"), 2, cache)
-            for head in ("advantage", "policy", "value"):
+            for head in ("advantage", "policy"):
                 with self.subTest(device=device, head=head):
                     g = [0] * 32
                     g[7], g[15] = 20, 1500
-                    profile = ""
-                    if head == "value":
-                        g[1], g[16], g[19], g[20], g[23] = 2, 1000, 3, 500, 3
-                        observations = [pb.Observation(cards=[0] * 7, globals=g)]
-                        targets = [[1., 0., 0., 0., 0., 0.]]
-                        profile = "fixed-teacher"
-                    else:
-                        observations = [
-                            pb.Observation(cards=[1, 22, 0, 0, 0, 0, 0], globals=g, legal=0b111),
-                            pb.Observation(cards=[5, 11, 35, 20, 17, 0, 0], globals=g, legal=0b111,
-                                           history=[0, 2, 0, 40, 40, 70]),
-                        ]
-                        targets = [[1., 0., 0., 0., 0., 0.], [0., 1., 0., 0., 0., 0.]]
-                        if head == "advantage":
-                            observations.extend([
-                                pb.Observation(cards=[2, 13, 0, 0, 0, 0, 0], globals=g, legal=0b111),
-                                pb.Observation(cards=[3, 18, 44, 30, 12, 0, 0], globals=g, legal=0b111,
-                                               history=[1, 1, 0, 20, 20, 40]),
-                            ])
-                            targets.extend([[0., 0., 1., 0., 0., 0.], [0., -1., 0., 0., 0., 0.]])
+                    observations = [
+                        pb.Observation(cards=[1, 22, 0, 0, 0, 0, 0], globals=g, legal=0b111),
+                        pb.Observation(cards=[5, 11, 35, 20, 17, 0, 0], globals=g, legal=0b111,
+                                       history=[0, 2, 0, 40, 40, 70]),
+                    ]
+                    targets = [[1., 0., 0., 0., 0., 0.], [0., 1., 0., 0., 0., 0.]]
+                    if head == "advantage":
+                        observations.extend([
+                            pb.Observation(cards=[2, 13, 0, 0, 0, 0, 0], globals=g, legal=0b111),
+                            pb.Observation(cards=[3, 18, 44, 30, 12, 0, 0], globals=g, legal=0b111,
+                                           history=[1, 1, 0, 20, 20, 40]),
+                        ])
+                        targets.extend([[0., 0., 1., 0., 0., 0.], [0., -1., 0., 0., 0., 0.]])
                     rows = [x.SerializeToString() for x in observations]
                     dataset = directory / f"{head}.parquet"
                     path = directory / f"{head}.pt"
@@ -217,7 +210,7 @@ class TestWorker(unittest.TestCase):
                                    dataset)
                     progress = []
                     job = pb.Training(
-                        head=head, profile_id=profile, shards=[str(dataset)], output=str(path),
+                        head=head, shards=[str(dataset)], output=str(path),
                         seed=42, width=32, blocks=1, steps=2, batch_size=2, reservoir_size=4,
                     )
                     if device == "cpu" and head == "advantage":

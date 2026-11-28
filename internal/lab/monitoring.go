@@ -56,7 +56,6 @@ type ModelSignal struct {
 	PeakReserved        uint64               `json:"peak_reserved_bytes,omitempty"`
 	Accuracy            *monitorAccuracy     `json:"accuracy,omitempty"`
 	Actions             []MonitorActionGroup `json:"actions,omitempty"`
-	Value               *ValueValidation     `json:"value,omitempty"`
 }
 
 func validLoss(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -82,7 +81,7 @@ func (m *Monitor) setArm(arm string) {
 
 // m.mu is already held. Generations and their receipts are immutable after Add.
 func (m *Monitor) recordGenerationSignals(g Generation) {
-	put := func(line, head string, t *wire.Trained, value *ValueValidation) {
+	put := func(line, head string, t *wire.Trained) {
 		if t == nil {
 			return
 		}
@@ -96,18 +95,12 @@ func (m *Monitor) recordGenerationSignals(g Generation) {
 		s.Rows = t.GetExamples()
 		s.PeakAllocated = t.GetCudaMemory().GetPeakAllocatedBytes()
 		s.PeakReserved = t.GetCudaMemory().GetPeakReservedBytes()
-		s.Actions, s.Accuracy, s.Value, s.ValidationIteration = nil, nil, value, g.Iteration
+		s.Actions, s.Accuracy, s.ValidationIteration = nil, nil, g.Iteration
 		m.models[k] = s
 	}
-	addValue := func(line string, report *ValueReport) {
-		if report != nil {
-			put(line, "value", report.Checkpoint, &report.Validation)
-		}
-	}
 	if g.Population == nil {
-		put("single", "advantage", g.Advantage, nil)
-		put("single", "policy", g.Policy, nil)
-		addValue("single", g.Value)
+		put("single", "advantage", g.Advantage)
+		put("single", "policy", g.Policy)
 		return
 	}
 	for _, c := range g.Population.Candidates {
@@ -120,9 +113,8 @@ func (m *Monitor) recordGenerationSignals(g Generation) {
 			path := strings.TrimPrefix(p.ID, fmt.Sprintf("p%04d-", g.Iteration))
 			line = "candidate-" + path
 		}
-		put(line, "advantage", p.Advantage, nil)
-		put(line, "policy", p.Policy, nil)
-		addValue(line, p.Value)
+		put(line, "advantage", p.Advantage)
+		put(line, "policy", p.Policy)
 	}
 	for _, observation := range g.Population.Monitoring {
 		key := modelSignalKey{observation.Line, observation.Head}

@@ -17,6 +17,10 @@ import (
 
 const auditBatchWait = time.Millisecond
 
+func auditBatchConfig() neural.Config {
+	return neural.Config{BatchSize: 2048, QueueSize: 2048, MaxWait: auditBatchWait, CacheBytes: 256 << 20}
+}
+
 type PolicyAuditOptions struct {
 	Manifest          string   `json:"manifest"`
 	ControlManifest   string   `json:"control_manifest,omitempty"`

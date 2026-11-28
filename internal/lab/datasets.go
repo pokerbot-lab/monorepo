@@ -30,7 +30,6 @@ type teacherPlan struct {
 type datasetPlan struct {
 	root                 func(int) rootPlan
 	teachers             []teacherPlan
-	value                *wire.Model
 	strategyLabel        *wire.Model
 	trainingOpponents    *trainingOpponentDraws
 	wideRegretHands      bool
@@ -42,8 +41,6 @@ type datasetPlan struct {
 	matchedHandLeaf      string
 	matchedRoster        []*wire.Model
 	matchedHeroPolicy    *wire.Model
-	matchedValue         *wire.Model
-	matchedWarmStart     bool
 	fullRegretLimits     cfr.FullRegretLimits
 	// Optional admission order. The shard ID still determines its descriptor
 	// and the order in which its Parquet is read.
@@ -149,11 +146,8 @@ func (p datasetPlan) job(name, kind string, rules []byte, iteration, start, end 
 		}
 		return m.Id
 	}
-	j.ValueModelId = add(p.value)
 	j.MatchedHandLeaf = p.matchedHandLeaf
-	j.MatchedWarmStart = p.matchedWarmStart
 	j.MatchedHeroPolicyId = add(p.matchedHeroPolicy)
-	j.MatchedValueModelId = add(p.matchedValue)
 	for _, m := range p.matchedRoster {
 		j.MatchedPolicyRoster = append(j.MatchedPolicyRoster, add(m))
 	}
