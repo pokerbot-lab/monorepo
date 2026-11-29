@@ -349,7 +349,9 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 			return fmt.Errorf("fixed cohort slot %d has an inconsistent regret traversal receipt", i)
 		}
 		if !checkpoint(m.Advantage, m.ID, "advantage", "", parent.Advantage.GetModel(), regretRows) ||
-			!validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) {
+			!validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) ||
+			!validThreeMaxReplay(m.Advantage, o.options.AdvantageThreeMaxReplay,
+				o.options.fitSteps(int32(o.options.Steps), g.Iteration), int32(o.options.TrainBatch)) {
 			return fmt.Errorf("fixed cohort slot %d has an uncommitted Advantage or wrong parent", i)
 		}
 		if o.options.DirectAdvantage {

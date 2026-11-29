@@ -62,6 +62,9 @@ type Options struct {
 	DirectAdvantage                                           bool                 `json:"direct_advantage,omitempty"`
 	PrefixBank                                                bool                 `json:"prefix_bank,omitempty"`
 	PrefixWorkers                                             int                  `json:"prefix_workers,omitempty"`
+	PrefixThreeMaxQuotas                                      bool                 `json:"prefix_3max_quotas,omitempty"`
+	PrefixThreeMaxExtra                                       int                  `json:"prefix_3max_extra,omitempty"`
+	AdvantageThreeMaxReplay                                   bool                 `json:"advantage_3max_replay,omitempty"`
 	TreeWorkers                                               int                  `json:"tree_workers,omitempty"`
 	TreeWorkersFrom                                           int                  `json:"tree_workers_from_generation,omitempty"`
 	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
@@ -180,6 +183,16 @@ func (o Options) validate() error {
 		!o.PrefixBank && o.PrefixWorkers != 0 {
 		return fmt.Errorf("prefix bank requires direct Advantage Chip EV, at most %d roots per line and 1..%d prefix workers",
 			PrefixBankRoots, traverse.MaxActiveRoots)
+	}
+	if o.PrefixThreeMaxQuotas && !o.PrefixBank ||
+		o.PrefixThreeMaxExtra < 0 || o.PrefixThreeMaxExtra > PrefixBankMaxExtra ||
+		o.PrefixThreeMaxExtra > 0 && !o.PrefixThreeMaxQuotas {
+		return fmt.Errorf("--prefix-3max-quotas requires --prefix-bank; --prefix-3max-extra requires quotas and 0..%d prefixes per line", PrefixBankMaxExtra)
+	}
+	if o.AdvantageThreeMaxReplay && (!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip ||
+		!o.ExactBlindClock || o.TrainBatch < 16 || o.Reservoir < o.TrainBatch || o.AdvantageOpeningQuota != 0 ||
+		o.AdvantageCurrentReplayCap != 0) {
+		return fmt.Errorf("--advantage-3max-replay requires direct Advantage Chip EV, an exact clock, a batch of at least 16 within the reservoir, and no other replay overrides")
 	}
 	if o.TreeWorkers < 0 || o.TreeWorkers > traverse.MaxActiveRoots || o.TreeWorkers > 0 && !o.PrefixBank ||
 		o.TreeWorkersFrom < 0 || o.TreeWorkersFrom > o.Iterations || o.TreeWorkers == 0 && o.TreeWorkersFrom != 0 {
@@ -822,13 +835,12 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		ReservoirSize: int32(opt.Reservoir), Width: int32(opt.Width), Blocks: int32(opt.Blocks), ProfileId: profileID,
 		CheckpointEvery: int32(opt.OptimizerEvery), PolicyInit: init, LineageParent: parent}
 	opt.applyPolicyPlan(m)
-	if opt.MatchedWarmup && it <= 5 {
-		m.Steps = max(1, m.Steps/2)
-	}
+	m.Steps = opt.fitSteps(m.Steps, it)
 	r.monitor.Stage(it, "train", label, "steps", int(m.Steps), nil)
 	if head == "advantage" {
 		m.StableAdvantageInference = opt.StableAdvantageInference
 		m.AdvantageOpeningQuota = opt.openingQuota(it)
+		m.Advantage_3MaxReplay = opt.AdvantageThreeMaxReplay
 		var err error
 		m.AdvantageReplayCap, err = opt.advantageReplayPlan(it, r.datasetStages)
 		if err != nil {
@@ -896,11 +908,17 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 			if err == nil && !confirmReplayCap(trained, m.AdvantageReplayCap) {
 				return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 			}
+			if err == nil && !validThreeMaxReplay(trained, m.Advantage_3MaxReplay, m.Steps, m.BatchSize) {
+				return nil, fmt.Errorf("invalid worker receipt for 3-Max Advantage replay")
+			}
 			return trained, err
 		})
 	if err == nil {
 		if !confirmReplayCap(result, m.AdvantageReplayCap) {
 			return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
+		}
+		if !validThreeMaxReplay(result, m.Advantage_3MaxReplay, m.Steps, m.BatchSize) {
+			return nil, fmt.Errorf("invalid committed receipt for 3-Max Advantage replay")
 		}
 		log.Printf("%s %d: %d/%d examples, loss %.5f, checkpoint %s", label, it, result.Examples, result.Seen, result.Loss, result.Model.Id[:12])
 		if m := result.GetCudaMemory(); m != nil {
@@ -909,6 +927,42 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		}
 	}
 	return result, err
+}
+
+func (o Options) fitSteps(steps int32, generation int) int32 {
+	if o.MatchedWarmup && generation <= 5 {
+		return max(1, steps/2)
+	}
+	return steps
+}
+
+func validThreeMaxReplay(t *wire.Trained, enabled bool, steps, batch int32) bool {
+	r := t.GetThreeMaxReplay()
+	if !enabled {
+		return r == nil
+	}
+	const strata = 16
+	unique, examples := r.GetUniqueObservations(), t.GetExamples()
+	if steps <= 0 || batch < 16 || unique < 1 || unique > examples || len(r.GetPool()) != strata ||
+		len(r.GetDraws()) != strata || len(r.GetBonus()) != strata {
+		return false
+	}
+	batchSize := min(int64(batch), unique)
+	n := int64(steps)
+	total := batchSize * n
+	if r.SampledRows != total {
+		return false
+	}
+	remainingPool, remainingDraws, remainingBonus := examples, total, (batchSize/16)*n
+	for i, p := range r.Pool {
+		d, b := r.Draws[i], r.Bonus[i]
+		if p < 0 || p > remainingPool || d < 0 || d > min(remainingDraws, min(batchSize, p)*n) ||
+			b < 0 || b > min(d, 2*n, remainingBonus) {
+			return false
+		}
+		remainingPool, remainingDraws, remainingBonus = remainingPool-p, remainingDraws-d, remainingBonus-b
+	}
+	return true
 }
 
 func validOpeningReceipt(t *wire.Trained, quota int32) bool {

@@ -26,19 +26,21 @@ def checkpoint_file(directory, payload, cancel):
 
 
 class OptimizerState:
-    def __init__(self, plan, device, net, optimizer, rng, retained, seen):
+    def __init__(self, plan, device, net, optimizer, rng, retained, seen, three_max=None, batch_size=0):
         self.plan = plan
         self.device = device
         self.net = net
         self.optimizer = optimizer
         self.rng = rng
         self.observations = (retained, seen)
+        self.three_max = three_max
+        self.batch_size = batch_size
         self.runtime = (str(torch.__version__), device.type, torch.get_num_threads())
         if device.type == "cuda":
             self.runtime += torch.cuda.get_device_capability(device)
 
     def snapshot(self, step, loss_sum):
-        return {
+        data = {
             "schema": "optimizer-v1",
             "plan": self.plan,
             "runtime": self.runtime,
@@ -51,6 +53,9 @@ class OptimizerState:
             "torch_rng": torch.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
         }
+        if self.three_max is not None:
+            data["three_max_counts"] = (self.three_max.draws.copy(), self.three_max.bonus.copy())
+        return data
 
     def restore(self, path, step):
         data = torch.load(path, map_location="cpu", weights_only=True)
@@ -60,6 +65,8 @@ class OptimizerState:
             raise ValueError("optimizer checkpoint requires the original PyTorch version, device class and worker thread count")
         if data.get("observations") != self.observations or not math.isfinite(data["loss_sum"]):
             raise ValueError("optimizer checkpoint does not match the rebuilt reservoir or loss history")
+        if self.three_max is not None:
+            self.three_max.restore(data.get("three_max_counts"), step, self.batch_size)
         self.net.load_state_dict(data["weights"])
         self.optimizer.load_state_dict(data["adamw"])
         self.rng.setstate(data["python_rng"])

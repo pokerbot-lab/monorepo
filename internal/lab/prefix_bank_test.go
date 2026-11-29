@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -22,6 +23,89 @@ func TestPrefixBankDefaultsAreOptIn(t *testing.T) {
 				o.batcherConfig().QueueSize != traverse.MaxActiveRoots || o.batcherConfig().BatchSize != 2048) {
 			t.Fatalf("unexpected prefix bank defaults: %+v", o)
 		}
+	}
+}
+
+func TestThreeMaxReserveUsesNaturalThenSupplementalStartsAndKeepsHandQuota(t *testing.T) {
+	o := Options{PrefixThreeMaxQuotas: true, PrefixThreeMaxExtra: 3}
+	var quotas prefixCounts
+	quotas[8], quotas[16], quotas[17] = 5, 11, 1
+	candidate := func(hand, source, players int) prefixCandidate {
+		b := poker.HandBoundary{Hand: hand, Stacks: [3]int{0, 800, 700}}
+		if players == 3 {
+			b.Stacks = [3]int{400, 600, 500}
+		}
+		return prefixCandidate{prefixBankSlot{Source: source, Start: b}, uint64(source)}
+	}
+	run := func(workers int) ([]prefixBankSlot, PrefixBankLine) {
+		t.Helper()
+		pools := make([]prefixPool, 1)
+		for i := range 15 {
+			pools[0][8] = append(pools[0][8], candidate(8, i, 2))
+			pools[0][16] = append(pools[0][16], candidate(16, i, 2))
+		}
+		pools[0][8] = append(pools[0][8], candidate(8, 16, 3), candidate(8, 15, 3))
+		pools[0][16] = append(pools[0][16], candidate(16, 15, 3))
+		pools[0][17] = append(pools[0][17], candidate(17, 15, 3))
+		slots := make([][]prefixBankSlot, 1)
+		lines := []PrefixBankLine{{Bins: make([]PrefixBankBin, cfr.MatchedLastHand)}}
+		seen := make(map[[2]int]int)
+		var mu sync.Mutex
+		err := selectPrefixBank(t.Context(), workers, pools, quotas, lines, slots,
+			func(_ context.Context, _ int, c prefixBankSlot) (bool, error) {
+				mu.Lock()
+				seen[[2]int{c.Start.Hand, c.Source}]++
+				mu.Unlock()
+				return !(c.Start.Hand == 8 && c.Source == 15 || c.Start.Hand == 16 && c.Source >= 20), nil
+			}, o.threeMaxTreeTarget, func(deficit []prefixCounts) ([]prefixPool, error) {
+				if deficit[0][16] != 1 || deficit[0][17] != 0 || deficit[0][8] != 0 {
+					t.Fatalf("wrong supplemental request: %v", deficit)
+				}
+				extra := make([]prefixPool, 1)
+				extra[0][16] = []prefixCandidate{candidate(16, 20, 3)}
+				return extra, nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, n := range seen {
+			if n != 1 {
+				t.Fatalf("candidate %v probed %d times", key, n)
+			}
+		}
+		return slots[0], lines[0]
+	}
+	a, aLine := run(1)
+	b, bLine := run(16)
+	if !reflect.DeepEqual(a, b) || !reflect.DeepEqual(aLine, bLine) || len(a) != 17 ||
+		a[0].Source != 16 || a[5].Source != 15 || a[16].Start.Hand != 17 ||
+		aLine.Bins[7].Selected != [2]int{4, 1} || aLine.Bins[15].Selected != [2]int{10, 1} ||
+		aLine.Bins[15].ThreeMaxShortfall != 1 {
+		t.Fatalf("wrong bank allocation: %v; bins: %+v / %+v", a, aLine.Bins[7], aLine.Bins[15])
+	}
+}
+
+func TestThreeMaxSupplementalStartFillsOnlyDeficit(t *testing.T) {
+	var quotas prefixCounts
+	quotas[16] = 3
+	lines := []PrefixBankLine{{Bins: make([]PrefixBankBin, cfr.MatchedLastHand)}}
+	slots := make([][]prefixBankSlot, 1)
+	err := selectPrefixBank(t.Context(), 2, make([]prefixPool, 1), quotas, lines, slots,
+		func(_ context.Context, _ int, _ prefixBankSlot) (bool, error) { return true, nil },
+		Options{PrefixThreeMaxQuotas: true, PrefixThreeMaxExtra: 2}.threeMaxTreeTarget,
+		func(deficit []prefixCounts) ([]prefixPool, error) {
+			if deficit[0][16] != 1 {
+				t.Fatalf("wrong deficit: %v", deficit)
+			}
+			p := make([]prefixPool, 1)
+			start := poker.HandBoundary{Hand: 16, Stacks: [3]int{300, 500, 700}}
+			p[0][16] = []prefixCandidate{{prefixBankSlot{3, start}, 2}, {prefixBankSlot{4, start}, 1}}
+			return p, nil
+		})
+	b := lines[0].Bins[15]
+	if err != nil || b.ThreeMaxShortfall != 0 || b.ExtraSelected != 1 ||
+		len(slots[0]) != 3 || slots[0][0].Source != 4 || slots[0][1].Source != -1 || slots[0][2].Source != -1 {
+		t.Fatalf("wrong supplemental result: %v / %v / %v", slots[0], b, err)
 	}
 }
 
@@ -92,7 +176,7 @@ func TestPrefixBankFillsOneHandFromReserveAndReportsExhaustion(t *testing.T) {
 			func(_ context.Context, _ int, p prefixBankSlot) (bool, error) {
 				probes.Add(1)
 				return p.Source != 1, nil
-			})
+			}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

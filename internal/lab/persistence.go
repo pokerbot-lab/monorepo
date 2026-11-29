@@ -105,7 +105,10 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 		v += ":two-head-chip-ev-v1"
 	}
 	if o.PrefixBank {
-		v += ":" + prefixBankProtocol
+		v += ":" + o.prefixBankProtocol()
+	}
+	if o.AdvantageThreeMaxReplay {
+		v += ":advantage-3max-replay-v1"
 	}
 	if o.ChipParent != nil {
 		v += ":" + chipContinuationProtocol

@@ -17,6 +17,7 @@ from .artifacts import ArtifactCache, digest
 from .cancellation import JobCancelled
 from .network import EXACT_CLOCK_SCHEMA, PokerNetwork, batch_observations
 from .proto import lab_pb2 as pb
+from .test_three_max_replay import observation
 from .worker import CurrentReplay, OpeningReplay, Worker, reservoir, splice_encoder_block
 
 
@@ -247,11 +248,11 @@ class TestWorker(unittest.TestCase):
                         job.policy_learning_rate = 1e-4
                         self.exercise_optimizer_resume(worker, directory, job)
 
-    def exercise_optimizer_resume(self, worker, directory, source, quota=0, cap=0):
+    def exercise_optimizer_resume(self, worker, directory, source, quota=0, cap=0, balanced_rows=0):
         job = pb.Training()
         job.CopyFrom(source)
         job.steps = 5
-        job.batch_size = 2 if quota else 1
+        job.batch_size = 32 if balanced_rows else 2 if quota else 1
         job.advantage_opening_quota = quota
         if cap:
             job.advantage_replay_cap.CopyFrom(pb.AdvantageReplayCap(iteration=1, current_rows=4, max_rows=cap))
@@ -276,7 +277,10 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(full.advantage_opening_quota, quota)
         self.assertEqual(full.advantage_opening_pool, 2 if quota else 0)
         self.assertEqual(full.HasField("advantage_replay_cap"), bool(cap))
-        self.assertEqual(full.seen, cap or (4 if job.head == "advantage" else 2))
+        self.assertEqual(full.seen, balanced_rows or cap or (4 if job.head == "advantage" else 2))
+        if balanced_rows:
+            self.assertGreater(sum(full.three_max_replay.bonus), 0)
+            self.assertEqual(full.three_max_replay.sampled_rows, job.batch_size * job.steps)
         self.assertEqual(full.policy_learning_rate, source.policy_learning_rate)
         self.assertEqual(list(committed), [2, 4, 5])
         for step in (2, 5):
@@ -295,6 +299,7 @@ class TestWorker(unittest.TestCase):
             self.assertEqual(resumed.advantage_opening_quota, full.advantage_opening_quota)
             self.assertEqual(resumed.advantage_opening_pool, full.advantage_opening_pool)
             self.assertEqual(resumed.advantage_replay_cap, full.advantage_replay_cap)
+            self.assertEqual(resumed.three_max_replay, full.three_max_replay)
             self.assertEqual(resumed.policy_learning_rate, full.policy_learning_rate)
             expected = torch.load(full.model.path, map_location="cpu", weights_only=True)["weights"]
             actual = torch.load(resumed.model.path, map_location="cpu", weights_only=True)["weights"]
@@ -307,6 +312,20 @@ class TestWorker(unittest.TestCase):
     def test_heads_on_cpu(self):
         torch.set_num_threads(1)
         self.exercise_heads("cpu")
+
+    def test_three_max_optimizer_resume_is_bitwise_exact(self):
+        torch.set_num_threads(1)
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            shard = directory / "balanced.parquet"
+            rows = [observation(i, 14 if i % 5 == 0 else 2, 0, 3).SerializeToString() for i in range(64)]
+            rows += rows[:16]
+            pq.write_table(pa.table({"observation": rows, "target": [[0.] * 6] * len(rows),
+                                     "iteration": [1] * 64 + [2] * 16}), shard)
+            worker = Worker(torch.device("cpu"), 2, ArtifactCache(directory, 0))
+            job = pb.Training(head="advantage", width=32, blocks=1, reservoir_size=72, exact_blind_clock=True,
+                              shards=[str(shard)], advantage_3max_replay=True)
+            self.exercise_optimizer_resume(worker, directory, job, balanced_rows=len(rows))
 
     @unittest.skipUnless(os.getenv("POKERLAB_TEST_CUDA") == "1", "requires an explicit GPU test")
     def test_heads_on_cuda(self):

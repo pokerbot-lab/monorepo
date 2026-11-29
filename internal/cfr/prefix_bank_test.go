@@ -82,6 +82,39 @@ func TestBankPrecheckMatchesActualTreeAndTargetsOnlyOneHand(t *testing.T) {
 	}
 }
 
+func TestSupplementalPrefixesMatchNaturalHistoryUntilHU(t *testing.T) {
+	r, err := poker.LoadRules("../../config/spin3x4.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := Table{Random, Random, Random}
+	reachedHU := false
+	for seed := uint64(1); seed < 32; seed++ {
+		s := poker.New(r, seed)
+		counters := &Counters{}
+		natural, err := CollectHandBoundaries(t.Context(), r, seed, s.Actor, 20, table, counters, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra, err := CollectThreeMaxBoundaries(t.Context(), r, seed, s.Actor, 20, table, &Counters{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(natural, func(b poker.HandBoundary) bool { return b.Active() == 2 })
+		if i < 0 {
+			i = len(natural)
+		} else {
+			reachedHU = true
+		}
+		if !slices.Equal(natural[:i], extra) {
+			t.Fatalf("seed %d: natural %v, supplemental %v", seed, natural, extra)
+		}
+	}
+	if !reachedHU {
+		t.Fatal("test never reached HU")
+	}
+}
+
 func TestMatchedHandQuotasPreserveOriginalSchedule(t *testing.T) {
 	q := MatchedHandQuotas(16384)
 	var early, middle, late int

@@ -82,6 +82,24 @@ func TestTraversalCoverageRejectsFormatChangeWithinTree(t *testing.T) {
 	}
 }
 
+func TestThreeMaxPotCoverageDistinguishesFoldedAndEligibleAllIn(t *testing.T) {
+	g := make([]int32, 32)
+	g[1] = 3
+	g[17], g[21], g[25] = 190, 100, 190
+	g[19], g[23], g[27] = 3, 2, 3
+	if got := threeMaxPots(g); got != [2]bool{true, true} {
+		t.Fatalf("missing contested side pot: %v", got)
+	}
+	g[25] = 100
+	if got := threeMaxPots(g); got != [2]bool{true, false} {
+		t.Fatalf("unmatched chips are not yet a contested side pot: %v", got)
+	}
+	g[25], g[27] = 190, 1
+	if got := threeMaxPots(g); got != [2]bool{} {
+		t.Fatalf("folded player is not eligible for the pot: %v", got)
+	}
+}
+
 func TestMixedShardsDoNotLookLikeCompleteSampledActionHistory(t *testing.T) {
 	var trace coverageActions
 	trace.branches.Add(2, 3, 10, 1)

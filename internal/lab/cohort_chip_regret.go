@@ -198,6 +198,7 @@ func (r *run) collectCohortChipRegrets(ctx context.Context, it int, pop *Populat
 			for i := range line.Bins {
 				bin := &line.Bins[i]
 				bin.Shortfall = bin.Quota - bin.DecisionTrees[0] - bin.DecisionTrees[1]
+				bin.ThreeMaxShortfall = max(0, bin.ThreeMaxTarget-bin.DecisionTrees[1])
 				if bin.Hand > 10 {
 					for k, n := range bin.DecisionTrees {
 						late[k] += n

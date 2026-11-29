@@ -155,6 +155,8 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&opt.Workers, "workers", 16, "concurrent traversal shards or arena seed blocks")
 	f.BoolVar(&opt.PrefixBank, "prefix-bank", false, "pilot: collect natural hand starts before assigning regret quotas")
 	f.IntVar(&opt.PrefixWorkers, "prefix-workers", 0, "pilot prefix concurrency across all lines; defaults to 8192 with --prefix-bank")
+	f.BoolVar(&opt.PrefixThreeMaxQuotas, "prefix-3max-quotas", false, "reserve natural 3-Max tree slots on hands 7–15")
+	f.IntVar(&opt.PrefixThreeMaxExtra, "prefix-3max-extra", 0, "max additional independent prefixes per line to fill 3-Max quotas on hands 16–20")
 	f.IntVar(&opt.TreeWorkers, "tree-workers", 0, "concurrent independent banked regret trees across all lines; defaults to 8192 with --prefix-bank")
 	f.IntVar(&opt.TreeWorkersFrom, "tree-workers-from-generation", 0, "first absolute generation with the tree schedule; specify for a resume override")
 	f.IntVar(&opt.TraverseRootWorkers, "traverse-root-workers", 1, "concurrent root goroutines inside each traversal shard")
@@ -170,6 +172,7 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&opt.TrainBatch, "train-batch", lab.DirectAdvantageBatch, "training minibatch size for new runs")
 	f.IntVar(&opt.AdvantageOpeningQuota, "advantage-opening-quota", 0, "first decisions per Advantage minibatch; zero uses uniform replay")
 	f.IntVar(&opt.AdvantageOpeningStart, "advantage-opening-start", 0, "first generation using the Advantage opening quota; zero selects 1")
+	f.BoolVar(&opt.AdvantageThreeMaxReplay, "advantage-3max-replay", false, "lightly favor scarce 3-Max decisions without duplicate observations in a batch")
 	f.IntVar(&opt.Reservoir, "reservoir", 50000, "uniform replay reservoir size")
 	f.IntVar(&opt.Width, "width", 128, "transformer width divisible by 32")
 	f.IntVar(&opt.Blocks, "blocks", 3, "transformer blocks")
@@ -199,6 +202,9 @@ func run(ctx context.Context, args []string) error {
 	})
 	if opt.Resume != "" && explicit["tree-workers-from-generation"] && !explicit["tree-workers"] {
 		return fmt.Errorf("--tree-workers-from-generation on resume requires --tree-workers")
+	}
+	if opt.Resume != "" && (explicit["prefix-3max-quotas"] || explicit["prefix-3max-extra"] || explicit["advantage-3max-replay"]) {
+		return fmt.Errorf("3-Max coverage options are immutable on resume; use a new Chip EV continuation")
 	}
 	explicitParent := explicit["continue-chip-run"] || explicit["continue-chip-generation"]
 	if chipParent.CommittedBoundary && (!explicitParent || opt.Resume != "") {

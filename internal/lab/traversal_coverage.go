@@ -32,13 +32,18 @@ const (
 )
 
 type handCoverage struct {
-	Hand          int                     `json:"hand"`
-	Attempts      uint64                  `json:"attempts"`
-	DecisionTrees uint64                  `json:"decision_trees"`
-	Formats       [2]uint64               `json:"decision_trees_hu_3max,omitzero"`
-	Streets       [4]uint64               `json:"street_trees"`
-	Rows          [4]uint64               `json:"street_rows"`
-	ByFormat      [2]streetFormatCoverage `json:"street_coverage_hu_3max,omitzero"`
+	Hand              int                     `json:"hand"`
+	Attempts          uint64                  `json:"attempts"`
+	DecisionTrees     uint64                  `json:"decision_trees"`
+	Formats           [2]uint64               `json:"decision_trees_hu_3max,omitzero"`
+	Streets           [4]uint64               `json:"street_trees"`
+	Rows              [4]uint64               `json:"street_rows"`
+	ByFormat          [2]streetFormatCoverage `json:"street_coverage_hu_3max,omitzero"`
+	Pots              [2]streetFormatCoverage `json:"three_way_side_pot_coverage,omitzero"`
+	PotTrees          [2]uint64               `json:"three_way_side_pot_trees,omitzero"`
+	ThreeMaxTarget    int                     `json:"three_max_target,omitempty"`
+	ThreeMaxShortfall int                     `json:"three_max_shortfall,omitempty"`
+	ExtraSelected     int                     `json:"extra_3max_selected,omitempty"`
 }
 
 type streetFormatCoverage struct {
@@ -58,6 +63,7 @@ type coverageLine struct {
 	Hands         []handCoverage       `json:"hands,omitempty"`
 	Actions       []MonitorActionGroup `json:"traversal_actions,omitempty"`
 	Sampled       bool                 `json:"sampled_actions_complete,omitempty"`
+	ExtraPrefixes int                  `json:"extra_3max_prefixes,omitempty"`
 }
 
 type traversalCoverage struct {
@@ -67,6 +73,7 @@ type traversalCoverage struct {
 	Shards        int            `json:"sha_verified_shards"`
 	PrefixBank    bool           `json:"prefix_bank,omitempty"`
 	FormatStreets bool           `json:"format_streets_available,omitempty"`
+	PotCoverage   bool           `json:"pot_coverage_available,omitempty"`
 	Total         coverageLine   `json:"total"`
 	Hands         []handCoverage `json:"hands"`
 	Lines         []coverageLine `json:"lines"`
@@ -115,6 +122,12 @@ func (r traversalCoverage) formatCoverageConsistent() bool {
 				if n != h.ByFormat[0].Streets[i]+h.ByFormat[1].Streets[i] ||
 					h.Rows[i] != h.ByFormat[0].Rows[i]+h.ByFormat[1].Rows[i] {
 					return false
+				}
+				for k, pot := range h.Pots {
+					if pot.Rows[i] > h.ByFormat[1].Rows[i] || pot.Streets[i] > h.ByFormat[1].Streets[i] ||
+						pot.Streets[i] > h.PotTrees[k] || h.PotTrees[k] > h.Formats[1] {
+						return false
+					}
 				}
 			}
 		}
@@ -188,12 +201,13 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		return false, fmt.Errorf("G%d: got %d sealed shards, expected %d", it, len(tasks), want)
 	}
 	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: b.run, Generation: it, Shards: want,
-		PrefixBank: o.PrefixBank, FormatStreets: true, Lines: make([]coverageLine, o.PopulationSize)}
+		PrefixBank: o.PrefixBank, FormatStreets: true, PotCoverage: true, Lines: make([]coverageLine, o.PopulationSize)}
 	byLine := make([]coverageHands, o.PopulationSize)
 	actions := make([]coverageActions, o.PopulationSize)
 	for i := range byLine {
 		byLine[i] = make(coverageHands)
 	}
+	var prefix *PrefixBankReport
 	if o.PrefixBank {
 		bank, err := ledger.ReadPrefixBankTask(ctx, dsn, b.run, it)
 		if err != nil {
@@ -213,9 +227,11 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		if !validPrefixBankReport(&saved.Report, o, false) {
 			return false, fmt.Errorf("invalid prefix bank action coverage")
 		}
+		prefix = &saved.Report
 		for i, l := range saved.Report.Lines {
 			copy(actions[i].sampled[0][:], l.PrefixHero)
 			copy(actions[i].sampled[1][:], l.PrefixOpponents)
+			report.Lines[i].ExtraPrefixes = l.ExtraPrefixes
 		}
 	}
 	roster := make([]*wire.Model, o.PopulationSize) // Only the root seed and seat matter for coverage.
@@ -268,6 +284,22 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 			Attempts: counts.Roots, Reached: sumCoverage(counts.RegretHandReached), DecisionTrees: treeCount,
 			Rows: counts.Examples, Nodes: counts.Nodes, Leaves: counts.MatchedHand.SettledLeaves, Aborted: counts.MatchedHand.AbortedRoots,
 		})
+	}
+	if prefix != nil {
+		for l, line := range prefix.Lines {
+			for _, bin := range line.Bins {
+				if bin.ThreeMaxTarget == 0 {
+					continue
+				}
+				h := byLine[l][bin.Hand]
+				if h == nil {
+					return false, fmt.Errorf("missing scheduled 3-Max quota on hand %d", bin.Hand)
+				}
+				h.ThreeMaxTarget = bin.ThreeMaxTarget
+				h.ThreeMaxShortfall = max(0, bin.ThreeMaxTarget-int(h.Formats[1]))
+				h.ExtraSelected = bin.ExtraSelected
+			}
+		}
 	}
 	report.sealHands(byLine)
 	if !report.formatCoverageConsistent() {
@@ -342,8 +374,12 @@ func (m coverageHands) add(h handCoverage) {
 	}
 	total.Attempts += h.Attempts
 	total.DecisionTrees += h.DecisionTrees
+	total.ThreeMaxTarget += h.ThreeMaxTarget
+	total.ThreeMaxShortfall += h.ThreeMaxShortfall
+	total.ExtraSelected += h.ExtraSelected
 	for i, n := range h.Formats {
 		total.Formats[i] += n
+		total.PotTrees[i] += h.PotTrees[i]
 	}
 	for i, n := range h.Streets {
 		total.Streets[i] += n
@@ -351,6 +387,8 @@ func (m coverageHands) add(h handCoverage) {
 		for k, format := range h.ByFormat {
 			total.ByFormat[k].Streets[i] += format.Streets[i]
 			total.ByFormat[k].Rows[i] += format.Rows[i]
+			total.Pots[k].Streets[i] += h.Pots[k].Streets[i]
+			total.Pots[k].Rows[i] += h.Pots[k].Rows[i]
 		}
 	}
 }
@@ -384,6 +422,7 @@ func (l *coverageLine) add(x coverageLine) {
 	l.Nodes += x.Nodes
 	l.Leaves += x.Leaves
 	l.Aborted += x.Aborted
+	l.ExtraPrefixes += x.ExtraPrefixes
 }
 
 func sumCoverage(x []uint64) (out uint64) {
@@ -452,6 +491,12 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 			entry.Rows[street]++
 			format := players - 2
 			entry.ByFormat[format].Rows[street]++
+			for k, seen := range threeMaxPots(obs.Globals) {
+				if seen {
+					entry.Pots[k].Rows[street]++
+					group.pots[k] |= 1 << street
+				}
+			}
 			end, err := group.visit(h, street, players, obs.History)
 			if err != nil {
 				return nil, err
@@ -476,6 +521,16 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 				reached[cfr.RegretHandBand(h)]++
 				entry.DecisionTrees++
 				entry.Formats[format]++
+				for k, mask := range group.pots {
+					if mask != 0 {
+						entry.PotTrees[k]++
+					}
+					for s := range entry.Streets {
+						if mask&(1<<s) != 0 {
+							entry.Pots[k].Streets[s]++
+						}
+					}
+				}
 				for s := range entry.Streets {
 					if group.streets&(1<<s) != 0 {
 						entry.Streets[s]++
@@ -510,10 +565,27 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 	return hands, nil
 }
 
+// Mutually non-exclusive: all three still eligible (live or all-in),
+// and an already contested side pot (two eligible players have committed
+// chips above a third, all-in player's cap). Neither includes folded seats.
+func threeMaxPots(g []int32) [2]bool {
+	if len(g) < 28 || g[1] != 3 || g[19] < 2 || g[23] < 2 || g[27] < 2 {
+		return [2]bool{}
+	}
+	for seat := range 3 {
+		i := 17 + 4*seat
+		if g[i+2] == 2 && g[i] > 0 && g[i] < g[17+4*((seat+1)%3)] && g[i] < g[17+4*((seat+2)%3)] {
+			return [2]bool{true, true}
+		}
+	}
+	return [2]bool{true, false}
+}
+
 type decisionTreeCoverage struct {
 	hand    int
 	players int
 	streets uint8
+	pots    [2]uint8
 	prefix  []int32
 }
 

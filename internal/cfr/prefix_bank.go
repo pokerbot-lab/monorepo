@@ -13,6 +13,21 @@ import (
 func CollectHandBoundaries(ctx context.Context, rules poker.Rules, seed uint64, seat, horizon int, table Table,
 	c *Counters, actions *TraversalActions,
 ) ([]poker.HandBoundary, error) {
+	return collectHandBoundaries(ctx, rules, seed, seat, horizon, table, c, actions, false)
+}
+
+// CollectThreeMaxBoundaries plays a fresh natural tournament and stops when
+// three-handed play is no longer reachable. There is no change to its policies,
+// deals, clocks or stacks before that point.
+func CollectThreeMaxBoundaries(ctx context.Context, rules poker.Rules, seed uint64, seat, horizon int, table Table,
+	c *Counters,
+) ([]poker.HandBoundary, error) {
+	return collectHandBoundaries(ctx, rules, seed, seat, horizon, table, c, nil, true)
+}
+
+func collectHandBoundaries(ctx context.Context, rules poker.Rules, seed uint64, seat, horizon int, table Table,
+	c *Counters, actions *TraversalActions, threeMaxOnly bool,
+) ([]poker.HandBoundary, error) {
 	s := poker.New(rules, seed)
 	r := poker.RNG(poker.Seed(seed, 20, uint64(seat)))
 	out := make([]poker.HandBoundary, 0, min(horizon, 12))
@@ -26,7 +41,7 @@ func CollectHandBoundaries(ctx context.Context, rules poker.Rules, seed uint64, 
 			h.Add(a.Players, a.Street, a.ToCall, a.Slot)
 		}
 	}
-	for !s.Terminal() && s.Hand <= horizon && s.Players[seat].Finish == 0 {
+	for !s.Terminal() && s.Hand <= horizon && s.Players[seat].Finish == 0 && (!threeMaxOnly || s.Active() == 3) {
 		if b, ok := s.HandBoundary(); ok {
 			out = append(out, b)
 		}

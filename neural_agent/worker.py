@@ -29,6 +29,7 @@ from .optimizer import OptimizerState, checkpoint_file
 from .proto import lab_pb2 as pb
 from .proto import lab_pb2_grpc
 from .replay_audit import CURVE_STEPS, AdvantageReplayAudit
+from .three_max_replay import ThreeMaxReplay
 from .transport import worker_channel
 
 
@@ -265,6 +266,11 @@ class Worker:
         opening_quota = job.advantage_opening_quota
         if not 0 <= opening_quota < job.batch_size or opening_quota and job.head != "advantage":
             raise ValueError("opening quotas require an Advantage minibatch with space for other decisions")
+        if job.advantage_3max_replay and (
+            job.head != "advantage" or not job.exact_blind_clock or job.batch_size < 16
+            or job.reservoir_size < job.batch_size or opening_quota or job.HasField("advantage_replay_cap")
+        ):
+            raise ValueError("3-Max replay requires exact-clock Advantage and no other replay overrides")
         current_replay = None
         if job.HasField("advantage_replay_cap"):
             if job.head != "advantage":
@@ -285,7 +291,7 @@ class Worker:
             raise ValueError("lineage link without a parent")
         trace = self.audit_advantage_replay and job.head == "advantage"
         if trace and (remote or snapshots or current_replay is not None or job.steps != CURVE_STEPS[-1]
-                      or job.HasField("lineage_parent")):
+                      or job.HasField("lineage_parent") or job.advantage_3max_replay):
             raise ValueError("replay audit requires a local scratch Advantage curve")
         if remote:
             temporary_directory = self.artifacts.root
@@ -299,7 +305,8 @@ class Worker:
         torch.manual_seed(job.seed % (2**63 - 1))
         with closing(self.training_shards(job, cancel)) as shards:
             rows, seen = reservoir(shards, job.reservoir_size, rng, cancel, current_replay, job.exact_blind_clock)
-        replay = OpeningReplay(rows, opening_quota, cancel) if opening_quota else None
+        three_max = ThreeMaxReplay(rows, cancel) if job.advantage_3max_replay else None
+        replay = OpeningReplay(rows, opening_quota, cancel) if opening_quota else three_max
         audit = AdvantageReplayAudit(rows, path) if trace else None
         batch_size = min(job.batch_size, len(rows))
         if self.device.type == "cuda":
@@ -332,7 +339,7 @@ class Worker:
 
         loss_sum = 0.0
         if snapshots:
-            state = OptimizerState(job.plan_id, self.device, net, optimizer, rng, len(rows), seen)
+            state = OptimizerState(job.plan_id, self.device, net, optimizer, rng, len(rows), seen, three_max, batch_size)
             if job.resume_step:
                 with self.artifacts.fetch(job.resume_checkpoint, retain=False, cancel=cancel) as checkpoint:
                     loss_sum = state.restore(checkpoint, job.resume_step)
@@ -392,13 +399,16 @@ class Worker:
             loss=loss_sum / job.steps,
             resumed_from_step=job.resume_step,
             advantage_opening_quota=opening_quota,
-            advantage_opening_pool=len(replay.openings) if replay is not None else 0,
+            advantage_opening_pool=len(replay.openings) if opening_quota else 0,
             policy_initialized=job.HasField("policy_init"),
             policy_learning_rate=policy_lr,
             lineage_parent_id=job.lineage_parent.id,
         )
         if current_replay is not None:
             trained.advantage_replay_cap.CopyFrom(job.advantage_replay_cap)
+        if three_max is not None:
+            trained.three_max_replay.CopyFrom(
+                three_max.receipt(job.steps * min(batch_size, len(three_max.index))))
         if self.device.type == "cuda":
             trained.cuda_memory.peak_allocated_bytes = torch.cuda.max_memory_allocated(self.device)
             trained.cuda_memory.peak_reserved_bytes = torch.cuda.max_memory_reserved(self.device)
@@ -485,7 +495,8 @@ def serve(worker, channel, device):
         yield pb.Event(ready=device, supports_optimizer_checkpoints=True, supports_policy_initialization=True,
                        supports_advantage_opening_quota=True, supports_advantage_replay_cap=True,
                        supports_policy_learning_rate=True, supports_lineage_initialization=True,
-                       supports_exact_blind_clock=True, supports_stable_advantage_inference=True)
+                       supports_exact_blind_clock=True, supports_stable_advantage_inference=True,
+                       supports_advantage_3max_replay=True)
         while (event := queue.get()) is not None:
             if cancelled.is_set():
                 return

@@ -80,6 +80,7 @@ message Training {
   ArtifactLink lineage_parent_link = 23;
   bool exact_blind_clock = 24; // Require obs-v2 training rows and parents.
   bool stable_advantage_inference = 25; // Record the inference recipe in this Advantage checkpoint.
+  bool advantage_3max_replay = 26; // Mild, duplicate-free 3-Max replay sampler, v1.
 }
 message Progress {
   int32 step = 1;
@@ -103,6 +104,16 @@ message Trained {
   AdvantageReplayCap advantage_replay_cap = 10; // Echoed only after verifying and applying the plan.
   double policy_learning_rate = 11; // Echoed override, zero for the legacy recipe.
   string lineage_parent_id = 12; // Echoed only with a validated lineage initialization.
+  ThreeMaxReplay three_max_replay = 13;
+}
+message ThreeMaxReplay {
+  int64 unique_observations = 1;
+  // Four streets for each band: <=6 (multiway postflop or a contested side pot),
+  // 7–10, 11–15, and 16+. All require 3-Max tournament format.
+  repeated int64 pool = 2; // Retained rows before sampling (includes repeated observations).
+  repeated int64 draws = 3; // Actual rows in optimizer minibatches, cumulative through resume.
+  repeated int64 bonus = 4; // Subset of draws added by the second lottery.
+  int64 sampled_rows = 5; // All optimizer minibatch entries, including non-target rows.
 }
 message TrainingCheckpoint {
   int32 step = 1;
@@ -135,6 +146,7 @@ message Event {
   bool supports_lineage_initialization = 13; // Set on readiness.
   bool supports_exact_blind_clock = 14; // Set on readiness.
   bool supports_stable_advantage_inference = 15; // Set on readiness.
+  bool supports_advantage_3max_replay = 16; // Set on readiness.
 }
 service Neural {
   rpc Connect(stream Event) returns (stream Request);

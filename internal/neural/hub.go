@@ -24,23 +24,24 @@ type Hub struct {
 }
 
 type session struct {
-	device                string
-	optimizerCheckpoints  bool
-	policyInitialization  bool
-	lineageInitialization bool
-	advantageOpeningQuota bool
-	advantageReplayCap    bool
-	policyLearningRate    bool
-	exactBlindClock       bool
-	stableAdvantage       bool
-	tx                    chan *wire.Request
-	done                  chan struct{}
-	slot                  chan struct{}
-	abort                 chan struct{}
-	once                  sync.Once
-	next                  atomic.Uint64
-	mu                    sync.Mutex
-	calls                 map[uint64]*call
+	device                  string
+	optimizerCheckpoints    bool
+	policyInitialization    bool
+	lineageInitialization   bool
+	advantageOpeningQuota   bool
+	advantageReplayCap      bool
+	advantageThreeMaxReplay bool
+	policyLearningRate      bool
+	exactBlindClock         bool
+	stableAdvantage         bool
+	tx                      chan *wire.Request
+	done                    chan struct{}
+	slot                    chan struct{}
+	abort                   chan struct{}
+	once                    sync.Once
+	next                    atomic.Uint64
+	mu                      sync.Mutex
+	calls                   map[uint64]*call
 }
 
 type call struct {
@@ -65,15 +66,16 @@ func (h *Hub) Connect(stream wire.Neural_ConnectServer) error {
 	}
 	s := &session{
 		device: hello.GetReady(), tx: make(chan *wire.Request), done: make(chan struct{}),
-		optimizerCheckpoints:  hello.GetSupportsOptimizerCheckpoints(),
-		policyInitialization:  hello.GetSupportsPolicyInitialization(),
-		lineageInitialization: hello.GetSupportsLineageInitialization(),
-		advantageOpeningQuota: hello.GetSupportsAdvantageOpeningQuota(),
-		advantageReplayCap:    hello.GetSupportsAdvantageReplayCap(),
-		policyLearningRate:    hello.GetSupportsPolicyLearningRate(),
-		exactBlindClock:       hello.GetSupportsExactBlindClock(),
-		stableAdvantage:       hello.GetSupportsStableAdvantageInference(),
-		slot:                  make(chan struct{}, 1), abort: make(chan struct{}), calls: make(map[uint64]*call),
+		optimizerCheckpoints:    hello.GetSupportsOptimizerCheckpoints(),
+		policyInitialization:    hello.GetSupportsPolicyInitialization(),
+		lineageInitialization:   hello.GetSupportsLineageInitialization(),
+		advantageOpeningQuota:   hello.GetSupportsAdvantageOpeningQuota(),
+		advantageReplayCap:      hello.GetSupportsAdvantageReplayCap(),
+		advantageThreeMaxReplay: hello.GetSupportsAdvantage_3MaxReplay(),
+		policyLearningRate:      hello.GetSupportsPolicyLearningRate(),
+		exactBlindClock:         hello.GetSupportsExactBlindClock(),
+		stableAdvantage:         hello.GetSupportsStableAdvantageInference(),
+		slot:                    make(chan struct{}, 1), abort: make(chan struct{}), calls: make(map[uint64]*call),
 	}
 	h.mu.Lock()
 	if h.worker != nil {
@@ -181,6 +183,9 @@ func (h *Hub) request(ctx context.Context, req *wire.Request, progress func(*wir
 	}
 	if req.GetTraining().GetAdvantageReplayCap() != nil && !s.advantageReplayCap {
 		return nil, fmt.Errorf("neural worker does not support an Advantage replay cap; update the worker")
+	}
+	if req.GetTraining().GetAdvantage_3MaxReplay() && !s.advantageThreeMaxReplay {
+		return nil, fmt.Errorf("neural worker does not support 3-Max Advantage replay; update the worker")
 	}
 	if req.GetTraining().GetPolicyLearningRate() != 0 && !s.policyLearningRate {
 		return nil, fmt.Errorf("neural worker does not support Policy learning-rate overrides; update the worker")

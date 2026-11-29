@@ -11,6 +11,7 @@ const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
   "cohort-matched-regret": "Траверс Chip EV", "cohort-chip-regret": "Траверс Chip EV",
   "cohort-prefix-bank": "Банк стартов", "cohort-prefix-selection": "Заполнение квот",
+  "cohort-prefix-extra": "Добор стартов 3‑Max",
   "monitor-holdout": "Контрольная выборка",
   "matched-arena": "Независимая арена",
 };
@@ -193,6 +194,15 @@ function training() {
   });
   content.replaceChildren(fitChart(), section("Метрики выбранной сети",
     rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Строки fit", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
+  const replays = data.filter(x => x.three_max_replay && x.validation_iteration === x.iteration);
+  if (replays.length) {
+    content.append(section("3‑Max в minibatch", note("Только целевые ситуации. Доля пула — от строк в reservoir до выборки, доля фита — от всех строк, прошедших через AdamW."),
+      table(["Линия", "Фит", "Уник. наблюдений в пуле", "Доля пула", "Доля фита", "Из них добавлено"], replays.map(x => {
+        const r = x.three_max_replay;
+        return [x.line, `G${x.iteration}`, int(r.unique_observations), fmtShare(coverageSum(r.pool), x.rows),
+          fmtShare(coverageSum(r.draws), r.sampled_rows), int(coverageSum(r.bonus))];
+      }))));
+  }
 }
 
 const actionNetworkKey = m => `${m.head}:${m.line}`;
@@ -410,8 +420,8 @@ function generationsPicker() {
 }
 
 function traversalCounters(s) {
-  if (s.stage === "cohort-prefix-bank") {
-    return cards([["Префиксы", `G${s.iteration} · ${int(s.done)} / ${int(s.total)}`],
+  if (["cohort-prefix-bank", "cohort-prefix-extra"].includes(s.stage)) {
+    return cards([[s.stage === "cohort-prefix-extra" ? "Доп. префиксы 3‑Max" : "Префиксы", `G${s.iteration} · ${int(s.done)} / ${int(s.total)}`],
       ["Узлы", int(s.nodes)], ["Средний батч", num(s.inference?.mean_batch_size, 1)],
       ["Пик батча", int(s.inference?.max_batch_size)]]);
   }
@@ -474,6 +484,8 @@ function coverageValues(h) {
 function wholeCoverage(report) {
   const street_trees = [0, 0, 0, 0], street_rows = [0, 0, 0, 0], decision_trees_hu_3max = [0, 0];
   const street_coverage_hu_3max = Array.from({length: 2}, () => ({street_trees: [0, 0, 0, 0], street_rows: [0, 0, 0, 0]}));
+  const three_way_side_pot_trees = [0, 0], pot_rows = [0, 0];
+  let three_max_target = 0, three_max_shortfall = 0, extra_3max_selected = 0;
   report?.hands.forEach(h => {
     h.street_trees.forEach((n, i) => { street_trees[i] += n; });
     h.street_rows?.forEach((n, i) => { street_rows[i] += n; });
@@ -482,8 +494,14 @@ function wholeCoverage(report) {
       f.street_trees.forEach((n, i) => { street_coverage_hu_3max[k].street_trees[i] += n; });
       f.street_rows.forEach((n, i) => { street_coverage_hu_3max[k].street_rows[i] += n; });
     });
+    h.three_way_side_pot_trees?.forEach((n, k) => { three_way_side_pot_trees[k] += n; });
+    h.three_way_side_pot_coverage?.forEach((p, k) => { pot_rows[k] += coverageSum(p.street_rows); });
+    three_max_target += h.three_max_target || 0;
+    three_max_shortfall += h.three_max_shortfall || 0;
+    extra_3max_selected += h.extra_3max_selected || 0;
   });
-  return {decision_trees: report?.total.decision_trees || 0, street_trees, street_rows, decision_trees_hu_3max, street_coverage_hu_3max};
+  return {decision_trees: report?.total.decision_trees || 0, street_trees, street_rows, decision_trees_hu_3max,
+    street_coverage_hu_3max, three_way_side_pot_trees, pot_rows, three_max_target, three_max_shortfall, extra_3max_selected};
 }
 
 function coverageTable(report, previous, lastHand) {
@@ -533,7 +551,7 @@ function networkCoverage(report, line) {
   const data = report?.lines.find(l => l.line === line);
   if (!data?.hands?.length) return undefined;
   return {generation: report.generation, total: data, hands: data.hands, banked: report.prefix_bank,
-    formatStreets: report.format_streets_available};
+    formatStreets: report.format_streets_available, potCoverage: report.pot_coverage_available};
 }
 
 function formatCoverageSection(report, previous, lastHand, format) {
@@ -541,7 +559,8 @@ function formatCoverageSection(report, previous, lastHand, format) {
   const old = new Map((previous?.hands || []).map(h => [h.hand, h]));
   const hands = Array.from({length: lastHand}, (_, i) => i + 1);
   const points = hands.map(h => [`№${h}`, now.get(h), old.get(h), false]);
-  points.push(["Всего", wholeCoverage(report), wholeCoverage(previous), true]);
+  const totals = wholeCoverage(report);
+  points.push(["Всего", totals, wholeCoverage(previous), true]);
   const hasTreeTotals = report.formatStreets || report.banked;
   const getCells = (r, h) => r?.formatStreets ? coverageValues(h?.street_coverage_hu_3max?.[format]).slice(1) : undefined;
   const entries = points.map(([name, h, before, total]) => ({
@@ -558,6 +577,10 @@ function formatCoverageSection(report, previous, lastHand, format) {
       const unique = e.h?.decision_trees_hu_3max?.[format] || 0;
       const n = e.h?.decision_trees || 0;
       hand.append(el("small", `Уник. ${int(unique)}${n ? ` · ${fmtShare(unique, n)}` : ""}`, "coverage-change"));
+    }
+    if (format === 1 && e.h?.three_max_target) {
+      hand.append(el("small", `Цель ${int(e.h.three_max_target)} · Недобор ${int(e.h.three_max_shortfall || 0)}`, "coverage-change"));
+      if (e.h.extra_3max_selected) hand.append(el("small", `Назначено из добора: ${int(e.h.extra_3max_selected)}`, "coverage-change"));
     }
     return [hand, ...e.shares.map((all, i) => {
       if (!e.current) return "—";
@@ -583,7 +606,17 @@ function formatCoverageSection(report, previous, lastHand, format) {
       previous && !previous.formatStreets ? `У G${previous.generation} нет разбивки по формату; дельты недоступны.` :
       previous ? "Цвет показывает изменение доли, не силу модели." : "Цвет показывает долю от 0% до 100%, не силу модели."}`
     : "Разбивка по улицам недоступна. Прочерк — нет данных, не ноль. Известные уникальные деревья указаны в строках.";
-  return section(title, note(explanation), grid);
+  const box = section(title, note(explanation));
+  if (format === 1 && report.potCoverage) {
+    const count = coverageMetric === "rows" ? totals.pot_rows : totals.three_way_side_pot_trees;
+    const unit = coverageMetric === "rows" ? "строк" : "уник. деревьев";
+    box.append(note(`Трое ещё претендуют на банк: ${int(count[0])} ${unit}. Оспариваемый побочный банк уже есть: ${int(count[1])} ${unit}.`));
+  }
+  if (format === 1 && report.total.extra_3max_prefixes) {
+    box.append(note(`Проверено дополнительных естественных префиксов: ${int(report.total.extra_3max_prefixes)}.`));
+  }
+  box.append(grid);
+  return box;
 }
 
 function percentageGraph(points, label) {
