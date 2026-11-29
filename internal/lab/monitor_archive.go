@@ -59,7 +59,7 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 		h[len(h)-1] = g
 	}
 	m := archiveMonitor(archive)
-	m.coverage = newCoverageBook(filepath.Dir(o.Manifest), archive.Status.Run)
+	m.coverage = newCoverageBook(filepath.Dir(o.Manifest), archive.Status.Run, archive.Options.ChipParent)
 	if archive.Options.DirectAdvantage {
 		m.decisions = &decisionBook{dir: filepath.Dir(o.Manifest), run: archive.Status.Run, parent: archive.Options.ChipParent}
 	}

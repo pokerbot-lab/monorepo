@@ -56,6 +56,34 @@ svg text { fill: var(--muted); font-size: .75rem }
   background: linear-gradient(90deg, hsl(0 69% 25%), var(--surface), hsl(120 69% 25%));
   outline: 1px solid var(--stroke);
 }
+.coverage-disclosure { margin-top: 0 }
+.coverage-disclosure > summary { font-size: 1.15rem; font-weight: 700 }
+.coverage-disclosure > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.coverage-disclosure[open] > summary { margin-bottom: .6rem }
+.coverage-heat-panel {
+  --coverage-balance-hu: #3b8edb;
+  --coverage-balance-neutral: #69767a;
+  --coverage-balance-three: #f49a4b;
+}
+.coverage-heatmaps { display: flex; align-items: flex-start; gap: clamp(8px, 2vw, 24px) }
+.coverage-heatmap {
+  --heat-square: 8px;
+  width: auto; flex: 0 0 auto; border-collapse: separate; border-spacing: 3px 1px;
+  font-size: .6rem; line-height: 1;
+}
+.coverage-heatmap caption { color: var(--text); font-size: .75rem; font-weight: 700; white-space: nowrap; padding-bottom: .2rem }
+.coverage-heatmap :is(th, td) { text-align: center; padding: 0; border: 0; height: var(--heat-square) }
+.coverage-heatmap tbody th { min-width: 1.1rem; text-align: right; font-weight: 400; padding-right: 2px }
+.coverage-heatmap tbody tr:last-child :is(th, td) { border-top: 1px solid var(--stroke); padding-top: 2px }
+.coverage-heatmap :is(th, td):last-child { border-left: 1px solid var(--stroke); padding-left: 2px }
+.coverage-heat-square { display: block; width: var(--heat-square); height: var(--heat-square); background: var(--heat-color, transparent) }
+.coverage-heat-square[data-empty] { border: 1px dotted var(--stroke) }
+.coverage-heat-legends { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; margin-top: .65rem }
+.coverage-heat-legend { display: flex; align-items: center; gap: .36rem }
+.coverage-heat-legend .coverage-scale { width: clamp(36px, 10vw, 78px); height: .5rem }
+.coverage-heat-difference-scale {
+  background: linear-gradient(90deg, var(--coverage-balance-hu), var(--coverage-balance-neutral), var(--coverage-balance-three));
+}
 .coverage-table { overflow: visible }
 .coverage-table table { table-layout: fixed }
 .coverage-table :is(th, td) { padding: 0; border: 1px solid var(--stroke); text-align: center }

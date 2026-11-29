@@ -70,6 +70,7 @@ type traversalCoverage struct {
 	Protocol      string         `json:"protocol"`
 	Run           string         `json:"run"`
 	Generation    int            `json:"generation"`
+	Parent        bool           `json:"parent,omitempty"`
 	Shards        int            `json:"sha_verified_shards"`
 	PrefixBank    bool           `json:"prefix_bank,omitempty"`
 	FormatStreets bool           `json:"format_streets_available,omitempty"`
@@ -88,25 +89,61 @@ type coverageBook struct {
 	changes  int
 }
 
-func newCoverageBook(dir, run string) *coverageBook {
+func newCoverageBook(dir, run string, parent *ChipParent) *coverageBook {
 	book := &coverageBook{dir: dir, run: run, reports: make(map[int]traversalCoverage)}
-	for p := range 64 {
-		for _, path := range []string{book.path(p + 1), book.legacyPath(p + 1)} {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			var report traversalCoverage
-			if json.Unmarshal(raw, &report) == nil && supportedTraversalCoverage(report.Protocol) &&
-				(report.Protocol != traversalCoverageVersion || report.formatCoverageConsistent()) &&
-				report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
-				book.reports[p+1] = report
-				book.changes++
-				break
-			}
+	for it := 1; it <= 64; it++ {
+		if report, ok := book.read(it); ok {
+			book.remember(report)
+		}
+	}
+	if parent != nil && parent.Run != run && supervisedRunID.MatchString(parent.Run) && parent.Generation > 0 {
+		source := coverageBook{dir: filepath.Join(filepath.Dir(dir), parent.Run), run: parent.Run}
+		if report, ok := source.read(parent.Generation); ok && report.matchesParent(parent) {
+			report.Parent = true
+			book.remember(report)
 		}
 	}
 	return book
+}
+
+func (b *coverageBook) read(it int) (traversalCoverage, bool) {
+	for _, path := range []string{b.path(it), b.legacyPath(it)} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var r traversalCoverage
+		if json.Unmarshal(raw, &r) == nil && supportedTraversalCoverage(r.Protocol) &&
+			(r.Protocol != traversalCoverageVersion || r.formatCoverageConsistent()) &&
+			r.Run == b.run && r.Generation == it && !r.Parent && r.Total.Attempts > 0 {
+			return r, true
+		}
+	}
+	return traversalCoverage{}, false
+}
+
+func (r traversalCoverage) matchesParent(p *ChipParent) bool {
+	if len(p.Lines) != 5 || len(r.Lines) != len(p.Lines) {
+		return false
+	}
+	var rows uint64
+	for i, line := range r.Lines {
+		if line.Line != fmt.Sprintf("line-%02d", i) || len(line.Hands) == 0 || line.Rows != p.Lines[i].Rows || line.Rows == 0 {
+			return false
+		}
+		rows += line.Rows
+	}
+	return rows == r.Total.Rows
+}
+
+func (b *coverageBook) remember(r traversalCoverage) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reports[r.Generation].complete() {
+		return
+	}
+	b.reports[r.Generation] = r
+	b.changes++
 }
 
 func (r traversalCoverage) formatCoverageConsistent() bool {
@@ -154,7 +191,10 @@ func supportedTraversalCoverage(version string) bool {
 func (b *coverageBook) has(it int) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	r := b.reports[it]
+	return b.reports[it].complete()
+}
+
+func (r traversalCoverage) complete() bool {
 	return r.Protocol == traversalCoverageVersion && r.FormatStreets && len(r.Lines) == 5 &&
 		!slices.ContainsFunc(r.Lines, func(l coverageLine) bool { return len(l.Hands) == 0 })
 }
@@ -183,6 +223,10 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	if osrc == nil || o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationSize != 5 || o.Roots < 1 ||
 		o.ShardSize < 1 || it <= o.baseGeneration() || it > o.Iterations {
 		return false, fmt.Errorf("invalid Chip EV coverage scope")
+	}
+	if report, ok := b.read(it); ok && report.complete() {
+		b.remember(report)
+		return true, nil
 	}
 	dsn := os.Getenv("POKERLAB_POSTGRES_DSN")
 	if dsn == "" {
@@ -311,10 +355,7 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	if err := writeJSON(b.path(it), report); err != nil {
 		return false, err
 	}
-	b.mu.Lock()
-	b.reports[it] = report
-	b.changes++
-	b.mu.Unlock()
+	b.remember(report)
 	return true, nil
 }
 

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"pokerlab/internal/cfr"
@@ -127,14 +129,14 @@ func TestMixedShardsDoNotLookLikeCompleteSampledActionHistory(t *testing.T) {
 func TestTraversalCoverageOnTheDashboardBeforeFitsCommit(t *testing.T) {
 	const id = "run-12345"
 	dir := t.TempDir()
-	book := newCoverageBook(dir, id)
+	book := newCoverageBook(dir, id, nil)
 	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: id, Generation: 10, FormatStreets: true,
 		Total: coverageLine{Attempts: 8192, Reached: 3601}, Hands: []handCoverage{{Hand: 1}}}
 	if err := writeJSON(book.path(10), report); err != nil {
 		t.Fatal(err)
 	}
 	m := NewMonitor(id, 19, nil)
-	m.coverage = newCoverageBook(dir, id)
+	m.coverage = newCoverageBook(dir, id, nil)
 	m.Stage(10, "train", "Advantage", "steps", 12288, nil)
 	if x := m.live(); x.Committed != 0 || x.CoverageRevision != 1 {
 		t.Fatalf("coverage should be live before first commit: %+v", x)
@@ -173,13 +175,13 @@ func TestTraversalMatricesAreSeparatedByLine(t *testing.T) {
 func TestTraversalCoverageAggregateCanBeUpgraded(t *testing.T) {
 	const id = "run-12345"
 	dir := t.TempDir()
-	book := newCoverageBook(dir, id)
+	book := newCoverageBook(dir, id, nil)
 	old := traversalCoverage{Protocol: traversalCoverageActions, Run: id, Generation: 10, PrefixBank: true,
 		Total: coverageLine{Attempts: 40960}}
 	if err := writeJSON(book.legacyPath(10), old); err != nil {
 		t.Fatal(err)
 	}
-	book = newCoverageBook(dir, id)
+	book = newCoverageBook(dir, id, nil)
 	if book.has(10) || len(book.list()) != 1 {
 		t.Fatal("old aggregate must remain visible but should be rebuilt from shards when available")
 	}
@@ -191,7 +193,7 @@ func TestTraversalCoverageAggregateCanBeUpgraded(t *testing.T) {
 	if err := writeJSON(book.path(10), old); err != nil {
 		t.Fatal(err)
 	}
-	if !newCoverageBook(dir, id).has(10) {
+	if !newCoverageBook(dir, id, nil).has(10) {
 		t.Fatal("complete line matrices were not recovered")
 	}
 }
@@ -214,5 +216,33 @@ func TestTraversalCoverageKeepsFormatSumsSeparateInAggregate(t *testing.T) {
 			h.Rows[i] != h.ByFormat[0].Rows[i]+h.ByFormat[1].Rows[i] {
 			t.Fatalf("format sums do not equal the all-formats matrix on street %d: %+v", i, h)
 		}
+	}
+}
+
+func TestTraversalCoverageLoadsOnlyMatchingPinnedParent(t *testing.T) {
+	dir := t.TempDir()
+	sourceID, childID := "run-1234", "run-2345"
+	source := newCoverageBook(filepath.Join(dir, sourceID), sourceID, nil)
+	if err := os.Mkdir(source.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const it = 25
+	r := traversalCoverage{Protocol: traversalCoverageVersion, Run: sourceID, Generation: it,
+		FormatStreets: true, Total: coverageLine{Attempts: 10, Rows: 5}, Lines: make([]coverageLine, 5)}
+	p := &ChipParent{Run: sourceID, Generation: it, Lines: make([]ChipParentLine, 5)}
+	for i := range r.Lines {
+		r.Lines[i] = coverageLine{Line: "line-0" + string(rune('0'+i)), Rows: 1, Hands: []handCoverage{{Hand: 1}}}
+		p.Lines[i].Rows = 1
+	}
+	if err := writeJSON(source.path(it), r); err != nil {
+		t.Fatal(err)
+	}
+	got := newCoverageBook(filepath.Join(dir, childID), childID, p).list()
+	if len(got) != 1 || !got[0].Parent || got[0].Run != sourceID || got[0].Generation != it {
+		t.Fatalf("missing baseline report: %#v", got)
+	}
+	p.Lines[0].Rows++
+	if got := newCoverageBook(filepath.Join(dir, childID), childID, p).list(); len(got) != 0 {
+		t.Fatal("accepted a baseline that did not match the parent replay")
 	}
 }

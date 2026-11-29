@@ -147,6 +147,18 @@ func (f *monitorFollower) snapshot(ctx context.Context) monitorLive {
 	return f.archive().live()
 }
 
+func followerCoverageRange(o Options, s monitorLive) (first, last int) {
+	// The live API counts only commits in this run: until its first
+	// commit a continuation reports zero, not its absolute parent number.
+	committed := max(o.baseGeneration(), s.Committed)
+	first = max(o.baseGeneration()+1, committed-terminalReplayWindow+1)
+	last = committed
+	if s.Source == "live" {
+		last++ // Completed traversal precedes the fitness commit.
+	}
+	return first, min(o.Iterations, last)
+}
+
 func (f *monitorFollower) collect(ctx context.Context, o Options, osrc *objectstore.Store) {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -155,12 +167,8 @@ func (f *monitorFollower) collect(ctx context.Context, o Options, osrc *objectst
 		s := f.snapshot(ctx)
 		// Older payloads may already be retired. Existing JSON keeps their
 		// coverage. Always try the live generation before its fits finish.
-		first := max(o.baseGeneration()+1, s.Committed-terminalReplayWindow+1)
-		last := min(o.Iterations, s.Committed+1)
+		first, last := followerCoverageRange(o, s)
 		for it := first; it <= last && ctx.Err() == nil; it++ {
-			if it > s.Committed && s.Source != "live" {
-				continue
-			}
 			scan, cancel := context.WithTimeout(ctx, 90*time.Second)
 			ready, err := f.book.collect(scan, o, osrc, it)
 			cancel()

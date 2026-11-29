@@ -32,6 +32,12 @@ let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
 let coverageMetric = "trees";
+const coverageTablesKey = "pokerlab-traversal-collapsed-v1";
+const collapsedCoverage = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(coverageTablesKey) || "[]");
+  if (Array.isArray(saved)) for (const key of saved) collapsedCoverage.add(key);
+} catch { /* storage optional */ }
 let trendHand = "all", trendStreet = "total";
 let actionHistory = [], traversalActionHistory = [];
 let decisionAudits, decisionSelection;
@@ -554,6 +560,110 @@ function networkCoverage(report, line) {
     formatStreets: report.format_streets_available, potCoverage: report.pot_coverage_available};
 }
 
+function coverageDisclosure(key, title, ...items) {
+  const box = el("details", undefined, "surface coverage-disclosure");
+  box.dataset.coverageDetail = key;
+  box.open = !collapsedCoverage.has(key);
+  box.append(el("summary", title), ...items);
+  box.addEventListener("toggle", () => {
+    const closed = !box.open;
+    if (!box.isConnected || closed === collapsedCoverage.has(key)) return;
+    if (closed) collapsedCoverage.add(key);
+    else collapsedCoverage.delete(key);
+    try { localStorage.setItem(coverageTablesKey, JSON.stringify([...collapsedCoverage])); } catch { /* storage optional */ }
+  });
+  return box;
+}
+
+function formatCoverageValues(report, hand, format) {
+  return report?.formatStreets ? coverageValues(hand?.street_coverage_hu_3max?.[format]).slice(1) : undefined;
+}
+
+const formatShareColor = (n, all) => `hsl(${120 * n / all} 69% 25%)`;
+const coverageHeatColumns = [...coverageStreets, "Всего"];
+const coverageHeatTicks = ["П", "Ф", "Т", "Р", "Σ"];
+
+function coverageHeatmap(key, title, data, colorAndLabel) {
+  const grid = el("table", undefined, "coverage-heatmap");
+  grid.dataset.format = key;
+  grid.append(el("caption", title));
+  const head = el("thead"), headers = el("tr"), body = el("tbody");
+  const handHeader = el("th", "№");
+  handHeader.scope = "col";
+  handHeader.setAttribute("aria-label", "Раздача");
+  headers.append(handHeader);
+  for (const [i, name] of coverageHeatColumns.entries()) {
+    const th = el("th", coverageHeatTicks[i]);
+    th.scope = "col";
+    th.title = name;
+    th.setAttribute("aria-label", name);
+    headers.append(th);
+  }
+  head.append(headers);
+  grid.append(head, body);
+  for (const {hand, cells} of data) {
+    const tr = el("tr"), th = el("th", hand ?? "Σ");
+    const name = hand === null ? "Все раздачи" : `Раздача №${hand}`;
+    th.scope = "row";
+    th.title = name;
+    if (hand === null) th.setAttribute("aria-label", name);
+    tr.append(th);
+    for (const [i, cell] of cells.entries()) {
+      const td = el("td"), square = el("span", undefined, "coverage-heat-square");
+      const [color, description] = cell.hu === undefined ? ["", "Нет разбивки по формату"] :
+        !cell.all ? ["", "Нет наблюдений"] : colorAndLabel(cell);
+      const label = `${name} · ${coverageHeatColumns[i]} · ${title}: ${description}`;
+      td.title = label;
+      td.setAttribute("aria-label", label);
+      if (color) square.style.setProperty("--heat-color", color);
+      else square.dataset.empty = "";
+      td.append(square);
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+  return grid;
+}
+
+function formatCoverageHeatmaps(report, lastHand) {
+  const metric = coverageMetric === "rows" ? "строки regret" : "деревья";
+  const panel = el("div", undefined, "coverage-heat-panel");
+  panel.append(el("h3", `Баланс форматов · ${metric}`));
+  if (!report.formatStreets) panel.append(note("У этого поколения нет разбивки по формату и улицам."));
+  const hands = new Map(report.hands.map(h => [h.hand, h]));
+  const totals = wholeCoverage(report);
+  const data = [...Array.from({length: lastHand}, (_, i) => i + 1), null].map(hand => {
+    const h = hand === null ? totals : hands.get(hand);
+    const hu = formatCoverageValues(report, h, 0), three = formatCoverageValues(report, h, 1);
+    return {hand, cells: coverageValues(h).slice(1).map((all, i) => ({all, hu: hu?.[i], three: three?.[i]}))};
+  });
+  const share = key => cell => [formatShareColor(cell[key], cell.all),
+    `${int(cell[key])} из ${int(cell.all)} (${fmtShare(cell[key], cell.all)})`];
+  const diff = ({all, hu, three}) => {
+    const pp = 100 * (three - hu) / all;
+    const neutral = "var(--coverage-balance-neutral)";
+    const color = pp ? `color-mix(in srgb, ${neutral}, var(--coverage-balance-${pp > 0 ? "three" : "hu"}) ${Math.abs(pp)}%)` : neutral;
+    return [color, `${pp > 0 ? "+" : ""}${num(pp)} п.п. (3‑Max ${int(three)}, HU ${int(hu)})`];
+  };
+  const maps = el("div", undefined, "coverage-heatmaps scroll");
+  maps.append(coverageHeatmap("hu", "HU", data, share("hu")),
+    coverageHeatmap("3max", "3‑Max", data, share("three")),
+    coverageHeatmap("difference", "3‑Max − HU", data, diff));
+  const legend = el("div", undefined, "coverage-heat-legends");
+  const scale = (name, kind, marks) => {
+    const row = el("div", undefined, "coverage-heat-legend");
+    const key = el("span", undefined, `coverage-scale ${kind}`);
+    key.setAttribute("aria-hidden", "true");
+    row.append(el("small", name), el("small", marks[0]), key, el("small", marks[1]));
+    return row;
+  };
+  legend.append(scale("Доли:", "", ["0%", "100%"]),
+    scale("Разница:", "coverage-heat-difference-scale", ["−100 п.п. · HU", "+100 п.п. · 3‑Max"]),
+    el("small", "Середина шкалы разницы — паритет. Пустой квадрат — нет данных."));
+  panel.append(maps, legend);
+  return panel;
+}
+
 function formatCoverageSection(report, previous, lastHand, format) {
   const now = new Map(report.hands.map(h => [h.hand, h]));
   const old = new Map((previous?.hands || []).map(h => [h.hand, h]));
@@ -562,7 +672,7 @@ function formatCoverageSection(report, previous, lastHand, format) {
   const totals = wholeCoverage(report);
   points.push(["Всего", totals, wholeCoverage(previous), true]);
   const hasTreeTotals = report.formatStreets || report.banked;
-  const getCells = (r, h) => r?.formatStreets ? coverageValues(h?.street_coverage_hu_3max?.[format]).slice(1) : undefined;
+  const getCells = (r, h) => formatCoverageValues(r, h, format);
   const entries = points.map(([name, h, before, total]) => ({
     name, h, total,
     current: getCells(report, h), previous: getCells(previous, before),
@@ -592,7 +702,7 @@ function formatCoverageSection(report, previous, lastHand, format) {
           el("small", `${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change"));
         if (!e.total && i < 4) cell.style.setProperty("--coverage-heat", coverageDeltaColor(pp, peak));
       } else if (!previous && !e.total && i < 4 && all) {
-        cell.style.setProperty("--coverage-heat", `hsl(${120 * n / all} 69% 25%)`);
+        cell.style.setProperty("--coverage-heat", formatShareColor(n, all));
       }
       return cell;
     })];
@@ -606,7 +716,7 @@ function formatCoverageSection(report, previous, lastHand, format) {
       previous && !previous.formatStreets ? `У G${previous.generation} нет разбивки по формату; дельты недоступны.` :
       previous ? "Цвет показывает изменение доли, не силу модели." : "Цвет показывает долю от 0% до 100%, не силу модели."}`
     : "Разбивка по улицам недоступна. Прочерк — нет данных, не ноль. Известные уникальные деревья указаны в строках.";
-  const box = section(title, note(explanation));
+  const box = coverageDisclosure(format === 1 ? "3max" : "hu", title, note(explanation));
   if (format === 1 && report.potCoverage) {
     const count = coverageMetric === "rows" ? totals.pot_rows : totals.three_way_side_pot_trees;
     const unit = coverageMetric === "rows" ? "строк" : "уник. деревьев";
@@ -708,8 +818,10 @@ function traversal() {
   control.setAttribute("aria-label", "Поколение");
   const newest = el("option", "Последнее доступное");
   newest.value = "0"; control.append(newest);
+  const reports = new Map(coverageReports.map(r => [r.generation, r]));
   for (const it of available) {
-    const option = el("option", `G${it}${it > latest.committed ? " · траверс готов" : ""}`);
+    const r = reports.get(it);
+    const option = el("option", `G${it}${r?.parent ? " · базовый прогон" : r && it > latest.committed ? " · траверс готов" : ""}`);
     option.value = it; control.append(option);
   }
   control.value = available.includes(selectedTraversal) ? String(selectedTraversal) : "0";
@@ -717,7 +829,7 @@ function traversal() {
   control.addEventListener("change", () => { selectedTraversal = Number(control.value); traversal(); });
   const label = el("label", "Поколение");
   label.append(control); picker.append(label);
-  const report = coverageReports.find(x => x.generation === g);
+  const report = reports.get(g);
   const networks = report?.lines.map(l => l.line) || [];
   if (networks.length && !networks.includes(selectedCoverageLine)) selectedCoverageLine = networks[0];
   const network = el("select");
@@ -770,26 +882,28 @@ function traversal() {
   if (!current) {
     results.append(note(g ? "Матрица для этой сети ещё недоступна. Для старых поколений её можно восстановить только из сохранившихся regret-шардов."
       : "Поколение появится здесь после сохранения всех regret-шардов, не дожидаясь фита."));
-    content.replaceChildren(live, results);
+    content.replaceChildren(results, live);
     return;
   }
   const t = current.total;
+  if (report.parent) results.append(note(`Базовый траверс G${g} из прогона ${report.run}, до перезапуска обучения.`));
   const comparison = compareTraversal ? prev : undefined;
   // Include zero rows between targeted hand numbers and use the same
   // target range for every line of this generation.
-  const lastHand = Math.max(0, ...report.hands.map(h => h.hand), ...(comparison?.hands || []).map(h => h.hand));
+  const currentLastHand = Math.max(0, ...report.hands.map(h => h.hand));
+  const lastHand = Math.max(currentLastHand, ...(comparison?.hands || []).map(h => h.hand));
   const trendLastHand = Math.max(lastHand, ...series.flatMap(r => r.hands.map(h => h.hand)));
-  results.append(cards([[current.banked ? "Квота деревьев" : "Попытки", int(t.attempts)],
-    [current.banked ? "Траверс стартов завершён" : "Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
-    ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
-     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
-  results.append(el("h3", "Все раздачи"), note(comparison
+  results.append(formatCoverageHeatmaps(current, currentLastHand));
+  const all = coverageDisclosure("all", "Все раздачи", cards([[current.banked ? "Квота деревьев" : "Попытки", int(t.attempts)],
+     [current.banked ? "Траверс стартов завершён" : "Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
+     ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
+     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]), note(comparison
      ? `Цвет показывает изменение доли относительно G${comparison.generation} в процентных пунктах. Снижение — красным, рост — зелёным, без изменений — нейтрально. Итоги не окрашены.`
      : coverageMetric === "rows" ? "В ячейках — строки regret и доля от всех строк выбранной сети."
      : `В ячейках — деревья с решением героя и доля от ${current.banked ? "квоты" : "попыток"} выбранной сети. Итог по улицам может считать одно дерево несколько раз.`),
      coverageTable(current, comparison, lastHand),
      note("Формат определяется живыми участниками турнира в начале раздачи, а не игроками, оставшимися в банке."));
-  content.replaceChildren(live, results, formatCoverageSection(current, comparison, lastHand, 1),
+  content.replaceChildren(results, live, all, formatCoverageSection(current, comparison, lastHand, 1),
     formatCoverageSection(current, comparison, lastHand, 0), coverageTrend(series, trendLastHand));
 }
 

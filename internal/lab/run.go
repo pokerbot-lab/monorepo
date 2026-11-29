@@ -427,7 +427,7 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	m.setChipParent(opt.ChipParent)
 	m.view.DirectAdvantage = opt.DirectAdvantage
 	if opt.MatchedHandLeaf == cfr.MatchedChip {
-		m.coverage = newCoverageBook(dir, filepath.Base(dir))
+		m.coverage = newCoverageBook(dir, filepath.Base(dir), opt.ChipParent)
 	}
 	if opt.DirectAdvantage {
 		m.decisions = &decisionBook{dir: dir, run: m.view.Run, parent: opt.ChipParent}
