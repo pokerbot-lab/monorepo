@@ -70,6 +70,8 @@ func main() {
 		err = forecastRiver(ctx, os.Args[2:])
 	case "bench-regret":
 		err = benchRegret(ctx, os.Args[2:])
+	case "bench-prefix-bank":
+		err = benchPrefixBank(ctx, os.Args[2:])
 	case "bench-strategy":
 		err = benchStrategy(ctx, os.Args[2:])
 	case "traverser":
@@ -131,8 +133,9 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&matchedArena.RivalIteration, "matched-arena-rival-iteration", 2, "rival Policy generation")
 	f.IntVar(&matchedArena.Workers, "matched-arena-workers", 96, "bounded concurrent seed blocks on matched milestones")
 	f.Uint64Var(&matchedArena.Seed, "matched-arena-seed", 1234243859744999839, "independent arena master seed")
-	f.StringVar(&chipParent.Run, "continue-chip-run", "", "completed Chip EV source run; import its weights and last regret generation")
+	f.StringVar(&chipParent.Run, "continue-chip-run", "", "Chip EV source run; import its weights and last committed regret generation")
 	f.IntVar(&chipParent.Generation, "continue-chip-generation", 0, "latest committed generation of the Chip EV source")
+	f.BoolVar(&chipParent.CommittedBoundary, "continue-chip-committed", false, "allow an explicit parent at the latest committed generation of an unfinished run")
 	fromScratch := f.Bool("from-scratch", false, "start a new run at G1 instead of continuing the default A/G9 source; ignored on resume")
 	f.BoolVar(&opt.PrepareOnly, "prepare-only", false, "verify and import the Chip EV source without starting workers or training")
 	f.IntVar(&opt.FullRegretMaxHands, "full-regret-max-hands", 0, "full-tree depth guard; default 512 at new fixed runs")
@@ -150,6 +153,10 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&opt.RiverAuditRoots, "hu-audit-roots", 0, "independent HU hands to audit, with policies playing the whole prefix")
 	f.IntVar(&opt.RiverAuditReplays, "hu-audit-replays", 24, "fresh continuation rollouts per settled nonterminal river")
 	f.IntVar(&opt.Workers, "workers", 16, "concurrent traversal shards or arena seed blocks")
+	f.BoolVar(&opt.PrefixBank, "prefix-bank", false, "pilot: collect natural hand starts before assigning regret quotas")
+	f.IntVar(&opt.PrefixWorkers, "prefix-workers", 0, "pilot prefix concurrency across all lines; defaults to 8192 with --prefix-bank")
+	f.IntVar(&opt.TreeWorkers, "tree-workers", 0, "concurrent independent banked regret trees across all lines; defaults to 8192 with --prefix-bank")
+	f.IntVar(&opt.TreeWorkersFrom, "tree-workers-from-generation", 0, "first absolute generation with the tree schedule; specify for a resume override")
 	f.IntVar(&opt.TraverseRootWorkers, "traverse-root-workers", 1, "concurrent root goroutines inside each traversal shard")
 	f.IntVar(&opt.TraverseRolloutWorkers, "traverse-rollout-workers", 0, "extra goroutines for independent regret rollouts per shard")
 	f.IntVar(&opt.ShardSize, "shard-size", 8, "roots per atomic Parquet shard")
@@ -186,9 +193,17 @@ func run(ctx context.Context, args []string) error {
 			opt.OverridePython = true
 		case "traverser":
 			opt.OverrideTraverser = true
+		case "tree-workers", "tree-workers-from-generation":
+			opt.OverrideTreeSchedule = true
 		}
 	})
+	if opt.Resume != "" && explicit["tree-workers-from-generation"] && !explicit["tree-workers"] {
+		return fmt.Errorf("--tree-workers-from-generation on resume requires --tree-workers")
+	}
 	explicitParent := explicit["continue-chip-run"] || explicit["continue-chip-generation"]
+	if chipParent.CommittedBoundary && (!explicitParent || opt.Resume != "") {
+		return fmt.Errorf("--continue-chip-committed requires explicit source flags for a new run")
+	}
 	if *fromScratch && explicitParent {
 		return fmt.Errorf("--from-scratch cannot be combined with a continuation source")
 	}

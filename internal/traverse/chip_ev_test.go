@@ -113,6 +113,58 @@ func TestChipEVLeaseMatchesInline(t *testing.T) {
 	}
 }
 
+func TestBankedHandLeaseMatchesInlineAndPreservesEmptySlot(t *testing.T) {
+	j, models := chipTestJob(t, 1)
+	j.BankedHandRegret = true
+	j.Roots = j.Roots[:3]
+	j.Roots[0].Seat = 0
+	j.Roots[0].BankedHand = &wire.TraverseHandStart{Hand: 14, Clock: 390, Button: 0, Stacks: []uint32{500, 600, 400}}
+	j.Roots[1].Seat = 1
+	j.Roots[1].BankedHand = &wire.TraverseHandStart{Hand: 15}
+	j.Roots[2].Seat = 2
+	j.Roots[2].BankedHand = &wire.TraverseHandStart{Hand: 16, Clock: 410, Button: 2, Stacks: []uint32{500, 0, 1000}}
+	var want, got []cfr.Example
+	inline, err := Execute(t.Context(), j, chipTestPredict, func(e cfr.Example) error {
+		want = append(want, e)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(inline.GetBankedTargets(), []uint32{14, 15, 16}) ||
+		!reflect.DeepEqual(inline.GetBankedDecisionPlayers(), []uint32{3, 0, 2}) {
+		t.Fatalf("invalid banked roots: %v / %v", inline, err)
+	}
+	for _, e := range want {
+		var o wire.Observation
+		if proto.Unmarshal(e.Observation, &o) != nil || o.Globals[2] != 14 && o.Globals[2] != 16 {
+			t.Fatal("empty or foreign quota slot produced rows")
+		}
+	}
+	s := NewServer(chipTestPredict, 4)
+	client := pipe(t, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		out, err := s.Run(ctx, j, models, func(e cfr.Example) error {
+			got = append(got, e)
+			return nil
+		})
+		if err == nil && !proto.Equal(inline, out) {
+			err = fmt.Errorf("lease receipt differs from inline")
+		}
+		done <- err
+	}()
+	if err := WorkOnce(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil || !reflect.DeepEqual(want, got) {
+		t.Fatalf("banked lease differs from inline: %v", err)
+	}
+	inline.BankedDecisionPlayers[1] = 3
+	if CheckBankedHandReceipt(j, inline) == nil {
+		t.Fatal("accepted decisions from an unfilled quota slot")
+	}
+}
+
 func TestDirectAdvantageRosterPinsHeroAndAllOpponents(t *testing.T) {
 	j, models := chipTestJob(t, 2)
 	j.Models = j.Models[1:]
@@ -123,7 +175,8 @@ func TestDirectAdvantageRosterPinsHeroAndAllOpponents(t *testing.T) {
 	for _, r := range j.Roots {
 		r.ModelIds[r.Seat] = j.MatchedHeroPolicyId
 	}
-	if !usesDirectAdvantageRoster(j) || protocolLevel(Version) != 16 {
+	if !usesDirectAdvantageRoster(j) || protocolLevel(directAdvantageVersion) != 16 ||
+		protocolLevel(bankedHandVersion) != 17 || protocolLevel(Version) != 18 {
 		t.Fatal("direct Advantage was not marked for the new worker")
 	}
 	p, err := bindMatchedHand(j, models)

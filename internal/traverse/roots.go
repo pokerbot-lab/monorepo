@@ -2,6 +2,7 @@ package traverse
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"pokerlab/internal/cfr"
@@ -24,6 +25,16 @@ func orderedRoots(ctx context.Context, n, workers int, run cfr.Root, emit func(c
 // spoolRoots releases a compute slot when its root finishes, not when that
 // root's turn to publish arrives. The merger alone waits for root order.
 func spoolRoots(ctx context.Context, n, workers int, spool *rootSpool, run cfr.Root, emit func(cfr.Example) error) error {
+	return mergeRootWork(ctx, n, workers, spool, run, emit, false)
+}
+
+// Banked trees always stage the whole root, even on a one-slot lease. Serial
+// branches may have emitted rows before a sibling hits the depth guard.
+func orderedBankedTrees(ctx context.Context, n, workers int, run cfr.Root, emit func(cfr.Example) error) error {
+	return mergeRootWork(ctx, n, workers, newRootSpool(), run, emit, true)
+}
+
+func mergeRootWork(ctx context.Context, n, workers int, spool *rootSpool, run cfr.Root, emit func(cfr.Example) error, discardDepth bool) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	var mu sync.Mutex
 	finished := make(map[int][]rootFrame)
@@ -33,6 +44,10 @@ func spoolRoots(ctx context.Context, n, workers int, spool *rootSpool, run cfr.R
 		defer close(done)
 		err := cfr.Parallel(ctx, n, workers, func(ctx context.Context, i int) error {
 			frames, err := spool.collect(ctx, i, run)
+			if discardDepth && errors.Is(err, cfr.ErrFullRegretDepth) {
+				spool.discard(frames)
+				frames, err = nil, nil
+			}
 			if err != nil {
 				cancel(err)
 				return err

@@ -132,6 +132,7 @@ type monitorLive struct {
 	FitCursor        uint64 `json:"fit_cursor"`
 	CoverageRevision int    `json:"coverage_revision"`
 	ActionsThrough   int    `json:"actions_through"`
+	DecisionRevision uint64 `json:"decision_revision"`
 }
 
 func (m *Monitor) live() monitorLive {
@@ -146,7 +147,7 @@ func (m *Monitor) live() monitorLive {
 		revision = m.coverage.revision()
 	}
 	return monitorLive{Status: m.snapshotLocked(false), Instance: m.instance, Committed: committed,
-		FitCursor: m.lossSeq, CoverageRevision: revision, ActionsThrough: committed}
+		FitCursor: m.lossSeq, CoverageRevision: revision, ActionsThrough: committed, DecisionRevision: m.decisions.revision()}
 }
 
 func (m *Monitor) signals() []ModelSignal {
@@ -193,6 +194,7 @@ func (m *Monitor) installMonitoringAPI(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /api/v1/fits", m.fits)
 	mux.HandleFunc("GET /api/v1/actions", m.actionHistory)
+	mux.HandleFunc("GET /api/v1/decision-audits", m.decisionHistory)
 	mux.HandleFunc("GET /api/v1/generations", m.generations)
 	mux.HandleFunc("GET /api/v1/generations/{iteration}", m.generation)
 	mux.HandleFunc("GET /api/v1/traversal", func(w http.ResponseWriter, _ *http.Request) {

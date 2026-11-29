@@ -12,6 +12,10 @@ import (
 	"pokerlab/internal/wire"
 )
 
+const decisionAuditProtocol = "frozen-decision-fixtures-v1"
+const DecisionAuditBlocks = 32768
+const DecisionAuditSeed = 965018374232166521
+
 type DecisionAuditOptions struct {
 	Run, Baseline           string
 	Generation, BaselineGen int
@@ -240,7 +244,7 @@ func decisionPrediction(f DecisionCase, p, a cfr.Distribution) DecisionPredictio
 // AuditDecisions reads only committed generations and never attaches to a live
 // worker or opens training datasets. The reference is fixed across cohorts.
 func AuditDecisions(ctx context.Context, opt DecisionAuditOptions) (DecisionAuditReport, error) {
-	out := DecisionAuditReport{Protocol: "frozen-decision-fixtures-v1", Seed: opt.Seed, Blocks: opt.Blocks}
+	out := DecisionAuditReport{Protocol: decisionAuditProtocol, Seed: opt.Seed, Blocks: opt.Blocks}
 	if opt.Python == "" || opt.Seed == 0 || opt.Blocks < 1024 || opt.Blocks > 1<<18 ||
 		(opt.Baseline == "") != (opt.BaselineGen == 0) {
 		return out, fmt.Errorf("invalid decision audit options")
@@ -278,30 +282,45 @@ func AuditDecisions(ctx context.Context, opt DecisionAuditOptions) (DecisionAudi
 		out.Device = device
 		out.Cohorts = append(out.Cohorts, cohort)
 	}
+	if err := fillDecisionReference(ctx, &out, fixtures); err != nil {
+		return out, err
+	}
+	for i := range out.Cohorts {
+		gradeDecisionCohort(&out.Cohorts[i], out.Fixtures)
+	}
+	return out, nil
+}
+
+func fillDecisionReference(ctx context.Context, out *DecisionAuditReport, fixtures []decisionFixture) error {
 	var comparisons int
 	for _, f := range fixtures {
 		_, mask := f.state.Grid()
 		n := bits.OnesCount8(mask)
 		comparisons += n * (n - 1) / 2
 	}
-	out.Gap95PP = decisionGapRadius(opt.Blocks, comparisons)
+	out.Gap95PP = decisionGapRadius(out.Blocks, comparisons)
+	cases := make([]DecisionCase, 0, len(fixtures))
 	for i, f := range fixtures {
-		ref, err := decisionReference(ctx, f, opt.Blocks, poker.Seed(opt.Seed, uint64(i)), out.Gap95PP)
+		ref, err := decisionReference(ctx, f, out.Blocks, poker.Seed(out.Seed, uint64(i)), out.Gap95PP)
 		if err != nil {
-			return out, fmt.Errorf("%s: %w", f.id, err)
+			return fmt.Errorf("%s: %w", f.id, err)
 		}
 		if ref.Best != ref.Expected {
-			return out, fmt.Errorf("%s: scripted expectation disagrees with reference: expected %d, got %+v", f.id, f.expected, ref.Actions)
+			return fmt.Errorf("%s: scripted expectation disagrees with reference: expected %d, got %+v", f.id, f.expected, ref.Actions)
 		}
-		out.Fixtures = append(out.Fixtures, ref)
-		for j := range out.Cohorts {
-			for k := range out.Cohorts[j].Lines {
-				p := &out.Cohorts[j].Lines[k].Decisions[i]
-				*p = decisionPrediction(ref, p.Policy, p.Advantage)
-			}
+		cases = append(cases, ref)
+	}
+	out.Fixtures = cases
+	return nil
+}
+
+func gradeDecisionCohort(c *DecisionCohort, refs []DecisionCase) {
+	for i := range c.Lines {
+		for j, f := range refs {
+			p := &c.Lines[i].Decisions[j]
+			*p = decisionPrediction(f, p.Policy, p.Advantage)
 		}
 	}
-	return out, nil
 }
 
 func auditDecisionCohort(ctx context.Context, id string, setup runSetup, python string, fixtures []decisionFixture) (DecisionCohort, string, error) {

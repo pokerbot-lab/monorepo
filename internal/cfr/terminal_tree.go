@@ -121,7 +121,7 @@ func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iter
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
 		chipDenominator: float64(chips), actions: actions}
-	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), true, &stats, func(e Example) error {
+	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), fork != nil, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
 	})
@@ -170,8 +170,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		return 0, err
 	}
 	if s.Actor != w.seat {
-		u := float64(poker.Seed(key, 0)>>11) * (1.0 / (1 << 53))
-		a := p.sampleUnit(u)
+		a := treeOpponentSlot(p, key)
 		if a < 0 || legal&(1<<a) == 0 {
 			return 0, fmt.Errorf("empty or invalid opponent policy")
 		}
@@ -194,6 +193,11 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		}
 	}
 	return w.record(s, legal, p, q, stats, emit)
+}
+
+func treeOpponentSlot(p Distribution, key uint64) int {
+	u := float64(poker.Seed(key, 0)>>11) * (1.0 / (1 << 53))
+	return p.sampleUnit(u)
 }
 
 // Keep closures and escaped branch arrays off the ordinary recursive path.

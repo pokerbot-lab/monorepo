@@ -14,6 +14,9 @@ import (
 	"pokerlab/internal/poker"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/wire"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 type rootPlan struct {
@@ -41,6 +44,7 @@ type datasetPlan struct {
 	matchedHandLeaf      string
 	matchedRoster        []*wire.Model
 	matchedHeroPolicy    *wire.Model
+	bankedHands          []prefixBankSlot
 	fullRegretLimits     cfr.FullRegretLimits
 	// Optional admission order. The shard ID still determines its descriptor
 	// and the order in which its Parquet is read.
@@ -132,7 +136,7 @@ func (p datasetPlan) job(name, kind string, rules []byte, iteration, start, end 
 	j := &wire.TraverseJob{Shard: name, Kind: kind, RulesJson: rules, Iteration: int32(iteration),
 		WideRegretHands: p.wideRegretHands, ExactBlindClock: p.exactBlindClock, LateRegretCoverage: p.lateRegretCoverage,
 		CommonRolloutRng: p.commonRolloutRNG, FullTournamentRegret: p.fullTournamentRegret,
-		HandChipRegret:     p.handChipRegret,
+		HandChipRegret: p.handChipRegret, BankedHandRegret: p.bankedHands != nil,
 		FullRegretMaxHands: int32(p.fullRegretLimits.Hands), FullRegretMaxActions: int32(p.fullRegretLimits.Actions)}
 	models := make(map[string]*wire.Model)
 	add := func(m *wire.Model) string {
@@ -156,8 +160,15 @@ func (p datasetPlan) job(name, kind string, rules []byte, iteration, start, end 
 		j.Teachers = append(j.Teachers, &wire.TraverseTeacher{ModelId: add(t.model), Weight: int32(t.weight)})
 	}
 	for i := start; i < end; i++ {
-		root := p.root(i)
+		source := i
+		if p.bankedHands != nil && p.bankedHands[i].Source >= 0 {
+			source = p.bankedHands[i].Source
+		}
+		root := p.root(source)
 		v := &wire.TraverseRoot{Seed: root.seed, Seat: int32(root.seat)}
+		if p.bankedHands != nil {
+			v.BankedHand = p.bankedHands[i].wire()
+		}
 		if p.lateRegretCoverage {
 			v.LateCoverageMode = int32(cfr.LateRegretStratum(i))
 		}
@@ -177,7 +188,11 @@ func (p datasetPlan) job(name, kind string, rules []byte, iteration, start, end 
 
 func (r *run) datasetShard(ctx context.Context, j *wire.TraverseJob, models map[string]*wire.Model) (string, *wire.TraverseCounts, error) {
 	opt := r.options
-	return artifactTask(ctx, r, j.Shard, "traverse", ".parquet", j,
+	plan, err := opt.regretExecutionPlan(j)
+	if err != nil {
+		return "", nil, err
+	}
+	return artifactTask(ctx, r, j.Shard, "traverse", ".parquet", plan,
 		func() *wire.TraverseCounts { return &wire.TraverseCounts{} },
 		func(target taskTarget) (*wire.TraverseCounts, error) {
 			if r.traverser != nil {
@@ -186,12 +201,31 @@ func (r *run) datasetShard(ctx context.Context, j *wire.TraverseJob, models map[
 			var stats *wire.TraverseCounts
 			err := cfr.WriteShard(ctx, target.local, &r.budget, func(emit func(cfr.Example) error) error {
 				var err error
-				stats, err = traverse.ExecuteParallel(ctx, j, traverse.ApprovedPredictor(r.batcher, models),
-					opt.rootWorkers(), opt.TraverseRolloutWorkers, emit)
+				var trees int
+				if j.GetBankedHandRegret() {
+					_, trees = opt.bankedTreeSchedule(int(j.GetIteration()))
+				}
+				stats, err = traverse.ExecuteScheduled(ctx, j, traverse.ApprovedPredictor(r.batcher, models),
+					opt.rootWorkers(), opt.TraverseRolloutWorkers, trees, emit)
 				return err
 			})
 			return stats, err
 		})
+}
+
+// The bank and job descriptor do not change. The additional receipt binds
+// a parallel generation to its scheduling mode: different microbatch shapes
+// can round floating-point predictions differently.
+func (o Options) regretExecutionPlan(j *wire.TraverseJob) (proto.Message, error) {
+	shards, trees := o.bankedTreeSchedule(int(j.GetIteration()))
+	if !j.GetBankedHandRegret() || trees == 0 {
+		return j, nil // Preserve every pre-v18 plan hash.
+	}
+	data, err := (proto.MarshalOptions{Deterministic: true}).Marshal(j)
+	if err != nil {
+		return nil, err
+	}
+	return &anypb.Any{TypeUrl: fmt.Sprintf("pokerlab/banked-tree-schedule-v1/%d/%d", shards, trees), Value: data}, nil
 }
 
 func (r *run) shards(ctx context.Context, it int, stage, kind string, roots int, plan datasetPlan) ([]string, error) {

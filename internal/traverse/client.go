@@ -100,7 +100,7 @@ func WorkOnce(ctx context.Context, client wire.TraverserClient) error {
 		rows = rows[:0]
 		return err
 	}
-	counts, workErr := ExecuteParallel(ctx, job, proxy, int(cmd.GetRootWorkers()), int(cmd.GetRolloutWorkers()), func(e cfr.Example) error {
+	counts, workErr := ExecuteScheduled(ctx, job, proxy, int(cmd.GetRootWorkers()), int(cmd.GetRolloutWorkers()), int(cmd.GetBankedTreeWorkers()), func(e cfr.Example) error {
 		rows = append(rows, &wire.TraverseExample{Observation: e.Observation, Target: e.Target, Iteration: e.Iteration})
 		if len(rows) == cap(rows) {
 			return flush()

@@ -90,6 +90,15 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.StrategyRoots = 0
 	if !explicit["roots"] {
 		o.Roots = DirectAdvantageRoots
+		if o.PrefixBank {
+			o.Roots = PrefixBankRoots
+		}
+	}
+	if o.PrefixBank && !explicit["prefix-workers"] {
+		o.PrefixWorkers = traverse.MaxActiveRoots
+	}
+	if o.PrefixBank && !explicit["tree-workers"] {
+		o.TreeWorkers = traverse.MaxActiveRoots
 	}
 	if !explicit["train-batch"] {
 		o.TrainBatch = DirectAdvantageBatch

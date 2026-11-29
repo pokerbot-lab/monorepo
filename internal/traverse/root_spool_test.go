@@ -76,3 +76,38 @@ func TestSpoolReleasesBudgetsOnFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestBankedSpoolDiscardsAllRowsFromDepthAbortedRoot(t *testing.T) {
+	for _, limit := range []int64{0, 1 << 20} {
+		for _, workers := range []int{1, 4} {
+			s := &rootSpool{mem: &spoolBudget{limit: limit}, disk: &spoolBudget{limit: 1 << 20}, dir: t.TempDir()}
+			const roots, rowsPerTree = 7, rootFrameRows*2 + 11
+			run := func(ctx context.Context, i int, emit func(cfr.Example) error) error {
+				for j := range rowsPerTree {
+					if err := emit(cfr.Example{Observation: []byte{byte(i), byte(j)}, Iteration: 1}); err != nil {
+						return err
+					}
+				}
+				if i == 2 {
+					return fmt.Errorf("late sibling: %w", cfr.ErrFullRegretDepth)
+				}
+				return nil
+			}
+			n := 0
+			err := mergeRootWork(t.Context(), roots, workers, s, run, func(e cfr.Example) error {
+				i, j := n/rowsPerTree, n%rowsPerTree
+				if i >= 2 {
+					i++
+				}
+				n++
+				if e.Observation[0] != byte(i) || e.Observation[1] != byte(j) {
+					return fmt.Errorf("partial or reordered root: %v at row %d", e.Observation, n)
+				}
+				return nil
+			}, true)
+			if err != nil || n != (roots-1)*rowsPerTree || s.mem.used.Load() != 0 || s.disk.used.Load() != 0 {
+				t.Fatalf("atomic depth discard failed (memory=%d, workers=%d): %d rows, %v", limit, workers, n, err)
+			}
+		}
+	}
+}

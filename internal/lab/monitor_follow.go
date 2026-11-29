@@ -64,6 +64,9 @@ func followMonitor(ctx context.Context, o ArchiveMonitorOptions, saved manifest,
 				// committed manifest already contains the action samples.
 				f.archive().actionHistory(w, r)
 				return
+			case path == "/api/v1/decision-audits":
+				f.archive().decisionHistory(w, r)
+				return
 			case path == "/api/status", path == "/api/v1/models", path == "/api/v1/fits", path == "/api/v1/generations",
 				strings.HasPrefix(path, "/api/v1/generations/"):
 				if _, err := f.live(r.Context()); err == nil && f.forward(w, r) {
@@ -101,7 +104,8 @@ func (f *monitorFollower) live(ctx context.Context) (out monitorLive, err error)
 		return out, fmt.Errorf("live API belongs to a different run or archive")
 	}
 	out.CoverageRevision = f.book.revision()
-	out.ActionsThrough = f.archive().live().ActionsThrough
+	archive := f.archive().live()
+	out.ActionsThrough, out.DecisionRevision = archive.ActionsThrough, archive.DecisionRevision
 	return out, nil
 }
 
@@ -129,6 +133,7 @@ func (f *monitorFollower) archive() *Monitor {
 		if saved, err := readMonitorManifest(f.manifestPath); err == nil && saved.Status.Run == f.book.run {
 			next := archiveMonitor(saved)
 			next.coverage = f.book
+			next.decisions = f.saved.decisions
 			f.saved, f.modified = next, info.ModTime()
 		}
 	}

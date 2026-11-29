@@ -139,10 +139,7 @@ func (s *rootSpool) store(rows []cfr.Example) (rootFrame, error) {
 
 func (s *rootSpool) emit(frame rootFrame, emit func(cfr.Example) error) error {
 	if frame.rows != nil {
-		defer func() {
-			s.memHeld.Add(-frame.memory)
-			s.mem.used.Add(-frame.memory)
-		}()
+		defer s.releaseMemory(frame.memory)
 		for _, row := range frame.rows {
 			if err := emit(row); err != nil {
 				return err
@@ -167,6 +164,21 @@ func (s *rootSpool) emit(frame rootFrame, emit func(cfr.Example) error) error {
 		}
 	}
 	return nil
+}
+
+func (s *rootSpool) releaseMemory(bytes int64) {
+	if bytes != 0 {
+		s.memHeld.Add(-bytes)
+		s.mem.used.Add(-bytes)
+	}
+}
+
+func (s *rootSpool) discard(frames []rootFrame) {
+	for _, f := range frames {
+		s.releaseMemory(f.memory)
+	}
+	// Disk frames are never replayed. Their append-only space is released
+	// with the shard spool, so a sibling's offsets cannot change.
 }
 
 // close must run after collectors and the merger have stopped.

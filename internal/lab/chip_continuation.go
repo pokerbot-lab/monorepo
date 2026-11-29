@@ -19,9 +19,10 @@ const chipContinuationProtocol = "chip-ev-continuation-v1"
 // fresh regret shards. These immutable objects are copied to the child run;
 // neither historical training tasks nor optimizer state are imported.
 type ChipParent struct {
-	Run        string           `json:"run"`
-	Generation int              `json:"generation"`
-	Lines      []ChipParentLine `json:"lines,omitempty"`
+	Run               string           `json:"run"`
+	Generation        int              `json:"generation"`
+	CommittedBoundary bool             `json:"committed_boundary,omitempty"`
+	Lines             []ChipParentLine `json:"lines,omitempty"`
 }
 
 type ChipParentLine struct {
@@ -45,7 +46,7 @@ func (o Options) validateChipParentRequest() error {
 	}
 	if !supervisedRunID.MatchString(p.Run) || p.Generation < 1 || p.Generation >= o.Iterations ||
 		o.MatchedHandLeaf != cfr.MatchedChip || o.PopulationAveragePolicy {
-		return fmt.Errorf("Chip EV continuation requires a completed Chip EV source and a later end generation")
+		return fmt.Errorf("Chip EV continuation requires a source run, a committed generation and a later end generation")
 	}
 	return nil
 }
@@ -116,7 +117,7 @@ func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objects
 	if err := compatibleChipParent(*o, rules, source); err != nil {
 		return nil, err
 	}
-	pinned := &ChipParent{Run: p.Run, Generation: p.Generation}
+	pinned := &ChipParent{Run: p.Run, Generation: p.Generation, CommittedBoundary: p.CommittedBoundary}
 	for _, c := range source.history[len(source.history)-1].Population.Candidates {
 		m := c.Member
 		fresh := m.Replay[len(m.Replay)-1]
@@ -136,14 +137,21 @@ func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objects
 
 func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
 	s := source.options
+	if source.committed != o.baseGeneration() {
+		return fmt.Errorf("requested parent G%d is not the latest committed generation (G%d)", o.baseGeneration(), source.committed)
+	}
+	final := source.state == "complete" && s.Iterations == source.committed
+	if !final && (o.ChipParent == nil || !o.ChipParent.CommittedBoundary ||
+		source.state != "running" && source.state != "failed") {
+		return fmt.Errorf("continuation needs a completed Chip EV run or explicit --continue-chip-committed")
+	}
 	w, b := o.policyShape()
 	sw, sb := s.policyShape()
-	if source.state != "complete" || source.committed != o.baseGeneration() || s.Iterations != source.committed ||
-		s.MatchedHandLeaf != cfr.MatchedChip || s.PopulationSize != o.PopulationSize ||
+	if s.MatchedHandLeaf != cfr.MatchedChip || s.PopulationSize != o.PopulationSize ||
 		s.ArtifactBucket != o.ArtifactBucket || !sameArenaRules(source.rules, rules) ||
 		s.ExactBlindClock != o.ExactBlindClock || s.StableAdvantageInference != o.StableAdvantageInference ||
 		s.Width != o.Width || s.Blocks != o.Blocks || !o.DirectAdvantage && (s.DirectAdvantage || w != sw || b != sb) {
-		return fmt.Errorf("continuation needs the latest generation of a completed Chip EV cohort with the same rules, checkpoint shapes and bucket")
+		return fmt.Errorf("continuation needs a Chip EV cohort with the same rules, checkpoint shapes and bucket")
 	}
 	return nil
 }

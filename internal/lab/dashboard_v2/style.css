@@ -70,7 +70,16 @@ svg text { fill: var(--muted); font-size: .75rem }
 .coverage-cell strong { font-size: .96rem }
 .coverage-share { display: block; font-size: .75rem; color: var(--text) }
 .coverage-cell .coverage-change { font-size: .69rem; color: var(--text); opacity: .82; white-space: normal }
+.format-coverage-table :is(th, td):first-child { width: 108px }
+.format-coverage-table .coverage-change { white-space: normal }
 .action-matrix :is(th, td):nth-child(2) { width: 74px }
+.decision-cell { display: block; width: 100%; min-width: 120px; text-align: left; padding: .35rem .55rem }
+.decision-cell[aria-pressed="true"] { border-color: var(--accent) }
+.decision-cell :is(strong, small) { display: block }
+.decision-cell .decision-delta { font-size: .73rem; white-space: normal }
+.decision-delta[data-trend="up"] { color: var(--accent) }
+.decision-delta[data-trend="down"] { color: var(--warn) }
+#decision-details .muted { overflow-wrap: anywhere }
 details { margin-top: .75rem }
 summary { cursor: pointer }
 @media (max-width: 450px) {

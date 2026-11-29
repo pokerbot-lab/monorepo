@@ -25,6 +25,7 @@
       "description":"Среднее с начала текущего фита. У голов разные функции потерь и шкалы.",
       "datasource":{"type":"prometheus","uid":"pokerlab-prom"},
       "gridPos":{"x":0,"y":0,"w":12,"h":8},
+      "fieldConfig":{"defaults":{"custom":{"scaleDistribution":{"type":"log","log":10}}},"overrides":[]},
       "targets":[{"refId":"A","expr":"pokerlab_fit_loss{run=~\"${run:regex}\",arm=~\"${arm:regex}\",run_source=~\"${origin:regex}\",line=~\"${line:regex}\",head=~\"${head:regex}\"}","legendFormat":"{{run}} · {{line}} {{head}}"}]
     },
     {

@@ -36,6 +36,7 @@ type Options struct {
 	ArtifactBucket                                            string          `json:"artifact_bucket,omitempty"`
 	WorkerTLS                                                 workertls.Files `json:"-"`
 	OverridePython, OverrideTraverser                         bool            `json:"-"`
+	OverrideTreeSchedule                                      bool            `json:"-"`
 	LocalWorkerResident                                       int             `json:"-"`
 	ShardRetries                                              int
 	Iterations, Roots, StrategyRoots, EvalSeeds, ProbeRoots   int
@@ -59,6 +60,10 @@ type Options struct {
 	MatchedHandLeaf                                           string               `json:"matched_hand_leaf,omitempty"`
 	MatchedWarmup                                             bool                 `json:"matched_warmup,omitempty"`
 	DirectAdvantage                                           bool                 `json:"direct_advantage,omitempty"`
+	PrefixBank                                                bool                 `json:"prefix_bank,omitempty"`
+	PrefixWorkers                                             int                  `json:"prefix_workers,omitempty"`
+	TreeWorkers                                               int                  `json:"tree_workers,omitempty"`
+	TreeWorkersFrom                                           int                  `json:"tree_workers_from_generation,omitempty"`
 	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
 	ChipParent                                                *ChipParent          `json:"chip_parent,omitempty"`
 	FullRegretMaxHands                                        int                  `json:"full_regret_max_hands,omitempty"`
@@ -170,6 +175,16 @@ func (o Options) validate() error {
 		return fmt.Errorf("root workers must be at most %d, rollout workers at most %d, and total inference slots at most %d",
 			traverse.MaxRootWorkers, traverse.MaxRolloutWorkers, traverse.MaxActiveRoots)
 	}
+	if o.PrefixBank && (!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip ||
+		o.PrefixWorkers < 1 || o.PrefixWorkers > traverse.MaxActiveRoots || o.Roots > PrefixBankRoots) ||
+		!o.PrefixBank && o.PrefixWorkers != 0 {
+		return fmt.Errorf("prefix bank requires direct Advantage Chip EV, at most %d roots per line and 1..%d prefix workers",
+			PrefixBankRoots, traverse.MaxActiveRoots)
+	}
+	if o.TreeWorkers < 0 || o.TreeWorkers > traverse.MaxActiveRoots || o.TreeWorkers > 0 && !o.PrefixBank ||
+		o.TreeWorkersFrom < 0 || o.TreeWorkersFrom > o.Iterations || o.TreeWorkers == 0 && o.TreeWorkersFrom != 0 {
+		return fmt.Errorf("parallel regret needs --prefix-bank, 0..%d tree workers, and a valid start generation", traverse.MaxActiveRoots)
+	}
 	if o.TraverseRolloutWorkers > 0 && o.Continuation != "rollout" {
 		return fmt.Errorf("--traverse-rollout-workers requires --continuation rollout")
 	}
@@ -275,6 +290,20 @@ func (o Options) applyPolicyPlan(m *wire.Training) {
 
 func (o Options) rootWorkers() int { return max(1, o.TraverseRootWorkers) }
 
+const maxBankedShardWorkers = 128
+const maxBankedTreesPerShard = 64
+
+// One credit per independent tree. Keep the immutable shard size and give
+// each lease a bounded share of the global runtime budget.
+func (o Options) bankedTreeSchedule(it int) (shards, treesPerShard int) {
+	if !o.PrefixBank || o.TreeWorkers <= 0 || it < o.TreeWorkersFrom || o.ShardSize <= 0 {
+		return o.Workers, 0
+	}
+	per := min(o.ShardSize, maxBankedTreesPerShard)
+	shards = min(maxBankedShardWorkers, (o.TreeWorkers+per-1)/per)
+	return shards, min(per, o.TreeWorkers/shards)
+}
+
 func (o Options) inferenceSlotsPerShard() int {
 	n := min(o.ShardSize, o.rootWorkers()) + o.TraverseRolloutWorkers
 	if o.boundedRegretReplay() {
@@ -284,7 +313,8 @@ func (o Options) inferenceSlotsPerShard() int {
 }
 
 func (o Options) batcherConfig() neural.Config {
-	return neural.Config{BatchSize: o.InferenceBatch, QueueSize: max(o.InferenceBatch, o.Workers*o.inferenceSlotsPerShard()),
+	shards, trees := o.bankedTreeSchedule(o.Iterations)
+	return neural.Config{BatchSize: o.InferenceBatch, QueueSize: max(o.InferenceBatch, o.Workers*o.inferenceSlotsPerShard(), o.PrefixWorkers, shards*trees),
 		MaxWait: o.BatchWait, CacheBytes: o.CacheMiB << 20}
 }
 
@@ -386,6 +416,9 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 	if opt.MatchedHandLeaf == cfr.MatchedChip {
 		m.coverage = newCoverageBook(dir, filepath.Base(dir))
 	}
+	if opt.DirectAdvantage {
+		m.decisions = &decisionBook{dir: dir, run: m.view.Run, parent: opt.ChipParent}
+	}
 	if opt.WorkerTLS.Enabled() {
 		m.view.WorkerTransport = "mtls"
 	}
@@ -401,8 +434,9 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 			m.Add(g)
 		}
 	}
+	treeShards, treesPerShard := opt.bankedTreeSchedule(opt.Iterations)
 	if opt.Traverser != "inline" {
-		r.traverser = traverse.NewScheduledServer(b, opt.rootWorkers(), opt.TraverseRolloutWorkers)
+		r.traverser = traverse.NewBankedTreeServer(b, opt.rootWorkers(), opt.TraverseRolloutWorkers, treesPerShard, opt.TreeWorkersFrom)
 	}
 	m.SetTraverser(opt.Traverser, r.traverser)
 	r.budget.Limit = int64(opt.DatasetMiB) << 20
@@ -469,7 +503,7 @@ func Run(ctx context.Context, opt Options) (dir string, runErr error) {
 			m.Finish(err)
 			return dir, errors.Join(err, r.save())
 		}
-		children.Go(func() { superviseTraverser(workerCtx, bin, l.Addr().String(), opt.Workers) })
+		children.Go(func() { superviseTraverser(workerCtx, bin, l.Addr().String(), max(opt.Workers, treeShards)) })
 	}
 	proc := make(chan error, 1)
 	if opt.Python != "" {

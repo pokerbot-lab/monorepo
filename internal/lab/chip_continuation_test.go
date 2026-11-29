@@ -96,3 +96,25 @@ func TestChipContinuationRejectsUnapprovedSourceOrPins(t *testing.T) {
 		t.Fatal("fixture did not use Chip EV")
 	}
 }
+
+func TestChipContinuationMayPinLatestCommittedBoundaryOnlyWhenExplicit(t *testing.T) {
+	o := Options{ChipParent: &ChipParent{Run: "run-123", Generation: 15}, ArtifactBucket: "fixture"}
+	o.ApplyChipEVDefaults(nil)
+	source := runSetup{options: o, state: "running", committed: 15}
+	source.options.Iterations, source.options.ChipParent = 19, nil
+	if err := compatibleChipParent(o, poker.Rules{}, source); err == nil {
+		t.Fatal("accepted an unfinished parent without explicit opt-in")
+	}
+	o.ChipParent.CommittedBoundary = true
+	if err := compatibleChipParent(o, poker.Rules{}, source); err != nil {
+		t.Fatal(err)
+	}
+	source.committed = 16
+	if err := compatibleChipParent(o, poker.Rules{}, source); err == nil {
+		t.Fatal("accepted a stale parent boundary")
+	}
+	source.committed = 14
+	if err := compatibleChipParent(o, poker.Rules{}, source); err == nil {
+		t.Fatal("accepted an uncommitted parent boundary")
+	}
+}

@@ -1392,6 +1392,7 @@ type TraverseRoot struct {
 	ModelIds          []string               `protobuf:"bytes,3,rep,name=model_ids,json=modelIds,proto3" json:"model_ids,omitempty"`                            // Absolute seats; empty ID = uniform legal.
 	TrainingOpponents []string               `protobuf:"bytes,4,rep,name=training_opponents,json=trainingOpponents,proto3" json:"training_opponents,omitempty"` // Optional fixed styles by absolute seat, regret only.
 	LateCoverageMode  int32                  `protobuf:"varint,5,opt,name=late_coverage_mode,json=lateCoverageMode,proto3" json:"late_coverage_mode,omitempty"` // 0 ordinary; 3 late 3-max; 2 late HU.
+	BankedHand        *TraverseHandStart     `protobuf:"bytes,6,opt,name=banked_hand,json=bankedHand,proto3" json:"banked_hand,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1461,6 +1462,81 @@ func (x *TraverseRoot) GetLateCoverageMode() int32 {
 	return 0
 }
 
+func (x *TraverseRoot) GetBankedHand() *TraverseHandStart {
+	if x != nil {
+		return x.BankedHand
+	}
+	return nil
+}
+
+type TraverseHandStart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hand          uint32                 `protobuf:"varint,1,opt,name=hand,proto3" json:"hand,omitempty"`
+	Button        uint32                 `protobuf:"varint,2,opt,name=button,proto3" json:"button,omitempty"`
+	Clock         uint32                 `protobuf:"varint,3,opt,name=clock,proto3" json:"clock,omitempty"`
+	Stacks        []uint32               `protobuf:"varint,4,rep,packed,name=stacks,proto3" json:"stacks,omitempty"` // Absolute seats before blinds. Empty = unfilled quota slot.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseHandStart) Reset() {
+	*x = TraverseHandStart{}
+	mi := &file_lab_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseHandStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseHandStart) ProtoMessage() {}
+
+func (x *TraverseHandStart) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseHandStart.ProtoReflect.Descriptor instead.
+func (*TraverseHandStart) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TraverseHandStart) GetHand() uint32 {
+	if x != nil {
+		return x.Hand
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetButton() uint32 {
+	if x != nil {
+		return x.Button
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetClock() uint32 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetStacks() []uint32 {
+	if x != nil {
+		return x.Stacks
+	}
+	return nil
+}
+
 type TraverseTeacher struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
@@ -1471,7 +1547,7 @@ type TraverseTeacher struct {
 
 func (x *TraverseTeacher) Reset() {
 	*x = TraverseTeacher{}
-	mi := &file_lab_proto_msgTypes[16]
+	mi := &file_lab_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1483,7 +1559,7 @@ func (x *TraverseTeacher) String() string {
 func (*TraverseTeacher) ProtoMessage() {}
 
 func (x *TraverseTeacher) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[16]
+	mi := &file_lab_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1496,7 +1572,7 @@ func (x *TraverseTeacher) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseTeacher.ProtoReflect.Descriptor instead.
 func (*TraverseTeacher) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{16}
+	return file_lab_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TraverseTeacher) GetModelId() string {
@@ -1534,13 +1610,14 @@ type TraverseJob struct {
 	MatchedHandLeaf      string                 `protobuf:"bytes,18,opt,name=matched_hand_leaf,json=matchedHandLeaf,proto3" json:"matched_hand_leaf,omitempty"`             // Empty for legacy bench jobs; chip for Chip EV.
 	MatchedPolicyRoster  []string               `protobuf:"bytes,19,rep,name=matched_policy_roster,json=matchedPolicyRoster,proto3" json:"matched_policy_roster,omitempty"` // Ordered frozen Policy IDs; empty in G1.
 	MatchedHeroPolicyId  string                 `protobuf:"bytes,20,opt,name=matched_hero_policy_id,json=matchedHeroPolicyId,proto3" json:"matched_hero_policy_id,omitempty"`
+	BankedHandRegret     bool                   `protobuf:"varint,23,opt,name=banked_hand_regret,json=bankedHandRegret,proto3" json:"banked_hand_regret,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *TraverseJob) Reset() {
 	*x = TraverseJob{}
-	mi := &file_lab_proto_msgTypes[17]
+	mi := &file_lab_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1552,7 +1629,7 @@ func (x *TraverseJob) String() string {
 func (*TraverseJob) ProtoMessage() {}
 
 func (x *TraverseJob) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[17]
+	mi := &file_lab_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1565,7 +1642,7 @@ func (x *TraverseJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseJob.ProtoReflect.Descriptor instead.
 func (*TraverseJob) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{17}
+	return file_lab_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TraverseJob) GetShard() string {
@@ -1701,6 +1778,13 @@ func (x *TraverseJob) GetMatchedHeroPolicyId() string {
 	return ""
 }
 
+func (x *TraverseJob) GetBankedHandRegret() bool {
+	if x != nil {
+		return x.BankedHandRegret
+	}
+	return false
+}
+
 type TraverseExample struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Observation   []byte                 `protobuf:"bytes,1,opt,name=observation,proto3" json:"observation,omitempty"`
@@ -1712,7 +1796,7 @@ type TraverseExample struct {
 
 func (x *TraverseExample) Reset() {
 	*x = TraverseExample{}
-	mi := &file_lab_proto_msgTypes[18]
+	mi := &file_lab_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1724,7 +1808,7 @@ func (x *TraverseExample) String() string {
 func (*TraverseExample) ProtoMessage() {}
 
 func (x *TraverseExample) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[18]
+	mi := &file_lab_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1737,7 +1821,7 @@ func (x *TraverseExample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseExample.ProtoReflect.Descriptor instead.
 func (*TraverseExample) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{18}
+	return file_lab_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TraverseExample) GetObservation() []byte {
@@ -1770,7 +1854,7 @@ type TraverseExamples struct {
 
 func (x *TraverseExamples) Reset() {
 	*x = TraverseExamples{}
-	mi := &file_lab_proto_msgTypes[19]
+	mi := &file_lab_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1782,7 +1866,7 @@ func (x *TraverseExamples) String() string {
 func (*TraverseExamples) ProtoMessage() {}
 
 func (x *TraverseExamples) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[19]
+	mi := &file_lab_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1795,7 +1879,7 @@ func (x *TraverseExamples) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseExamples.ProtoReflect.Descriptor instead.
 func (*TraverseExamples) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{19}
+	return file_lab_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TraverseExamples) GetRows() []*TraverseExample {
@@ -1816,7 +1900,7 @@ type LateRegretCounts struct {
 
 func (x *LateRegretCounts) Reset() {
 	*x = LateRegretCounts{}
-	mi := &file_lab_proto_msgTypes[20]
+	mi := &file_lab_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1828,7 +1912,7 @@ func (x *LateRegretCounts) String() string {
 func (*LateRegretCounts) ProtoMessage() {}
 
 func (x *LateRegretCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[20]
+	mi := &file_lab_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1841,7 +1925,7 @@ func (x *LateRegretCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LateRegretCounts.ProtoReflect.Descriptor instead.
 func (*LateRegretCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{20}
+	return file_lab_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LateRegretCounts) GetAttempted() []uint64 {
@@ -1879,7 +1963,7 @@ type FullRegretCounts struct {
 
 func (x *FullRegretCounts) Reset() {
 	*x = FullRegretCounts{}
-	mi := &file_lab_proto_msgTypes[21]
+	mi := &file_lab_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1891,7 +1975,7 @@ func (x *FullRegretCounts) String() string {
 func (*FullRegretCounts) ProtoMessage() {}
 
 func (x *FullRegretCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[21]
+	mi := &file_lab_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1904,7 +1988,7 @@ func (x *FullRegretCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FullRegretCounts.ProtoReflect.Descriptor instead.
 func (*FullRegretCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{21}
+	return file_lab_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FullRegretCounts) GetExamplesByHandBand() []uint64 {
@@ -1950,29 +2034,31 @@ func (x *FullRegretCounts) GetAbortedRoots() uint64 {
 }
 
 type TraverseCounts struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Nodes              uint64                 `protobuf:"varint,1,opt,name=nodes,proto3" json:"nodes,omitempty"`
-	Examples           uint64                 `protobuf:"varint,2,opt,name=examples,proto3" json:"examples,omitempty"`
-	Roots              uint64                 `protobuf:"varint,3,opt,name=roots,proto3" json:"roots,omitempty"`
-	Games              uint64                 `protobuf:"varint,4,opt,name=games,proto3" json:"games,omitempty"`
-	Cuts               uint64                 `protobuf:"varint,5,opt,name=cuts,proto3" json:"cuts,omitempty"`
-	ParallelRollouts   uint64                 `protobuf:"varint,6,opt,name=parallel_rollouts,json=parallelRollouts,proto3" json:"parallel_rollouts,omitempty"`       // Scheduling telemetry, not part of the job descriptor.
-	RegretHandRoots    []uint64               `protobuf:"varint,7,rep,packed,name=regret_hand_roots,json=regretHandRoots,proto3" json:"regret_hand_roots,omitempty"` // Attempted roots in three bands, only with wide_regret_hands.
-	RegretHandReached  []uint64               `protobuf:"varint,8,rep,packed,name=regret_hand_reached,json=regretHandReached,proto3" json:"regret_hand_reached,omitempty"`
-	RegretHandExamples []uint64               `protobuf:"varint,9,rep,packed,name=regret_hand_examples,json=regretHandExamples,proto3" json:"regret_hand_examples,omitempty"`
-	LateRegret         *LateRegretCounts      `protobuf:"bytes,10,opt,name=late_regret,json=lateRegret,proto3" json:"late_regret,omitempty"`
-	CommonRolloutRng   bool                   `protobuf:"varint,11,opt,name=common_rollout_rng,json=commonRolloutRng,proto3" json:"common_rollout_rng,omitempty"` // Echo only from a traversal that applied the recipe.
-	FullRegret         *FullRegretCounts      `protobuf:"bytes,12,opt,name=full_regret,json=fullRegret,proto3" json:"full_regret,omitempty"`                      // Only for completed full tournament trees.
-	ChipRegret         *ChipRegretCounts      `protobuf:"bytes,13,opt,name=chip_regret,json=chipRegret,proto3" json:"chip_regret,omitempty"`
-	MatchedHand        *MatchedHandCounts     `protobuf:"bytes,14,opt,name=matched_hand,json=matchedHand,proto3" json:"matched_hand,omitempty"`
-	TraversalActions   *TraversalActionCounts `protobuf:"bytes,15,opt,name=traversal_actions,json=traversalActions,proto3" json:"traversal_actions,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Nodes                 uint64                 `protobuf:"varint,1,opt,name=nodes,proto3" json:"nodes,omitempty"`
+	Examples              uint64                 `protobuf:"varint,2,opt,name=examples,proto3" json:"examples,omitempty"`
+	Roots                 uint64                 `protobuf:"varint,3,opt,name=roots,proto3" json:"roots,omitempty"`
+	Games                 uint64                 `protobuf:"varint,4,opt,name=games,proto3" json:"games,omitempty"`
+	Cuts                  uint64                 `protobuf:"varint,5,opt,name=cuts,proto3" json:"cuts,omitempty"`
+	ParallelRollouts      uint64                 `protobuf:"varint,6,opt,name=parallel_rollouts,json=parallelRollouts,proto3" json:"parallel_rollouts,omitempty"`       // Scheduling telemetry, not part of the job descriptor.
+	RegretHandRoots       []uint64               `protobuf:"varint,7,rep,packed,name=regret_hand_roots,json=regretHandRoots,proto3" json:"regret_hand_roots,omitempty"` // Attempted roots in three bands, only with wide_regret_hands.
+	RegretHandReached     []uint64               `protobuf:"varint,8,rep,packed,name=regret_hand_reached,json=regretHandReached,proto3" json:"regret_hand_reached,omitempty"`
+	RegretHandExamples    []uint64               `protobuf:"varint,9,rep,packed,name=regret_hand_examples,json=regretHandExamples,proto3" json:"regret_hand_examples,omitempty"`
+	LateRegret            *LateRegretCounts      `protobuf:"bytes,10,opt,name=late_regret,json=lateRegret,proto3" json:"late_regret,omitempty"`
+	CommonRolloutRng      bool                   `protobuf:"varint,11,opt,name=common_rollout_rng,json=commonRolloutRng,proto3" json:"common_rollout_rng,omitempty"` // Echo only from a traversal that applied the recipe.
+	FullRegret            *FullRegretCounts      `protobuf:"bytes,12,opt,name=full_regret,json=fullRegret,proto3" json:"full_regret,omitempty"`                      // Only for completed full tournament trees.
+	ChipRegret            *ChipRegretCounts      `protobuf:"bytes,13,opt,name=chip_regret,json=chipRegret,proto3" json:"chip_regret,omitempty"`
+	MatchedHand           *MatchedHandCounts     `protobuf:"bytes,14,opt,name=matched_hand,json=matchedHand,proto3" json:"matched_hand,omitempty"`
+	TraversalActions      *TraversalActionCounts `protobuf:"bytes,15,opt,name=traversal_actions,json=traversalActions,proto3" json:"traversal_actions,omitempty"`
+	BankedTargets         []uint32               `protobuf:"varint,16,rep,packed,name=banked_targets,json=bankedTargets,proto3" json:"banked_targets,omitempty"`                           // One target per quota slot, in root order.
+	BankedDecisionPlayers []uint32               `protobuf:"varint,17,rep,packed,name=banked_decision_players,json=bankedDecisionPlayers,proto3" json:"banked_decision_players,omitempty"` // 0 without decisions, 2 or 3 otherwise.
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *TraverseCounts) Reset() {
 	*x = TraverseCounts{}
-	mi := &file_lab_proto_msgTypes[22]
+	mi := &file_lab_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1984,7 +2070,7 @@ func (x *TraverseCounts) String() string {
 func (*TraverseCounts) ProtoMessage() {}
 
 func (x *TraverseCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[22]
+	mi := &file_lab_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1997,7 +2083,7 @@ func (x *TraverseCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseCounts.ProtoReflect.Descriptor instead.
 func (*TraverseCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{22}
+	return file_lab_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *TraverseCounts) GetNodes() uint64 {
@@ -2105,6 +2191,20 @@ func (x *TraverseCounts) GetTraversalActions() *TraversalActionCounts {
 	return nil
 }
 
+func (x *TraverseCounts) GetBankedTargets() []uint32 {
+	if x != nil {
+		return x.BankedTargets
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetBankedDecisionPlayers() []uint32 {
+	if x != nil {
+		return x.BankedDecisionPlayers
+	}
+	return nil
+}
+
 type TraversalActionCounts struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Layout for each vector: HU then 3-Max; preflop to river; fold,
@@ -2118,7 +2218,7 @@ type TraversalActionCounts struct {
 
 func (x *TraversalActionCounts) Reset() {
 	*x = TraversalActionCounts{}
-	mi := &file_lab_proto_msgTypes[23]
+	mi := &file_lab_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2130,7 +2230,7 @@ func (x *TraversalActionCounts) String() string {
 func (*TraversalActionCounts) ProtoMessage() {}
 
 func (x *TraversalActionCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[23]
+	mi := &file_lab_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2143,7 +2243,7 @@ func (x *TraversalActionCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraversalActionCounts.ProtoReflect.Descriptor instead.
 func (*TraversalActionCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{23}
+	return file_lab_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TraversalActionCounts) GetPrefixHero() []uint64 {
@@ -2179,7 +2279,7 @@ type MatchedHandCounts struct {
 
 func (x *MatchedHandCounts) Reset() {
 	*x = MatchedHandCounts{}
-	mi := &file_lab_proto_msgTypes[24]
+	mi := &file_lab_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +2291,7 @@ func (x *MatchedHandCounts) String() string {
 func (*MatchedHandCounts) ProtoMessage() {}
 
 func (x *MatchedHandCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[24]
+	mi := &file_lab_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +2304,7 @@ func (x *MatchedHandCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchedHandCounts.ProtoReflect.Descriptor instead.
 func (*MatchedHandCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{24}
+	return file_lab_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *MatchedHandCounts) GetLeaf() string {
@@ -2245,7 +2345,7 @@ type ChipRegretCounts struct {
 
 func (x *ChipRegretCounts) Reset() {
 	*x = ChipRegretCounts{}
-	mi := &file_lab_proto_msgTypes[25]
+	mi := &file_lab_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2257,7 +2357,7 @@ func (x *ChipRegretCounts) String() string {
 func (*ChipRegretCounts) ProtoMessage() {}
 
 func (x *ChipRegretCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[25]
+	mi := &file_lab_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2270,7 +2370,7 @@ func (x *ChipRegretCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChipRegretCounts.ProtoReflect.Descriptor instead.
 func (*ChipRegretCounts) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{25}
+	return file_lab_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ChipRegretCounts) GetSettledLeaves() uint64 {
@@ -2298,7 +2398,7 @@ type TraverseInference struct {
 
 func (x *TraverseInference) Reset() {
 	*x = TraverseInference{}
-	mi := &file_lab_proto_msgTypes[26]
+	mi := &file_lab_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2310,7 +2410,7 @@ func (x *TraverseInference) String() string {
 func (*TraverseInference) ProtoMessage() {}
 
 func (x *TraverseInference) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[26]
+	mi := &file_lab_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2323,7 +2423,7 @@ func (x *TraverseInference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseInference.ProtoReflect.Descriptor instead.
 func (*TraverseInference) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{26}
+	return file_lab_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *TraverseInference) GetModelId() string {
@@ -2363,7 +2463,7 @@ type TraverseEvent struct {
 
 func (x *TraverseEvent) Reset() {
 	*x = TraverseEvent{}
-	mi := &file_lab_proto_msgTypes[27]
+	mi := &file_lab_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2375,7 +2475,7 @@ func (x *TraverseEvent) String() string {
 func (*TraverseEvent) ProtoMessage() {}
 
 func (x *TraverseEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[27]
+	mi := &file_lab_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2388,7 +2488,7 @@ func (x *TraverseEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseEvent.ProtoReflect.Descriptor instead.
 func (*TraverseEvent) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{27}
+	return file_lab_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TraverseEvent) GetEvent() isTraverseEvent_Event {
@@ -2484,17 +2584,18 @@ type TraverseCommand struct {
 	//	*TraverseCommand_Job
 	//	*TraverseCommand_Prediction
 	//	*TraverseCommand_Error
-	Command        isTraverseCommand_Command `protobuf_oneof:"command"`
-	RequestId      uint64                    `protobuf:"varint,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                // Echoed with a prediction.
-	RootWorkers    int32                     `protobuf:"varint,5,opt,name=root_workers,json=rootWorkers,proto3" json:"root_workers,omitempty"`          // Runtime concurrency; never part of the immutable job.
-	RolloutWorkers int32                     `protobuf:"varint,6,opt,name=rollout_workers,json=rolloutWorkers,proto3" json:"rollout_workers,omitempty"` // Extra continuation slots for a regret lease.
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	Command           isTraverseCommand_Command `protobuf_oneof:"command"`
+	RequestId         uint64                    `protobuf:"varint,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                           // Echoed with a prediction.
+	RootWorkers       int32                     `protobuf:"varint,5,opt,name=root_workers,json=rootWorkers,proto3" json:"root_workers,omitempty"`                     // Runtime concurrency; never part of the immutable job.
+	RolloutWorkers    int32                     `protobuf:"varint,6,opt,name=rollout_workers,json=rolloutWorkers,proto3" json:"rollout_workers,omitempty"`            // Extra continuation slots for a regret lease.
+	BankedTreeWorkers int32                     `protobuf:"varint,7,opt,name=banked_tree_workers,json=bankedTreeWorkers,proto3" json:"banked_tree_workers,omitempty"` // Independent whole trees; their branches run serially.
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *TraverseCommand) Reset() {
 	*x = TraverseCommand{}
-	mi := &file_lab_proto_msgTypes[28]
+	mi := &file_lab_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2506,7 +2607,7 @@ func (x *TraverseCommand) String() string {
 func (*TraverseCommand) ProtoMessage() {}
 
 func (x *TraverseCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[28]
+	mi := &file_lab_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2519,7 +2620,7 @@ func (x *TraverseCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraverseCommand.ProtoReflect.Descriptor instead.
 func (*TraverseCommand) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{28}
+	return file_lab_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TraverseCommand) GetCommand() isTraverseCommand_Command {
@@ -2573,6 +2674,13 @@ func (x *TraverseCommand) GetRootWorkers() int32 {
 func (x *TraverseCommand) GetRolloutWorkers() int32 {
 	if x != nil {
 		return x.RolloutWorkers
+	}
+	return 0
+}
+
+func (x *TraverseCommand) GetBankedTreeWorkers() int32 {
+	if x != nil {
+		return x.BankedTreeWorkers
 	}
 	return 0
 }
@@ -2726,16 +2834,23 @@ const file_lab_proto_rawDesc = "" +
 	"\x1fsupports_lineage_initialization\x18\r \x01(\bR\x1dsupportsLineageInitialization\x12;\n" +
 	"\x1asupports_exact_blind_clock\x18\x0e \x01(\bR\x17supportsExactBlindClock\x12M\n" +
 	"#supports_stable_advantage_inference\x18\x0f \x01(\bR supportsStableAdvantageInferenceB\a\n" +
-	"\x05event\"\xb0\x01\n" +
+	"\x05event\"\xf1\x01\n" +
 	"\fTraverseRoot\x12\x12\n" +
 	"\x04seed\x18\x01 \x01(\x04R\x04seed\x12\x12\n" +
 	"\x04seat\x18\x02 \x01(\x05R\x04seat\x12\x1b\n" +
 	"\tmodel_ids\x18\x03 \x03(\tR\bmodelIds\x12-\n" +
 	"\x12training_opponents\x18\x04 \x03(\tR\x11trainingOpponents\x12,\n" +
-	"\x12late_coverage_mode\x18\x05 \x01(\x05R\x10lateCoverageMode\"D\n" +
+	"\x12late_coverage_mode\x18\x05 \x01(\x05R\x10lateCoverageMode\x12?\n" +
+	"\vbanked_hand\x18\x06 \x01(\v2\x1e.pokerlab.v1.TraverseHandStartR\n" +
+	"bankedHand\"m\n" +
+	"\x11TraverseHandStart\x12\x12\n" +
+	"\x04hand\x18\x01 \x01(\rR\x04hand\x12\x16\n" +
+	"\x06button\x18\x02 \x01(\rR\x06button\x12\x14\n" +
+	"\x05clock\x18\x03 \x01(\rR\x05clock\x12\x16\n" +
+	"\x06stacks\x18\x04 \x03(\rR\x06stacks\"D\n" +
 	"\x0fTraverseTeacher\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x16\n" +
-	"\x06weight\x18\x02 \x01(\x05R\x06weight\"\xeb\x06\n" +
+	"\x06weight\x18\x02 \x01(\x05R\x06weight\"\x99\a\n" +
 	"\vTraverseJob\x12\x14\n" +
 	"\x05shard\x18\x01 \x01(\tR\x05shard\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
@@ -2757,7 +2872,8 @@ const file_lab_proto_rawDesc = "" +
 	"\x10hand_chip_regret\x18\x11 \x01(\bR\x0ehandChipRegret\x12*\n" +
 	"\x11matched_hand_leaf\x18\x12 \x01(\tR\x0fmatchedHandLeaf\x122\n" +
 	"\x15matched_policy_roster\x18\x13 \x03(\tR\x13matchedPolicyRoster\x123\n" +
-	"\x16matched_hero_policy_id\x18\x14 \x01(\tR\x13matchedHeroPolicyIdJ\x04\b\b\x10\tJ\x04\b\x15\x10\x16J\x04\b\x16\x10\x17\"i\n" +
+	"\x16matched_hero_policy_id\x18\x14 \x01(\tR\x13matchedHeroPolicyId\x12,\n" +
+	"\x12banked_hand_regret\x18\x17 \x01(\bR\x10bankedHandRegretJ\x04\b\b\x10\tJ\x04\b\x15\x10\x16J\x04\b\x16\x10\x17\"i\n" +
 	"\x0fTraverseExample\x12 \n" +
 	"\vobservation\x18\x01 \x01(\fR\vobservation\x12\x16\n" +
 	"\x06target\x18\x02 \x03(\x02R\x06target\x12\x1c\n" +
@@ -2776,7 +2892,7 @@ const file_lab_proto_rawDesc = "" +
 	"win_leaves\x18\x04 \x01(\x04R\twinLeaves\x12\x1f\n" +
 	"\vloss_leaves\x18\x05 \x01(\x04R\n" +
 	"lossLeaves\x12#\n" +
-	"\raborted_roots\x18\x06 \x01(\x04R\fabortedRoots\"\xbf\x05\n" +
+	"\raborted_roots\x18\x06 \x01(\x04R\fabortedRoots\"\x9e\x06\n" +
 	"\x0eTraverseCounts\x12\x14\n" +
 	"\x05nodes\x18\x01 \x01(\x04R\x05nodes\x12\x1a\n" +
 	"\bexamples\x18\x02 \x01(\x04R\bexamples\x12\x14\n" +
@@ -2796,7 +2912,9 @@ const file_lab_proto_rawDesc = "" +
 	"\vchip_regret\x18\r \x01(\v2\x1d.pokerlab.v1.ChipRegretCountsR\n" +
 	"chipRegret\x12A\n" +
 	"\fmatched_hand\x18\x0e \x01(\v2\x1e.pokerlab.v1.MatchedHandCountsR\vmatchedHand\x12O\n" +
-	"\x11traversal_actions\x18\x0f \x01(\v2\".pokerlab.v1.TraversalActionCountsR\x10traversalActions\"\x8a\x01\n" +
+	"\x11traversal_actions\x18\x0f \x01(\v2\".pokerlab.v1.TraversalActionCountsR\x10traversalActions\x12%\n" +
+	"\x0ebanked_targets\x18\x10 \x03(\rR\rbankedTargets\x126\n" +
+	"\x17banked_decision_players\x18\x11 \x03(\rR\x15bankedDecisionPlayers\"\x8a\x01\n" +
 	"\x15TraversalActionCounts\x12\x1f\n" +
 	"\vprefix_hero\x18\x01 \x03(\x04R\n" +
 	"prefixHero\x12)\n" +
@@ -2822,7 +2940,7 @@ const file_lab_proto_rawDesc = "" +
 	"\bexamples\x18\x03 \x01(\v2\x1d.pokerlab.v1.TraverseExamplesH\x00R\bexamples\x12;\n" +
 	"\tcompleted\x18\x04 \x01(\v2\x1b.pokerlab.v1.TraverseCountsH\x00R\tcompleted\x12\x16\n" +
 	"\x05error\x18\x05 \x01(\tH\x00R\x05errorB\a\n" +
-	"\x05event\"\x88\x02\n" +
+	"\x05event\"\xb8\x02\n" +
 	"\x0fTraverseCommand\x12,\n" +
 	"\x03job\x18\x01 \x01(\v2\x18.pokerlab.v1.TraverseJobH\x00R\x03job\x129\n" +
 	"\n" +
@@ -2832,7 +2950,8 @@ const file_lab_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x04 \x01(\x04R\trequestId\x12!\n" +
 	"\froot_workers\x18\x05 \x01(\x05R\vrootWorkers\x12'\n" +
-	"\x0frollout_workers\x18\x06 \x01(\x05R\x0erolloutWorkersB\t\n" +
+	"\x0frollout_workers\x18\x06 \x01(\x05R\x0erolloutWorkers\x12.\n" +
+	"\x13banked_tree_workers\x18\a \x01(\x05R\x11bankedTreeWorkersB\t\n" +
 	"\acommand2A\n" +
 	"\x06Neural\x127\n" +
 	"\aConnect\x12\x12.pokerlab.v1.Event\x1a\x14.pokerlab.v1.Request(\x010\x012T\n" +
@@ -2851,7 +2970,7 @@ func file_lab_proto_rawDescGZIP() []byte {
 	return file_lab_proto_rawDescData
 }
 
-var file_lab_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_lab_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_lab_proto_goTypes = []any{
 	(*Observation)(nil),           // 0: pokerlab.v1.Observation
 	(*Model)(nil),                 // 1: pokerlab.v1.Model
@@ -2869,19 +2988,20 @@ var file_lab_proto_goTypes = []any{
 	(*Request)(nil),               // 13: pokerlab.v1.Request
 	(*Event)(nil),                 // 14: pokerlab.v1.Event
 	(*TraverseRoot)(nil),          // 15: pokerlab.v1.TraverseRoot
-	(*TraverseTeacher)(nil),       // 16: pokerlab.v1.TraverseTeacher
-	(*TraverseJob)(nil),           // 17: pokerlab.v1.TraverseJob
-	(*TraverseExample)(nil),       // 18: pokerlab.v1.TraverseExample
-	(*TraverseExamples)(nil),      // 19: pokerlab.v1.TraverseExamples
-	(*LateRegretCounts)(nil),      // 20: pokerlab.v1.LateRegretCounts
-	(*FullRegretCounts)(nil),      // 21: pokerlab.v1.FullRegretCounts
-	(*TraverseCounts)(nil),        // 22: pokerlab.v1.TraverseCounts
-	(*TraversalActionCounts)(nil), // 23: pokerlab.v1.TraversalActionCounts
-	(*MatchedHandCounts)(nil),     // 24: pokerlab.v1.MatchedHandCounts
-	(*ChipRegretCounts)(nil),      // 25: pokerlab.v1.ChipRegretCounts
-	(*TraverseInference)(nil),     // 26: pokerlab.v1.TraverseInference
-	(*TraverseEvent)(nil),         // 27: pokerlab.v1.TraverseEvent
-	(*TraverseCommand)(nil),       // 28: pokerlab.v1.TraverseCommand
+	(*TraverseHandStart)(nil),     // 16: pokerlab.v1.TraverseHandStart
+	(*TraverseTeacher)(nil),       // 17: pokerlab.v1.TraverseTeacher
+	(*TraverseJob)(nil),           // 18: pokerlab.v1.TraverseJob
+	(*TraverseExample)(nil),       // 19: pokerlab.v1.TraverseExample
+	(*TraverseExamples)(nil),      // 20: pokerlab.v1.TraverseExamples
+	(*LateRegretCounts)(nil),      // 21: pokerlab.v1.LateRegretCounts
+	(*FullRegretCounts)(nil),      // 22: pokerlab.v1.FullRegretCounts
+	(*TraverseCounts)(nil),        // 23: pokerlab.v1.TraverseCounts
+	(*TraversalActionCounts)(nil), // 24: pokerlab.v1.TraversalActionCounts
+	(*MatchedHandCounts)(nil),     // 25: pokerlab.v1.MatchedHandCounts
+	(*ChipRegretCounts)(nil),      // 26: pokerlab.v1.ChipRegretCounts
+	(*TraverseInference)(nil),     // 27: pokerlab.v1.TraverseInference
+	(*TraverseEvent)(nil),         // 28: pokerlab.v1.TraverseEvent
+	(*TraverseCommand)(nil),       // 29: pokerlab.v1.TraverseCommand
 }
 var file_lab_proto_depIdxs = []int32{
 	1,  // 0: pokerlab.v1.Inference.model:type_name -> pokerlab.v1.Model
@@ -2906,29 +3026,30 @@ var file_lab_proto_depIdxs = []int32{
 	9,  // 19: pokerlab.v1.Event.progress:type_name -> pokerlab.v1.Progress
 	11, // 20: pokerlab.v1.Event.trained:type_name -> pokerlab.v1.Trained
 	12, // 21: pokerlab.v1.Event.training_checkpoint:type_name -> pokerlab.v1.TrainingCheckpoint
-	1,  // 22: pokerlab.v1.TraverseJob.models:type_name -> pokerlab.v1.Model
-	15, // 23: pokerlab.v1.TraverseJob.roots:type_name -> pokerlab.v1.TraverseRoot
-	16, // 24: pokerlab.v1.TraverseJob.teachers:type_name -> pokerlab.v1.TraverseTeacher
-	18, // 25: pokerlab.v1.TraverseExamples.rows:type_name -> pokerlab.v1.TraverseExample
-	20, // 26: pokerlab.v1.TraverseCounts.late_regret:type_name -> pokerlab.v1.LateRegretCounts
-	21, // 27: pokerlab.v1.TraverseCounts.full_regret:type_name -> pokerlab.v1.FullRegretCounts
-	25, // 28: pokerlab.v1.TraverseCounts.chip_regret:type_name -> pokerlab.v1.ChipRegretCounts
-	24, // 29: pokerlab.v1.TraverseCounts.matched_hand:type_name -> pokerlab.v1.MatchedHandCounts
-	23, // 30: pokerlab.v1.TraverseCounts.traversal_actions:type_name -> pokerlab.v1.TraversalActionCounts
-	26, // 31: pokerlab.v1.TraverseEvent.inference:type_name -> pokerlab.v1.TraverseInference
-	19, // 32: pokerlab.v1.TraverseEvent.examples:type_name -> pokerlab.v1.TraverseExamples
-	22, // 33: pokerlab.v1.TraverseEvent.completed:type_name -> pokerlab.v1.TraverseCounts
-	17, // 34: pokerlab.v1.TraverseCommand.job:type_name -> pokerlab.v1.TraverseJob
-	4,  // 35: pokerlab.v1.TraverseCommand.prediction:type_name -> pokerlab.v1.Prediction
-	14, // 36: pokerlab.v1.Neural.Connect:input_type -> pokerlab.v1.Event
-	27, // 37: pokerlab.v1.Traverser.Connect:input_type -> pokerlab.v1.TraverseEvent
-	13, // 38: pokerlab.v1.Neural.Connect:output_type -> pokerlab.v1.Request
-	28, // 39: pokerlab.v1.Traverser.Connect:output_type -> pokerlab.v1.TraverseCommand
-	38, // [38:40] is the sub-list for method output_type
-	36, // [36:38] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	16, // 22: pokerlab.v1.TraverseRoot.banked_hand:type_name -> pokerlab.v1.TraverseHandStart
+	1,  // 23: pokerlab.v1.TraverseJob.models:type_name -> pokerlab.v1.Model
+	15, // 24: pokerlab.v1.TraverseJob.roots:type_name -> pokerlab.v1.TraverseRoot
+	17, // 25: pokerlab.v1.TraverseJob.teachers:type_name -> pokerlab.v1.TraverseTeacher
+	19, // 26: pokerlab.v1.TraverseExamples.rows:type_name -> pokerlab.v1.TraverseExample
+	21, // 27: pokerlab.v1.TraverseCounts.late_regret:type_name -> pokerlab.v1.LateRegretCounts
+	22, // 28: pokerlab.v1.TraverseCounts.full_regret:type_name -> pokerlab.v1.FullRegretCounts
+	26, // 29: pokerlab.v1.TraverseCounts.chip_regret:type_name -> pokerlab.v1.ChipRegretCounts
+	25, // 30: pokerlab.v1.TraverseCounts.matched_hand:type_name -> pokerlab.v1.MatchedHandCounts
+	24, // 31: pokerlab.v1.TraverseCounts.traversal_actions:type_name -> pokerlab.v1.TraversalActionCounts
+	27, // 32: pokerlab.v1.TraverseEvent.inference:type_name -> pokerlab.v1.TraverseInference
+	20, // 33: pokerlab.v1.TraverseEvent.examples:type_name -> pokerlab.v1.TraverseExamples
+	23, // 34: pokerlab.v1.TraverseEvent.completed:type_name -> pokerlab.v1.TraverseCounts
+	18, // 35: pokerlab.v1.TraverseCommand.job:type_name -> pokerlab.v1.TraverseJob
+	4,  // 36: pokerlab.v1.TraverseCommand.prediction:type_name -> pokerlab.v1.Prediction
+	14, // 37: pokerlab.v1.Neural.Connect:input_type -> pokerlab.v1.Event
+	28, // 38: pokerlab.v1.Traverser.Connect:input_type -> pokerlab.v1.TraverseEvent
+	13, // 39: pokerlab.v1.Neural.Connect:output_type -> pokerlab.v1.Request
+	29, // 40: pokerlab.v1.Traverser.Connect:output_type -> pokerlab.v1.TraverseCommand
+	39, // [39:41] is the sub-list for method output_type
+	37, // [37:39] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_lab_proto_init() }
@@ -2949,14 +3070,14 @@ func file_lab_proto_init() {
 		(*Event_Trained)(nil),
 		(*Event_TrainingCheckpoint)(nil),
 	}
-	file_lab_proto_msgTypes[27].OneofWrappers = []any{
+	file_lab_proto_msgTypes[28].OneofWrappers = []any{
 		(*TraverseEvent_Ready)(nil),
 		(*TraverseEvent_Inference)(nil),
 		(*TraverseEvent_Examples)(nil),
 		(*TraverseEvent_Completed)(nil),
 		(*TraverseEvent_Error)(nil),
 	}
-	file_lab_proto_msgTypes[28].OneofWrappers = []any{
+	file_lab_proto_msgTypes[29].OneofWrappers = []any{
 		(*TraverseCommand_Job)(nil),
 		(*TraverseCommand_Prediction)(nil),
 		(*TraverseCommand_Error)(nil),
@@ -2967,7 +3088,7 @@ func file_lab_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lab_proto_rawDesc), len(file_lab_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

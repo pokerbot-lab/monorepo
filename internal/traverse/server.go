@@ -16,7 +16,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const Version = "pokerlab-traverser-v16"
+const Version = "pokerlab-traverser-v18"
+const bankedHandVersion = "pokerlab-traverser-v17"
+const directAdvantageVersion = "pokerlab-traverser-v16"
 const matchedHandVersion = "pokerlab-traverser-v13"
 const preChipOnlyVersion = "pokerlab-traverser-v14"
 const chipOnlyVersion = "pokerlab-traverser-v15"
@@ -44,12 +46,13 @@ type update struct {
 }
 
 type lease struct {
-	ctx      context.Context
-	job      *wire.TraverseJob
-	predict  neural.PredictFunc
-	out      chan update
-	workers  int
-	rollouts int
+	ctx         context.Context
+	job         *wire.TraverseJob
+	predict     neural.PredictFunc
+	out         chan update
+	workers     int
+	rollouts    int
+	bankedTrees int
 }
 
 type Server struct {
@@ -63,6 +66,8 @@ type Server struct {
 	peakInFlight   atomic.Int64
 	rootWorkers    int
 	rolloutWorkers int
+	bankedTrees    int
+	bankedFrom     int
 	wait           time.Duration
 }
 
@@ -81,6 +86,12 @@ func NewServer(predict neural.Predictor, rootWorkers int) *Server {
 func NewScheduledServer(predict neural.Predictor, rootWorkers, rolloutWorkers int) *Server {
 	return &Server{predict: predict, pending: make(chan lease), wait: 45 * time.Second,
 		rootWorkers: rootWorkers, rolloutWorkers: rolloutWorkers}
+}
+
+func NewBankedTreeServer(predict neural.Predictor, rootWorkers, rolloutWorkers, bankedTrees, from int) *Server {
+	s := NewScheduledServer(predict, rootWorkers, rolloutWorkers)
+	s.bankedTrees, s.bankedFrom = bankedTrees, from
+	return s
 }
 
 func (s *Server) Stats() Stats {
@@ -108,7 +119,11 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 		return stream.Context().Err()
 	}
 	s.leases.Add(1)
-	if protocol < 16 && usesDirectAdvantageRoster(l.job) {
+	if protocol < 18 && l.bankedTrees > 0 {
+		err = fmt.Errorf("parallel banked trees require a v18 traverser; update the worker")
+	} else if protocol < 17 && l.job.GetBankedHandRegret() {
+		err = fmt.Errorf("banked hand regret requires a v17 traverser; update the worker")
+	} else if protocol < 16 && usesDirectAdvantageRoster(l.job) {
 		err = fmt.Errorf("direct Advantage regret requires a v16 traverser; update the worker")
 	} else if l.job.GetMatchedHandLeaf() != "" && protocol < 13 {
 		err = fmt.Errorf("matched hand regret requires a v13 traverser; update the worker")
@@ -146,7 +161,8 @@ func (s *Server) Connect(stream wire.Traverser_ConnectServer) error {
 func protocolLevel(version string) int {
 	for i, known := range [...]string{legacyVersion, parallelRootVersion, parallelRolloutVersion,
 		trainingOpponentVersion, soloLabelVersion, wideRegretVersion, exactClockVersion, lateRegretVersion, commonRolloutVersion,
-		fullTournamentVersion, guardedFullVersion, handChipVersion, matchedHandVersion, preChipOnlyVersion, chipOnlyVersion, Version} {
+		fullTournamentVersion, guardedFullVersion, handChipVersion, matchedHandVersion, preChipOnlyVersion, chipOnlyVersion,
+		directAdvantageVersion, bankedHandVersion, Version} {
 		if version == known {
 			return i + 1
 		}
@@ -208,6 +224,7 @@ func (s *Server) exchange(l lease, stream wire.Traverser_ConnectServer, legacy b
 	if !legacy {
 		command.RootWorkers = int32(l.workers)
 		command.RolloutWorkers = int32(l.rollouts)
+		command.BankedTreeWorkers = int32(l.bankedTrees)
 	}
 	err := stream.Send(command)
 	if err != nil {
@@ -228,6 +245,9 @@ func (s *Server) exchange(l lease, stream wire.Traverser_ConnectServer, legacy b
 		}
 	}()
 	credit := l.workers + l.rollouts
+	if l.bankedTrees > 0 {
+		credit = l.bankedTrees
+	}
 	replies := make(chan traverseReply, credit)
 	active := make(map[uint64]struct{})
 	for {
@@ -307,6 +327,9 @@ func (s *Server) Run(ctx context.Context, job *wire.TraverseJob, models map[stri
 	defer cancel()
 	l := lease{ctx: ctx, job: job, predict: ApprovedPredictor(s.predict, models), out: make(chan update, 2),
 		workers: rootWorkersFor(job, s.rootWorkers), rollouts: rolloutWorkersFor(job, s.rolloutWorkers)}
+	if job.GetBankedHandRegret() && int(job.GetIteration()) >= s.bankedFrom {
+		l.bankedTrees = min(len(job.Roots), s.bankedTrees)
+	}
 	timer := time.NewTimer(s.wait)
 	defer timer.Stop()
 	select {
@@ -335,6 +358,9 @@ func (s *Server) Run(ctx context.Context, job *wire.TraverseJob, models map[stri
 					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
 				}
 				if err := CheckMatchedHandReceipt(job, u.stats); err != nil {
+					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
+				}
+				if err := CheckBankedHandReceipt(job, u.stats); err != nil {
 					return nil, fmt.Errorf("shard %q: %w", job.Shard, err)
 				}
 				if !guardedFullRegret(job) && u.stats.GetFullRegret().GetAbortedRoots() != 0 {

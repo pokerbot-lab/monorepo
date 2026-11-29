@@ -25,17 +25,25 @@ import (
 )
 
 const (
-	traversalCoverageVersion   = "chip-ev-traversal-coverage-v3"
+	traversalCoverageVersion   = "chip-ev-traversal-coverage-v4"
+	traversalCoverageActions   = "chip-ev-traversal-coverage-v3"
 	traversalCoverageMatrices  = "chip-ev-traversal-coverage-v2"
 	traversalCoverageAggregate = "chip-ev-traversal-coverage-v1"
 )
 
 type handCoverage struct {
-	Hand          int       `json:"hand"`
-	Attempts      uint64    `json:"attempts"`
-	DecisionTrees uint64    `json:"decision_trees"`
-	Streets       [4]uint64 `json:"street_trees"`
-	Rows          [4]uint64 `json:"street_rows"`
+	Hand          int                     `json:"hand"`
+	Attempts      uint64                  `json:"attempts"`
+	DecisionTrees uint64                  `json:"decision_trees"`
+	Formats       [2]uint64               `json:"decision_trees_hu_3max,omitzero"`
+	Streets       [4]uint64               `json:"street_trees"`
+	Rows          [4]uint64               `json:"street_rows"`
+	ByFormat      [2]streetFormatCoverage `json:"street_coverage_hu_3max,omitzero"`
+}
+
+type streetFormatCoverage struct {
+	Streets [4]uint64 `json:"street_trees"`
+	Rows    [4]uint64 `json:"street_rows"`
 }
 
 type coverageLine struct {
@@ -53,13 +61,15 @@ type coverageLine struct {
 }
 
 type traversalCoverage struct {
-	Protocol   string         `json:"protocol"`
-	Run        string         `json:"run"`
-	Generation int            `json:"generation"`
-	Shards     int            `json:"sha_verified_shards"`
-	Total      coverageLine   `json:"total"`
-	Hands      []handCoverage `json:"hands"`
-	Lines      []coverageLine `json:"lines"`
+	Protocol      string         `json:"protocol"`
+	Run           string         `json:"run"`
+	Generation    int            `json:"generation"`
+	Shards        int            `json:"sha_verified_shards"`
+	PrefixBank    bool           `json:"prefix_bank,omitempty"`
+	FormatStreets bool           `json:"format_streets_available,omitempty"`
+	Total         coverageLine   `json:"total"`
+	Hands         []handCoverage `json:"hands"`
+	Lines         []coverageLine `json:"lines"`
 }
 
 // Coverage lives separately from the training manifest: it is available when
@@ -74,30 +84,65 @@ type coverageBook struct {
 func newCoverageBook(dir, run string) *coverageBook {
 	book := &coverageBook{dir: dir, run: run, reports: make(map[int]traversalCoverage)}
 	for p := range 64 {
-		raw, err := os.ReadFile(book.path(p + 1))
-		if err != nil {
-			continue
-		}
-		var report traversalCoverage
-		if json.Unmarshal(raw, &report) == nil &&
-			(report.Protocol == traversalCoverageVersion || report.Protocol == traversalCoverageMatrices || report.Protocol == traversalCoverageAggregate) &&
-			report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
-			book.reports[p+1] = report
-			book.changes++
+		for _, path := range []string{book.path(p + 1), book.legacyPath(p + 1)} {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			var report traversalCoverage
+			if json.Unmarshal(raw, &report) == nil && supportedTraversalCoverage(report.Protocol) &&
+				(report.Protocol != traversalCoverageVersion || report.formatCoverageConsistent()) &&
+				report.Run == run && report.Generation == p+1 && report.Total.Attempts > 0 {
+				book.reports[p+1] = report
+				book.changes++
+				break
+			}
 		}
 	}
 	return book
 }
 
+func (r traversalCoverage) formatCoverageConsistent() bool {
+	if !r.FormatStreets {
+		return false
+	}
+	check := func(hands []handCoverage) bool {
+		for _, h := range hands {
+			if h.DecisionTrees != h.Formats[0]+h.Formats[1] {
+				return false
+			}
+			for i, n := range h.Streets {
+				if n != h.ByFormat[0].Streets[i]+h.ByFormat[1].Streets[i] ||
+					h.Rows[i] != h.ByFormat[0].Rows[i]+h.ByFormat[1].Rows[i] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return check(r.Hands) && !slices.ContainsFunc(r.Lines, func(l coverageLine) bool { return !check(l.Hands) })
+}
+
 func (b *coverageBook) path(it int) string {
+	// A still-running v3 training binary writes its own report. Keep the
+	// reader's richer result in a different file so it cannot be overwritten.
+	return filepath.Join(b.dir, fmt.Sprintf("traversal-coverage-by-format-g%04d.json", it))
+}
+
+func (b *coverageBook) legacyPath(it int) string {
 	return filepath.Join(b.dir, fmt.Sprintf("traversal-coverage-g%04d.json", it))
+}
+
+func supportedTraversalCoverage(version string) bool {
+	return version == traversalCoverageVersion || version == traversalCoverageActions ||
+		version == traversalCoverageMatrices || version == traversalCoverageAggregate
 }
 
 func (b *coverageBook) has(it int) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	r := b.reports[it]
-	return r.Protocol == traversalCoverageVersion && len(r.Lines) == 5 &&
+	return r.Protocol == traversalCoverageVersion && r.FormatStreets && len(r.Lines) == 5 &&
 		!slices.ContainsFunc(r.Lines, func(l coverageLine) bool { return len(l.Hands) == 0 })
 }
 
@@ -143,11 +188,35 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		return false, fmt.Errorf("G%d: got %d sealed shards, expected %d", it, len(tasks), want)
 	}
 	report := traversalCoverage{Protocol: traversalCoverageVersion, Run: b.run, Generation: it, Shards: want,
-		Lines: make([]coverageLine, o.PopulationSize)}
+		PrefixBank: o.PrefixBank, FormatStreets: true, Lines: make([]coverageLine, o.PopulationSize)}
 	byLine := make([]coverageHands, o.PopulationSize)
 	actions := make([]coverageActions, o.PopulationSize)
 	for i := range byLine {
 		byLine[i] = make(coverageHands)
+	}
+	if o.PrefixBank {
+		bank, err := ledger.ReadPrefixBankTask(ctx, dsn, b.run, it)
+		if err != nil {
+			return false, err
+		}
+		if !fixedTaskArtifact(bank.Name, prefixBankKey(it), ".json") || !curveDigest(bank.Digest) || bank.Bytes > 64<<20 {
+			return false, fmt.Errorf("invalid prefix bank receipt")
+		}
+		var data bytes.Buffer
+		if err := osrc.StreamVerified(ctx, bank.Artifact, &data); err != nil {
+			return false, err
+		}
+		var saved struct{ Report PrefixBankReport }
+		if err := json.Unmarshal(data.Bytes(), &saved); err != nil {
+			return false, err
+		}
+		if !validPrefixBankReport(&saved.Report, o, false) {
+			return false, fmt.Errorf("invalid prefix bank action coverage")
+		}
+		for i, l := range saved.Report.Lines {
+			copy(actions[i].sampled[0][:], l.PrefixHero)
+			copy(actions[i].sampled[1][:], l.PrefixOpponents)
+		}
 	}
 	roster := make([]*wire.Model, o.PopulationSize) // Only the root seed and seat matter for coverage.
 	for i, task := range tasks {
@@ -166,9 +235,18 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 			return false, fmt.Errorf("%s: %w", key, err)
 		}
 		sequence := make([]int, end-start)
-		for i := start; i < end; i++ {
-			root, _ := populationRoot(o.Seed, 850, it, slot, i, nil, roster)
-			sequence[i-start] = cfr.MatchedHandTarget(root.seed, root.seat)
+		if err := traverse.CheckBankedHandReceipt(&wire.TraverseJob{BankedHandRegret: o.PrefixBank}, &counts); err != nil {
+			return false, fmt.Errorf("%s: %w", key, err)
+		}
+		if o.PrefixBank {
+			for i, h := range counts.BankedTargets {
+				sequence[i] = int(h)
+			}
+		} else {
+			for i := start; i < end; i++ {
+				root, _ := populationRoot(o.Seed, 850, it, slot, i, nil, roster)
+				sequence[i-start] = cfr.MatchedHandTarget(root.seed, root.seat)
+			}
 		}
 		var data bytes.Buffer
 		if err := osrc.StreamVerified(ctx, task.Artifact, &data); err != nil {
@@ -192,6 +270,9 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 		})
 	}
 	report.sealHands(byLine)
+	if !report.formatCoverageConsistent() {
+		return false, fmt.Errorf("G%d: HU and 3-Max do not add up to the full coverage", it)
+	}
 	for i := range report.Lines {
 		actions[i].seal(&report.Lines[i], perLine)
 	}
@@ -261,9 +342,16 @@ func (m coverageHands) add(h handCoverage) {
 	}
 	total.Attempts += h.Attempts
 	total.DecisionTrees += h.DecisionTrees
+	for i, n := range h.Formats {
+		total.Formats[i] += n
+	}
 	for i, n := range h.Streets {
 		total.Streets[i] += n
 		total.Rows[i] += h.Rows[i]
+		for k, format := range h.ByFormat {
+			total.ByFormat[k].Streets[i] += format.Streets[i]
+			total.ByFormat[k].Rows[i] += format.Rows[i]
+		}
 	}
 }
 
@@ -334,6 +422,7 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 		hands[hand].Attempts++
 		attempts[cfr.RegretHandBand(hand)]++
 	}
+	banked := len(receipt.BankedTargets) > 0
 	var group decisionTreeCoverage
 	next := 0
 	batch := make([]cfr.Example, 256)
@@ -361,23 +450,36 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 			}
 			rows[cfr.RegretHandBand(h)]++
 			entry.Rows[street]++
-			end, err := group.visit(h, street, obs.History)
+			format := players - 2
+			entry.ByFormat[format].Rows[street]++
+			end, err := group.visit(h, street, players, obs.History)
 			if err != nil {
 				return nil, err
 			}
 			if end {
-				for next < len(sequence) && sequence[next] != h {
-					next++
-				}
-				if next == len(sequence) {
-					return nil, fmt.Errorf("decision trees are out of root order")
+				if banked {
+					for next < len(sequence) && receipt.BankedDecisionPlayers[next] == 0 {
+						next++
+					}
+					if next == len(sequence) || sequence[next] != h || receipt.BankedDecisionPlayers[next] != uint32(players) {
+						return nil, fmt.Errorf("banked decision tree disagrees with its assigned hand or format")
+					}
+				} else {
+					for next < len(sequence) && sequence[next] != h {
+						next++
+					}
+					if next == len(sequence) {
+						return nil, fmt.Errorf("decision trees are out of root order")
+					}
 				}
 				next++
 				reached[cfr.RegretHandBand(h)]++
 				entry.DecisionTrees++
+				entry.Formats[format]++
 				for s := range entry.Streets {
 					if group.streets&(1<<s) != 0 {
 						entry.Streets[s]++
+						entry.ByFormat[format].Streets[s]++
 					}
 				}
 				group = decisionTreeCoverage{}
@@ -398,11 +500,19 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 			return nil, fmt.Errorf("more decision trees than reached hands")
 		}
 	}
+	if banked {
+		for _, n := range receipt.BankedDecisionPlayers[next:] {
+			if n != 0 {
+				return nil, fmt.Errorf("banked decision tree is missing from Parquet")
+			}
+		}
+	}
 	return hands, nil
 }
 
 type decisionTreeCoverage struct {
 	hand    int
+	players int
 	streets uint8
 	prefix  []int32
 }
@@ -410,11 +520,15 @@ type decisionTreeCoverage struct {
 // On a Chip EV root the tree is written child-first; its last observation
 // is the hero's first decision. All descendants share exactly the same
 // action prefix up to (but excluding) the first hero action.
-func (g *decisionTreeCoverage) visit(hand, street int, history []int32) (bool, error) {
+func (g *decisionTreeCoverage) visit(hand, street, players int, history []int32) (bool, error) {
 	g.streets |= 1 << street
 	if g.hand != 0 && g.hand != hand {
 		return false, fmt.Errorf("decision tree crossed its target hand")
 	}
+	if g.players != 0 && g.players != players {
+		return false, fmt.Errorf("decision tree changed tournament format within the hand")
+	}
+	g.players = players
 	for i := 0; i < len(history); i += 6 {
 		if history[i] != 0 {
 			continue

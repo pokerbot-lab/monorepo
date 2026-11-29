@@ -104,6 +104,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	} else if o.MatchedHandLeaf == cfr.MatchedChip && !archivedChip {
 		v += ":two-head-chip-ev-v1"
 	}
+	if o.PrefixBank {
+		v += ":" + prefixBankProtocol
+	}
 	if o.ChipParent != nil {
 		v += ":" + chipContinuationProtocol
 	}
@@ -212,7 +215,7 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 	record := ledger.Run{ID: id, Version: recoveryVersionFor(opt), Directory: out.dir,
 		Options: options, Rules: rules, Iteration: opt.baseGeneration()}
 	if p := opt.ChipParent; p != nil {
-		err = out.store.CreateContinuation(ctx, record, p.Run, p.artifacts())
+		err = out.store.CreateContinuation(ctx, record, p.Run, p.artifacts(), p.CommittedBoundary)
 	} else {
 		err = out.store.Create(ctx, record)
 	}
@@ -283,6 +286,12 @@ func (o *runSetup) restore(ctx context.Context, requested Options) error {
 	}
 	if requested.OverrideTraverser {
 		o.options.Traverser = requested.Traverser
+	}
+	if requested.OverrideTreeSchedule {
+		if requested.TreeWorkers > 0 && requested.TreeWorkersFrom <= 0 {
+			return fmt.Errorf("enabling --tree-workers on resume requires an explicit --tree-workers-from-generation")
+		}
+		o.options.TreeWorkers, o.options.TreeWorkersFrom = requested.TreeWorkers, requested.TreeWorkersFrom
 	}
 	if err := o.options.validate(); err != nil {
 		return err
@@ -557,6 +566,15 @@ type taskTarget struct {
 	optimizer *optimizerAttempt
 }
 
+func artifactPlanID(plan proto.Message) (string, error) {
+	descriptor, err := (proto.MarshalOptions{Deterministic: true}).Marshal(plan)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(descriptor)
+	return hex.EncodeToString(digest[:]), nil
+}
+
 // artifactTask wraps the DB/filesystem commit boundary without assuming a
 // transaction across them. An interrupted attempt never overwrites a file
 // from a previous attempt, and only committed file names enter the replay.
@@ -568,12 +586,10 @@ func artifactTask[T proto.Message](ctx context.Context, r *run, key, kind, ext s
 		result, err = produce(taskTarget{local: ref, ref: ref})
 		return
 	}
-	descriptor, err := (proto.MarshalOptions{Deterministic: true}).Marshal(plan)
+	planID, err := artifactPlanID(plan)
 	if err != nil {
 		return "", result, err
 	}
-	digest := sha256.Sum256(descriptor)
-	planID := hex.EncodeToString(digest[:])
 	t, err := r.store.Begin(ctx, key, kind, planID)
 	if err != nil {
 		return "", result, err

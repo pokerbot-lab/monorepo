@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"pokerlab/internal/cfr"
@@ -27,6 +28,14 @@ func Execute(ctx context.Context, j *wire.TraverseJob, predictor neural.Predicto
 func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.Predictor, workers, rolloutWorkers int,
 	emit func(cfr.Example) error,
 ) (*wire.TraverseCounts, error) {
+	return ExecuteScheduled(ctx, j, predictor, workers, rolloutWorkers, 0, emit)
+}
+
+// ExecuteScheduled optionally spends a banked lease's concurrency on
+// independent trees instead of on branches of one tree at a time.
+func ExecuteScheduled(ctx context.Context, j *wire.TraverseJob, predictor neural.Predictor, workers, rolloutWorkers, bankedTrees int,
+	emit func(cfr.Example) error,
+) (*wire.TraverseCounts, error) {
 	if j.Iteration < 1 || len(j.Roots) == 0 || len(j.Roots) > MaxShardRoots || len(j.ProtoReflect().GetUnknown()) != 0 {
 		return nil, fmt.Errorf("invalid traversal job %q", j.Shard)
 	}
@@ -35,6 +44,9 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	}
 	if rolloutWorkers < 0 || rolloutWorkers > MaxRolloutWorkers {
 		return nil, fmt.Errorf("invalid rollout worker count")
+	}
+	if bankedTrees < 0 || bankedTrees > MaxRootWorkers || bankedTrees != 0 && (!j.BankedHandRegret || rolloutWorkers != 0) {
+		return nil, fmt.Errorf("invalid banked tree worker count")
 	}
 	var rules poker.Rules
 	if err := json.Unmarshal(j.RulesJson, &rules); err != nil {
@@ -103,6 +115,14 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	if err != nil {
 		return nil, err
 	}
+	if j.BankedHandRegret && (j.MatchedHandLeaf != cfr.MatchedChip || j.Iteration > 1 && !matched.directAdvantage) {
+		return nil, fmt.Errorf("banked hands require direct Advantage Chip EV")
+	}
+	var bankTargets, bankDecisionPlayers []uint32
+	if j.BankedHandRegret {
+		bankTargets = make([]uint32, len(j.Roots))
+		bankDecisionPlayers = make([]uint32, len(j.Roots))
+	}
 	limits := cfr.FullRegretLimits{Hands: int(j.FullRegretMaxHands), Actions: int(j.FullRegretMaxActions)}
 	guarded := guardedFullRegret(j)
 	if guarded && (!j.FullTournamentRegret || !limits.Valid()) {
@@ -115,8 +135,12 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 	var chip wire.ChipRegretCounts // One hand root per shard at a time.
 	matchedCounts := &wire.MatchedHandCounts{Leaf: j.GetMatchedHandLeaf()}
 	var actionCounts cfr.TraversalActions
+	var matchedMu sync.Mutex // Parallel banked trees merge only after their walk.
 	rootWork := func(ctx context.Context, i int, emit func(cfr.Example) error) error {
 		root := j.Roots[i]
+		if (root.GetBankedHand() != nil) != j.BankedHandRegret {
+			return fmt.Errorf("inconsistent banked hand slot")
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -151,6 +175,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 			}
 		}
 		var err error
+		var depthDiscard bool
 		switch j.Kind {
 		case "regret":
 			if seat < 0 {
@@ -181,11 +206,39 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 					if err := matched.validateRoot(root, j, models); err != nil {
 						return err
 					}
-					target := cfr.MatchedHandTarget(root.Seed, seat)
 					var sampled cfr.TraversalActions
-					result, err = cfr.HandRegretRootObserved(ctx, rules, root.Seed, seat, it, target, table, handFork, &c, &sampled, record)
+					if j.BankedHandRegret {
+						b, allocated, decodeErr := bankedBoundary(root)
+						if decodeErr != nil {
+							return decodeErr
+						}
+						bankTargets[i] = uint32(b.Hand)
+						result.TargetHand = b.Hand
+						if allocated {
+							if bankedTrees != 0 {
+								var local cfr.Counters
+								result, err = cfr.BankedHandRegretRoot(ctx, rules, b, root.Seed, seat, it, table, nil, &local, &sampled.TreeOpponents, record)
+								c.Nodes.Add(local.Nodes.Load())
+								if err == nil {
+									c.Examples.Add(local.Examples.Load())
+								}
+							} else {
+								result, err = cfr.BankedHandRegretRoot(ctx, rules, b, root.Seed, seat, it, table, handFork, &c, &sampled.TreeOpponents, record)
+							}
+							if err == nil && rows > 0 {
+								bankDecisionPlayers[i] = uint32(b.Active())
+							}
+						}
+					} else {
+						target := cfr.MatchedHandTarget(root.Seed, seat)
+						result, err = cfr.HandRegretRootObserved(ctx, rules, root.Seed, seat, it, target, table, handFork, &c, &sampled, record)
+					}
+					matchedMu.Lock()
 					if errors.Is(err, cfr.ErrFullRegretDepth) {
 						matchedCounts.AbortedRoots++
+						if bankedTrees != 0 {
+							depthDiscard, rows = true, 0
+						}
 						err = nil
 					} else if err == nil {
 						matchedCounts.SettledLeaves += result.SettledHands
@@ -194,6 +247,7 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 						actionCounts.PrefixOpponents.Merge(&sampled.PrefixOpponents)
 						actionCounts.TreeOpponents.Merge(&sampled.TreeOpponents)
 					}
+					matchedMu.Unlock()
 				} else if j.HandChipRegret {
 					result, err = cfr.HandChipRegretRoot(ctx, rules, root.Seed, seat, it, table, late, handFork, &c, record)
 					if errors.Is(err, cfr.ErrFullRegretDepth) {
@@ -244,17 +298,26 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 			return fmt.Errorf("root %d: %w", i, err)
 		}
 		c.Roots.Add(1)
+		if depthDiscard {
+			return cfr.ErrFullRegretDepth // Receipted above; merger discards any staged rows.
+		}
 		return nil
 	}
 	rootWorkers := rootWorkersFor(j, workers)
 	if j.FullTournamentRegret || j.HandChipRegret || j.GetMatchedHandLeaf() != "" {
 		rootWorkers = 1 // Parallelism in this shard is used by the top branches.
 	}
-	if err := orderedRoots(ctx, len(j.Roots), rootWorkers, rootWork, emit); err != nil {
+	if bankedTrees != 0 {
+		err = orderedBankedTrees(ctx, len(j.Roots), min(len(j.Roots), bankedTrees), rootWork, emit)
+	} else {
+		err = orderedRoots(ctx, len(j.Roots), rootWorkers, rootWork, emit)
+	}
+	if err != nil {
 		return nil, err
 	}
 	out := &wire.TraverseCounts{Nodes: c.Nodes.Load(), Examples: c.Examples.Load(), Roots: c.Roots.Load(),
-		Games: c.Games.Load(), Cuts: c.Cuts.Load(), ParallelRollouts: rollouts.Started(), CommonRolloutRng: j.CommonRolloutRng}
+		Games: c.Games.Load(), Cuts: c.Cuts.Load(), ParallelRollouts: rollouts.Started(), CommonRolloutRng: j.CommonRolloutRng,
+		BankedTargets: bankTargets, BankedDecisionPlayers: bankDecisionPlayers}
 	if j.WideRegretHands {
 		for i := range handRoots {
 			out.RegretHandRoots = append(out.RegretHandRoots, handRoots[i].Load())
@@ -289,6 +352,9 @@ func ExecuteParallel(ctx context.Context, j *wire.TraverseJob, predictor neural.
 		return nil, err
 	}
 	if err := CheckMatchedHandReceipt(j, out); err != nil {
+		return nil, err
+	}
+	if err := CheckBankedHandReceipt(j, out); err != nil {
 		return nil, err
 	}
 	return out, nil

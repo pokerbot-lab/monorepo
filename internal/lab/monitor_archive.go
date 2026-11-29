@@ -15,16 +15,18 @@ import (
 
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
+	"pokerlab/internal/objectstore"
 	"pokerlab/internal/wire"
 )
 
 type ArchiveMonitorOptions struct {
-	Manifest    string
-	HTTP        string
-	Follow      string
-	SampleRoots int
-	Python      string
-	Device      string
+	Manifest       string
+	HTTP           string
+	Follow         string
+	SampleRoots    int
+	Python         string
+	Device         string
+	DecisionAudits bool
 }
 
 func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
@@ -41,6 +43,10 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 	if leaf := archive.Options.MatchedHandLeaf; leaf != "" && leaf != cfr.MatchedChip {
 		return fmt.Errorf("archive uses a retired training recipe")
 	}
+	if o.DecisionAudits && (!archive.Options.DirectAdvantage || archive.Options.ArtifactBucket == "" ||
+		o.Python == "" || os.Getenv("POKERLAB_POSTGRES_DSN") == "") {
+		return fmt.Errorf("--decision-audits requires a durable direct Advantage run, PostgreSQL and CPU worker Python")
+	}
 	if o.SampleRoots > 0 {
 		h := archive.Status.History
 		if len(h) == 0 {
@@ -54,6 +60,9 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 	}
 	m := archiveMonitor(archive)
 	m.coverage = newCoverageBook(filepath.Dir(o.Manifest), archive.Status.Run)
+	if archive.Options.DirectAdvantage {
+		m.decisions = &decisionBook{dir: filepath.Dir(o.Manifest), run: archive.Status.Run, parent: archive.Options.ChipParent}
+	}
 	handler := m.HTTP()
 	if o.Follow != "" {
 		if o.SampleRoots != 0 {
@@ -69,6 +78,13 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 		return err
 	}
 	log.Printf("monitor %s: http://%s (no training)", archive.Status.Run, listener.Addr())
+	if o.Follow == "" && archive.Options.MatchedHandLeaf == cfr.MatchedChip &&
+		archive.Options.ArtifactBucket != "" && os.Getenv("POKERLAB_POSTGRES_DSN") != "" {
+		go m.coverage.backfillArchive(ctx, archive.Options, m.live().Committed)
+	}
+	if o.DecisionAudits {
+		go m.decisions.collect(ctx, o.Manifest, o.Python, archive.Rules)
+	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -79,6 +95,29 @@ func ServeArchiveMonitor(ctx context.Context, o ArchiveMonitorOptions) error {
 		return nil
 	}
 	return err
+}
+
+func (b *coverageBook) backfillArchive(ctx context.Context, o Options, committed int) {
+	first := max(o.baseGeneration()+1, committed-terminalReplayWindow+1)
+	if first > committed {
+		return
+	}
+	osrc, err := objectstore.Open(ctx, b.run, o.ArtifactBucket, false)
+	if err != nil {
+		log.Printf("archive %s coverage: %v", b.run, err)
+		return
+	}
+	for it := committed; it >= first && ctx.Err() == nil; it-- {
+		if b.has(it) {
+			continue
+		}
+		scan, cancel := context.WithTimeout(ctx, 90*time.Second)
+		_, err := b.collect(scan, o, osrc, it)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("archive %s G%d coverage: %v", b.run, it, err)
+		}
+	}
 }
 
 func readMonitorManifest(path string) (out manifest, err error) {

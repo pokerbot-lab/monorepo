@@ -106,6 +106,7 @@ type Monitor struct {
 	traversal *traverse.Server
 	models    map[modelSignalKey]ModelSignal
 	coverage  *coverageBook
+	decisions *decisionBook
 	lossSeq   uint64
 	instance  string
 }

@@ -28,6 +28,7 @@ type Workload struct {
 	LargeRows        uint64          `json:"rows_in_batches_ge_1024"`
 	PeakBatch        int             `json:"max_batch_size"`
 	MedianRowBatch   int             `json:"query_weighted_median_batch_size"`
+	QueueP95MS       int             `json:"queue_p95_ms_bucket,omitempty"`
 	PriorityBypasses uint64          `json:"priority_bypasses,omitempty"`
 	Models           []ModelWorkload `json:"models,omitempty"`
 	Timeline         *BatchTimeline  `json:"timeline,omitempty"`
@@ -106,6 +107,7 @@ type InferenceWindow struct {
 	startHits      uint64
 	startCoalesced uint64
 	startBypasses  uint64
+	startLatency   [len(latencyBuckets)]uint64
 	mu             sync.Mutex
 	hist           map[int]uint64 // Physical batches by actual number of rows.
 	models         map[batchKey]*modelHistogram
@@ -119,6 +121,9 @@ func (b *Batcher) StartWindow() *InferenceWindow {
 func (b *Batcher) StartWindowWithTimeline(step time.Duration) *InferenceWindow {
 	w := &InferenceWindow{b: b, startHits: b.hits.Load(), startCoalesced: b.coalesced.Load(),
 		startBypasses: b.priorityBypasses.Load(), hist: make(map[int]uint64), models: make(map[batchKey]*modelHistogram)}
+	for i := range w.startLatency {
+		w.startLatency[i] = b.latency[i].Load()
+	}
 	if step >= time.Millisecond {
 		w.timeline = &batchTimeline{start: time.Now(), step: step, BatchTimeline: BatchTimeline{IntervalMS: step.Milliseconds()}}
 	}
@@ -174,6 +179,17 @@ func (w *InferenceWindow) End() Workload {
 			cmp.Compare(a.Head, b.Head), cmp.Compare(a.ProfileID, b.ProfileID))
 	})
 	out.MedianRowBatch = medianRowBatch(w.hist, out.Queries, out.PeakBatch)
+	if out.Queries > 0 {
+		q := (out.Queries*95 + 99) / 100
+		var sum uint64
+		for i, ms := range latencyBuckets {
+			sum += w.b.latency[i].Load() - w.startLatency[i]
+			if sum >= q {
+				out.QueueP95MS = ms
+				break
+			}
+		}
+	}
 	return out
 }
 

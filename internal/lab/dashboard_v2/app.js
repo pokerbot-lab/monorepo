@@ -10,6 +10,7 @@ const actionPercent = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 
 const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
   "cohort-matched-regret": "Траверс Chip EV", "cohort-chip-regret": "Траверс Chip EV",
+  "cohort-prefix-bank": "Банк стартов", "cohort-prefix-selection": "Заполнение квот",
   "monitor-holdout": "Контрольная выборка",
   "matched-arena": "Независимая арена",
 };
@@ -29,8 +30,11 @@ let latest, instance, measures = [], history = [], generationPage = 0, selectedG
 let fitPoints = [], cursor, work, epoch = 0, lastKey = "", queued = false;
 let coverageReports = [], traversalHistory = [], selectedTraversal = 0, compareTraversal = false;
 let selectedCoverageLine = "line-00";
+let coverageMetric = "trees";
 let trendHand = "all", trendStreet = "total";
 let actionHistory = [], traversalActionHistory = [];
+let decisionAudits, decisionSelection;
+let decisionFormat = "all";
 const actionView = { generation: "0", network: "advantage:line-00", format: "all", source: "expected",
   compare: false, street: "all", action: "0" };
 const traversalActionView = { generation: "0", network: "line-00", format: "all", source: "all-edges",
@@ -406,6 +410,11 @@ function generationsPicker() {
 }
 
 function traversalCounters(s) {
+  if (s.stage === "cohort-prefix-bank") {
+    return cards([["Префиксы", `G${s.iteration} · ${int(s.done)} / ${int(s.total)}`],
+      ["Узлы", int(s.nodes)], ["Средний батч", num(s.inference?.mean_batch_size, 1)],
+      ["Пик батча", int(s.inference?.max_batch_size)]]);
+  }
   if (!["cohort-matched-regret", "cohort-chip-regret", "regret"].includes(s.stage)) {
     return note(`Сейчас не идёт сбор: ${phases[s.stage] || s.stage}. Итоги завершённого траверса остаются ниже.`);
   }
@@ -435,39 +444,55 @@ function coverageDeltaColor(pp, peak) {
   return `hsl(${pp > 0 ? 120 : 0} 69% 25% / ${strength})`;
 }
 
+function coverageBasis(report) {
+  return (coverageMetric === "rows" ? report?.total.rows : report?.total.attempts) || 0;
+}
+
 function coverageCell(n, report, old, previous, peak) {
   const cell = el("span", undefined, "coverage-cell");
-  cell.append(el("strong", int(n)), el("small", fmtShare(n, report.total.attempts), "coverage-share"));
-  if (previous) {
-    const pp = coverageDelta(n, report.total.attempts, old, previous.total.attempts);
+  const basis = coverageBasis(report), oldBasis = coverageBasis(previous);
+  cell.append(el("strong", int(n)), el("small", fmtShare(n, basis), "coverage-share"));
+  if (previous && basis && oldBasis) {
+    const pp = coverageDelta(n, basis, old, oldBasis);
     const color = peak === undefined ? "" : coverageDeltaColor(pp, peak);
     if (color) cell.style.setProperty("--coverage-heat", color);
     cell.append(el("small", `Δ ${plus(n - old)}`, "coverage-change"),
       el("small", `${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change"));
-  } else if (peak !== undefined) {
+  } else if (!previous && peak !== undefined) {
     cell.style.setProperty("--coverage-heat", `hsl(${coverageHue(n, peak)} 69% 25%)`);
   }
   return cell;
 }
 
 function coverageValues(h) {
-  const streets = h?.street_trees || [0, 0, 0, 0];
-  return [h?.decision_trees || 0, ...streets, coverageSum(streets)];
+  const rows = coverageMetric === "rows";
+  const streets = (rows ? h?.street_rows : h?.street_trees) || [0, 0, 0, 0];
+  const total = coverageSum(streets);
+  return [rows ? total : h?.decision_trees || 0, ...streets, total];
 }
 
 function wholeCoverage(report) {
-  const street_trees = [0, 0, 0, 0];
-  report?.hands.forEach(h => h.street_trees.forEach((n, i) => { street_trees[i] += n; }));
-  return { decision_trees: report?.total.decision_trees || 0, street_trees };
+  const street_trees = [0, 0, 0, 0], street_rows = [0, 0, 0, 0], decision_trees_hu_3max = [0, 0];
+  const street_coverage_hu_3max = Array.from({length: 2}, () => ({street_trees: [0, 0, 0, 0], street_rows: [0, 0, 0, 0]}));
+  report?.hands.forEach(h => {
+    h.street_trees.forEach((n, i) => { street_trees[i] += n; });
+    h.street_rows?.forEach((n, i) => { street_rows[i] += n; });
+    h.decision_trees_hu_3max?.forEach((n, i) => { decision_trees_hu_3max[i] += n; });
+    h.street_coverage_hu_3max?.forEach((f, k) => {
+      f.street_trees.forEach((n, i) => { street_coverage_hu_3max[k].street_trees[i] += n; });
+      f.street_rows.forEach((n, i) => { street_coverage_hu_3max[k].street_rows[i] += n; });
+    });
+  });
+  return {decision_trees: report?.total.decision_trees || 0, street_trees, street_rows, decision_trees_hu_3max, street_coverage_hu_3max};
 }
 
 function coverageTable(report, previous, lastHand) {
   const now = new Map(report.hands.map(h => [h.hand, h]));
   const before = new Map((previous?.hands || []).map(h => [h.hand, h]));
   const hands = Array.from({length: lastHand}, (_, i) => i + 1);
+  const basis = coverageBasis(report), oldBasis = coverageBasis(previous);
   const peak = Math.max(0, ...hands.flatMap(h => coverageValues(now.get(h)).slice(1, -1).map((n, i) =>
-    previous ? Math.abs(coverageDelta(n, report.total.attempts, before.get(h)?.street_trees[i] || 0,
-      previous.total.attempts)) : n)));
+    previous ? basis && oldBasis ? Math.abs(coverageDelta(n, basis, coverageValues(before.get(h))[i + 1], oldBasis)) : 0 : n)));
   const legend = el("div", undefined, "coverage-legend");
   if (previous) {
     if (peak) {
@@ -483,7 +508,13 @@ function coverageTable(report, previous, lastHand) {
   }
   const row = (label, attempts, current, old, shade) => {
     const name = el("span", label);
-    name.append(el("small", `${int(attempts)} поп.`, "coverage-change"));
+    name.append(el("small", report.banked ? `Квота ${int(attempts)}` : `${int(attempts)} поп.`, "coverage-change"));
+    if (report.banked) {
+      const [hu, three] = current?.decision_trees_hu_3max || [0, 0];
+      name.append(el("small", `3‑Max ${int(three)} · HU ${int(hu)}`, "coverage-change"));
+      const missing = attempts - (current?.decision_trees || 0);
+      if (missing > 0) name.append(el("small", `Недобор ${int(missing)}`, "coverage-change"));
+    }
     const baseline = coverageValues(old);
     return [name, ...coverageValues(current).slice(1).map((n, i) =>
       coverageCell(n, report, baseline[i + 1], previous, shade && i < 4 ? peak : undefined)),
@@ -501,7 +532,58 @@ function coverageTable(report, previous, lastHand) {
 function networkCoverage(report, line) {
   const data = report?.lines.find(l => l.line === line);
   if (!data?.hands?.length) return undefined;
-  return { generation: report.generation, total: data, hands: data.hands };
+  return {generation: report.generation, total: data, hands: data.hands, banked: report.prefix_bank,
+    formatStreets: report.format_streets_available};
+}
+
+function formatCoverageSection(report, previous, lastHand, format) {
+  const now = new Map(report.hands.map(h => [h.hand, h]));
+  const old = new Map((previous?.hands || []).map(h => [h.hand, h]));
+  const hands = Array.from({length: lastHand}, (_, i) => i + 1);
+  const points = hands.map(h => [`№${h}`, now.get(h), old.get(h), false]);
+  points.push(["Всего", wholeCoverage(report), wholeCoverage(previous), true]);
+  const hasTreeTotals = report.formatStreets || report.banked;
+  const getCells = (r, h) => r?.formatStreets ? coverageValues(h?.street_coverage_hu_3max?.[format]).slice(1) : undefined;
+  const entries = points.map(([name, h, before, total]) => ({
+    name, h, total,
+    current: getCells(report, h), previous: getCells(previous, before),
+    shares: coverageValues(h).slice(1), previousShares: coverageValues(before).slice(1),
+  }));
+  const peak = Math.max(0, ...entries.flatMap(e => e.total || !e.current || !e.previous ? [] :
+    e.current.slice(0, 4).map((n, i) => e.shares[i] && e.previousShares[i] ?
+      Math.abs(coverageDelta(n, e.shares[i], e.previous[i], e.previousShares[i])) : 0)));
+  const rows = entries.map(e => {
+    const hand = el("span", e.name);
+    if (hasTreeTotals) {
+      const unique = e.h?.decision_trees_hu_3max?.[format] || 0;
+      const n = e.h?.decision_trees || 0;
+      hand.append(el("small", `Уник. ${int(unique)}${n ? ` · ${fmtShare(unique, n)}` : ""}`, "coverage-change"));
+    }
+    return [hand, ...e.shares.map((all, i) => {
+      if (!e.current) return "—";
+      const n = e.current[i], cell = el("span", undefined, "coverage-cell");
+      cell.append(el("strong", int(n)), el("small", fmtShare(n, all), "coverage-share"));
+      if (e.previous && all && e.previousShares[i]) {
+        const pp = coverageDelta(n, all, e.previous[i], e.previousShares[i]);
+        cell.append(el("small", `Δ ${plus(n - e.previous[i])}`, "coverage-change"),
+          el("small", `${pp > 0 ? "+" : ""}${num(pp, 3)} п.п.`, "coverage-change"));
+        if (!e.total && i < 4) cell.style.setProperty("--coverage-heat", coverageDeltaColor(pp, peak));
+      } else if (!previous && !e.total && i < 4 && all) {
+        cell.style.setProperty("--coverage-heat", `hsl(${120 * n / all} 69% 25%)`);
+      }
+      return cell;
+    })];
+  });
+  const grid = table(["Раздача", ...coverageStreets, "Всего"], rows);
+  grid.classList.add("coverage-table", "format-coverage-table");
+  grid.dataset.format = format === 1 ? "3max" : "hu";
+  const title = format === 1 ? "3‑Max · 3 игрока" : "HU · 2 игрока";
+  const explanation = report.formatStreets
+    ? `Число ${coverageMetric === "rows" ? "строк" : "деревьев"} и доля от той же ячейки «Все раздачи». ${
+      previous && !previous.formatStreets ? `У G${previous.generation} нет разбивки по формату; дельты недоступны.` :
+      previous ? "Цвет показывает изменение доли, не силу модели." : "Цвет показывает долю от 0% до 100%, не силу модели."}`
+    : "Разбивка по улицам недоступна. Прочерк — нет данных, не ноль. Известные уникальные деревья указаны в строках.";
+  return section(title, note(explanation), grid);
 }
 
 function percentageGraph(points, label) {
@@ -561,19 +643,22 @@ function coverageTrend(series, lastHand) {
   };
   const numbers = Array.from({length: lastHand}, (_, i) => i + 1);
   if (trendHand !== "all" && !numbers.includes(Number(trendHand))) trendHand = "all";
+  const sums = coverageMetric === "rows" ? [["total", "Все строки"]] :
+    [["total", "Сумма по улицам"], ["unique", "Уникальные деревья"]];
+  if (coverageMetric === "rows" && trendStreet === "unique") trendStreet = "total";
   bar.append(
     picker("Раздача", trendHand, [["all", "Все"], ...numbers.map(h => [String(h), `№${h}`])], x => { trendHand = x; }),
-    picker("Показатель", trendStreet, [["total", "Сумма по улицам"], ["unique", "Уникальные деревья"],
-      ...coverageStreets.map((s, i) => [String(i), s])], x => { trendStreet = x; }),
+    picker("Показатель", trendStreet, [...sums, ...coverageStreets.map((s, i) => [String(i), s])], x => { trendStreet = x; }),
   );
   const points = series.map(r => {
     const h = trendHand === "all" ? wholeCoverage(r) : r.hands.find(x => String(x.hand) === trendHand);
     const data = coverageValues(h);
     const n = data[trendStreet === "total" ? 5 : trendStreet === "unique" ? 0 : 1 + Number(trendStreet)];
-    return [r.generation, n, r.total.attempts];
+    return [r.generation, n, coverageBasis(r)];
   });
-  const box = section(`Динамика покрытия · ${selectedCoverageLine}`, bar, percentageGraph(points, "Доля от попыток по поколениям"));
-  if (points.length) box.append(table(["Поколение", "Количество", "% от попыток"],
+  const denominator = coverageMetric === "rows" ? "строк" : "попыток";
+  const box = section(`Динамика покрытия · ${selectedCoverageLine}`, bar, percentageGraph(points, `Доля от ${denominator} по поколениям`));
+  if (points.length) box.append(table(["Поколение", "Количество", `% от ${denominator}`],
     points.map(([g, n, d]) => [`G${g}`, int(n), fmtShare(n, d)])));
   return box;
 }
@@ -614,6 +699,17 @@ function traversal() {
   network.addEventListener("change", () => { selectedCoverageLine = network.value; traversal(); });
   const netLabel = el("label", "Нейросеть");
   netLabel.append(network); picker.append(netLabel);
+  const metric = el("select");
+  metric.setAttribute("aria-label", "Единица покрытия");
+  for (const [value, text] of [["trees", "Деревья"], ["rows", "Строки regret"]]) {
+    const option = el("option", text);
+    option.value = value;
+    metric.append(option);
+  }
+  metric.value = coverageMetric;
+  metric.addEventListener("change", () => { coverageMetric = metric.value; traversal(); });
+  const metricLabel = el("label", "Считать");
+  metricLabel.append(metric); picker.append(metricLabel);
   const series = coverageReports.map(r => networkCoverage(r, selectedCoverageLine)).filter(Boolean);
   const current = networkCoverage(report, selectedCoverageLine);
   const prev = series.filter(r => r.generation < g).at(-1);
@@ -650,14 +746,137 @@ function traversal() {
   // target range for every line of this generation.
   const lastHand = Math.max(0, ...report.hands.map(h => h.hand), ...(comparison?.hands || []).map(h => h.hand));
   const trendLastHand = Math.max(lastHand, ...series.flatMap(r => r.hands.map(h => h.hand)));
-  results.append(cards([["Попытки", int(t.attempts)], ["Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
+  results.append(cards([[current.banked ? "Квота деревьев" : "Попытки", int(t.attempts)],
+    [current.banked ? "Траверс стартов завершён" : "Достигли целевой раздачи", `${int(t.reached)} · ${fmtShare(t.reached, t.attempts)}`],
     ["Деревья с решением", `${int(t.decision_trees)} · ${fmtShare(t.decision_trees, t.attempts)}`],
-    ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
-  results.append(note(comparison
-    ? `Цвет показывает изменение доли относительно G${comparison.generation} в процентных пунктах. Снижение — красным, рост — зелёным, без изменений — нейтрально. Итоги не окрашены.`
-    : "В ячейках — деревья с решением героя и доля от попыток выбранной сети. Цвет по единой логарифмической шкале от 0 до максимума; итоги не окрашены."),
-    coverageTable(current, comparison, lastHand));
-  content.replaceChildren(live, results, coverageTrend(series, trendLastHand));
+     ["Строки regret", int(t.rows)], ["Узлы", int(t.nodes)]]));
+  results.append(el("h3", "Все раздачи"), note(comparison
+     ? `Цвет показывает изменение доли относительно G${comparison.generation} в процентных пунктах. Снижение — красным, рост — зелёным, без изменений — нейтрально. Итоги не окрашены.`
+     : coverageMetric === "rows" ? "В ячейках — строки regret и доля от всех строк выбранной сети."
+     : `В ячейках — деревья с решением героя и доля от ${current.banked ? "квоты" : "попыток"} выбранной сети. Итог по улицам может считать одно дерево несколько раз.`),
+     coverageTable(current, comparison, lastHand),
+     note("Формат определяется живыми участниками турнира в начале раздачи, а не игроками, оставшимися в банке."));
+  content.replaceChildren(live, results, formatCoverageSection(current, comparison, lastHand, 1),
+    formatCoverageSection(current, comparison, lastHand, 0), coverageTrend(series, trendLastHand));
+}
+
+const decisionLineNames = Array.from({length: 5}, (_, i) => `line-0${i}`);
+
+function decisionLine(row, name) {
+  return row?.lines?.find(l => l.lineage === name);
+}
+
+function decisionPairs(line, fixtures) {
+  if (!line) return [];
+  const byCase = new Map(line.decisions.map(d => [d.fixture, d]));
+  return fixtures.flatMap(f => byCase.has(f.id) ? [[f, byCase.get(f.id)]] : []);
+}
+
+function decisionScore(line, fixtures) {
+  const tests = decisionPairs(line, fixtures);
+  if (!tests.length) return;
+  let correct = 0, mass = 0;
+  for (const [f, d] of tests) {
+    correct += Number(d.advantage_top_slot === f.reference_best_slot);
+    mass += d.advantage_regret_matching[f.reference_best_slot];
+  }
+  return { tests: tests.length, correct, accuracy: correct / tests.length, mass: mass / tests.length };
+}
+
+function decisionDelta(value, previous, scale = 100) {
+  if (!Number.isFinite(previous)) return "—";
+  const pp = (value - previous) * scale;
+  if (Math.abs(pp) < 0.05) return "0,0 п.п.";
+  return `${pp > 0 ? "+" : "−"}${actionPercent.format(Math.abs(pp))} п.п.`;
+}
+
+function decisionAction(f, slot) {
+  const a = f.legal_actions.find(x => x.slot === slot);
+  if (!a) return slot === -1 ? "Ничья" : "—";
+  const names = {fold: "Fold", check: "Check", call: "Call", min_raise: "Min-raise",
+    half_pot_raise: "Half-pot", pot_raise: "Pot", all_in: "All-in"};
+  return `${names[a.name] || a.name}${a.raise_to ? ` до ${a.raise_to}` : ""}`;
+}
+
+function decisionDetail(row, previous, name, fixtures) {
+  const line = decisionLine(row, name), old = decisionLine(previous, name);
+  if (!line) return;
+  const oldByCase = new Map(decisionPairs(old, fixtures).map(([f, d]) => [f.id, d]));
+  const points = decisionPairs(line, fixtures).map(([f, d]) => {
+    const before = oldByCase.get(f.id), best = f.reference_best_slot;
+    const mass = d.advantage_regret_matching[best];
+    const position = el("span", f.id);
+    position.append(el("small", `${f.players === 3 ? "3‑Max" : "HU"} · ${f.hero_cards.join(" ")} · ${f.board.join(" ")}`, "coverage-change"));
+    return [position, decisionAction(f, best), decisionAction(f, d.advantage_top_slot), pct(mass),
+      decisionDelta(mass, before?.advantage_regret_matching[best]),
+      `${num(d.advantage_decision_loss_pp, 2)} п.п.`,
+      decisionDelta(d.advantage_decision_loss_pp, before?.advantage_decision_loss_pp, 1)];
+  });
+  const box = section(`G${row.generation} · ${name}`,
+    note(`SHA ${line.advantage_sha256} · цена ошибки: меньше — лучше.`),
+    table(["Позиция", "Эталон", "Top‑1 сети", "P(эталона)", "Δ P", "Цена ошибки", "Δ цены"], points));
+  box.id = "decision-details";
+  box.tabIndex = -1;
+  return box;
+}
+
+function decisions() {
+  const all = decisionAudits?.fixtures || [], rows = decisionAudits?.generations || [];
+  const filter = el("select");
+  filter.setAttribute("aria-label", "Формат тестовых раздач");
+  for (const [value, name, players] of [["all", "Все", 0], ["3max", "3‑Max", 3], ["hu", "HU", 2]]) {
+    const count = players ? all.filter(f => f.players === players).length : all.length;
+    const option = el("option", count ? `${name} · ${count} позиций` : name);
+    option.value = value;
+    filter.append(option);
+  }
+  filter.value = decisionFormat;
+  filter.addEventListener("change", () => { decisionFormat = filter.value; decisions(); });
+  const label = el("label", "Формат");
+  label.append(filter);
+  const fixtureFormat = {all: 0, "3max": 3, hu: 2}[decisionFormat];
+  const fixtures = all.filter(f => !fixtureFormat || f.players === fixtureFormat);
+  const byGen = new Map(rows.map(r => [r.generation, r]));
+  const cells = rows.map(row => {
+    const previous = byGen.get(row.generation - 1);
+    const title = el("span", `G${row.generation}`);
+    if (row.parent) title.append(el("small", "База", "coverage-change"));
+    return [title, ...decisionLineNames.map(name => {
+      const now = decisionScore(decisionLine(row, name), fixtures);
+      if (!now) return "—";
+      const old = decisionScore(decisionLine(previous, name), fixtures);
+      const cell = el("button", undefined, "decision-cell");
+      cell.type = "button";
+      cell.setAttribute("aria-label", `Разобрать G${row.generation} · ${name}`);
+      cell.setAttribute("aria-pressed", String(decisionSelection?.generation === row.generation && decisionSelection.line === name));
+      cell.append(el("strong", `Top‑1 ${now.correct}/${now.tests}`), el("small", `P(эталона) ${pct(now.mass)}`));
+      if (old) {
+        const d = el("small", `Δ Top‑1 ${decisionDelta(now.accuracy, old.accuracy)} · Δ P ${decisionDelta(now.mass, old.mass)}`, "decision-delta");
+        const pp = 100 * (now.mass - old.mass);
+        if (Math.abs(pp) >= 0.05) d.dataset.trend = pp > 0 ? "up" : "down";
+        cell.append(d);
+      }
+      cell.addEventListener("click", () => {
+        decisionSelection = {generation: row.generation, line: name};
+        decisions();
+        $("decision-details")?.focus();
+      });
+      return cell;
+    })];
+  });
+  const summary = section("Точность на фиксированных раздачах", el("p", "Эталон для заданного сценария, не GTO."),
+    el("p", "Top‑1: эталонное действие стоит первым (ничьи не засчитываются). P(эталона): средняя вероятность эталонного действия. Дельта — к предыдущему поколению той же сети.", "muted"),
+    el("div", undefined, "controls"));
+  summary.lastElementChild.append(label);
+  if (fixtures.length) {
+    summary.append(note(`${fixtures.length} фиксированных ${fixtures.length === 3 ? "позиции" : "позиций"} на ривере · ${int(decisionAudits.blocks_per_case)} симуляций на позицию.`));
+  } else {
+    summary.append(note("Проверок для выбранного формата пока нет. Прочерк означает отсутствующий отчёт, а не нулевую точность."));
+  }
+  if (rows.length) summary.append(table(["Поколение", ...decisionLineNames], cells));
+  const chosen = decisionSelection && byGen.get(decisionSelection.generation);
+  const detail = chosen && decisionDetail(chosen, byGen.get(chosen.generation - 1), decisionSelection.line, fixtures);
+  content.replaceChildren(summary, ...(detail ? [detail] : []));
 }
 
 function arena() {
@@ -704,7 +923,8 @@ function refresh(force = false) {
   const fitKey = active === "training" ? latest.fit_cursor : "";
   const coverageKey = active === "traversal" ? `${latest.coverage_revision}/${latest.iteration}/${latest.stage}` : "";
   const actionKey = active === "actions" ? `${latest.actions_through}/${latest.coverage_revision}` : "";
-  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${actionKey}/${selectedGen}/${JSON.stringify(prefs)}`;
+  const decisionKey = active === "decisions" ? latest.decision_revision : "";
+  const signature = `${active}/${latest.instance}/${latest.committed}/${fitKey}/${coverageKey}/${actionKey}/${decisionKey}/${selectedGen}/${JSON.stringify(prefs)}`;
   if (!force && signature === lastKey) {
     if (active === "traversal") $("traversal-live")?.replaceChildren(traversalCounters(latest));
     return;
@@ -727,6 +947,12 @@ function refresh(force = false) {
       cursor = points.cursor;
       installFilters();
       training();
+    } else if (pane === "decisions") {
+      const data = await json("/api/v1/decision-audits", signal);
+      if (revision !== epoch) return;
+      decisionAudits = data;
+      controls.hidden = true;
+      decisions();
     } else if (pane === "actions") {
       const [data, coverage] = await Promise.all([json("/api/v1/actions", signal), json("/api/v1/traversal", signal)]);
       if (revision !== epoch) return;
@@ -773,6 +999,7 @@ function accept(s) {
       selectedTraversal = 0;
       actionView.generation = "0";
       traversalActionView.generation = "0";
+      decisionSelection = undefined;
     }
     instance = s.instance; cursor = undefined; fitPoints = []; selectedGen = 0; history = [];
   }

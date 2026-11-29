@@ -148,6 +148,13 @@ message TraverseRoot {
   repeated string model_ids = 3; // Absolute seats; empty ID = uniform legal.
   repeated string training_opponents = 4; // Optional fixed styles by absolute seat, regret only.
   int32 late_coverage_mode = 5; // 0 ordinary; 3 late 3-max; 2 late HU.
+  TraverseHandStart banked_hand = 6;
+}
+message TraverseHandStart {
+  uint32 hand = 1;
+  uint32 button = 2;
+  uint32 clock = 3;
+  repeated uint32 stacks = 4; // Absolute seats before blinds. Empty = unfilled quota slot.
 }
 message TraverseTeacher {
   string model_id = 1;
@@ -175,6 +182,7 @@ message TraverseJob {
   repeated string matched_policy_roster = 19; // Ordered frozen Policy IDs; empty in G1.
   string matched_hero_policy_id = 20;
   reserved 21, 22;
+  bool banked_hand_regret = 23;
 }
 message TraverseExample {
   bytes observation = 1;
@@ -213,6 +221,8 @@ message TraverseCounts {
   ChipRegretCounts chip_regret = 13;
   MatchedHandCounts matched_hand = 14;
   TraversalActionCounts traversal_actions = 15;
+  repeated uint32 banked_targets = 16; // One target per quota slot, in root order.
+  repeated uint32 banked_decision_players = 17; // 0 without decisions, 2 or 3 otherwise.
 }
 message TraversalActionCounts {
   // Layout for each vector: HU then 3-Max; preflop to river; fold,
@@ -255,6 +265,7 @@ message TraverseCommand {
   uint64 request_id = 4; // Echoed with a prediction.
   int32 root_workers = 5; // Runtime concurrency; never part of the immutable job.
   int32 rollout_workers = 6; // Extra continuation slots for a regret lease.
+  int32 banked_tree_workers = 7; // Independent whole trees; their branches run serially.
 }
 service Traverser {
   rpc Connect(stream TraverseEvent) returns (stream TraverseCommand);

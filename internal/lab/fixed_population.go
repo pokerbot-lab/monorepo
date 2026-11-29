@@ -254,6 +254,16 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 	if !validMatchedArena(o.options, g.Iteration, p) {
 		return fmt.Errorf("invalid or missing independent matched arena receipt")
 	}
+	if (p.PrefixBank != nil) != o.options.PrefixBank {
+		return fmt.Errorf("prefix bank receipt does not match the recipe")
+	}
+	if p.PrefixBank != nil {
+		name := nameOf(p.PrefixBank.Artifact)
+		if !validPrefixBankReport(p.PrefixBank, o.options, true) ||
+			!fixedTaskArtifact(name, prefixBankKey(g.Iteration), ".json") || !curveDigest(o.artifacts[name].Digest) {
+			return fmt.Errorf("missing or invalid committed prefix bank")
+		}
+	}
 	pool := o.options.cohortStart(o.objects)
 	if len(o.history) > 0 {
 		for i, c := range o.history[len(o.history)-1].Population.Candidates {

@@ -117,7 +117,7 @@ func (s *Store) Create(ctx context.Context, run Run) error {
 // CreateContinuation starts at a committed source iteration without
 // importing its history or optimizer tasks. The destination payloads have
 // already passed SHA checks. Recheck all source receipts atomically.
-func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact) error {
+func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact, allowCommitted bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run.ID == "" || run.ID != s.runID || run.ID == source || source == "" || run.Iteration < 1 || len(pins) == 0 {
@@ -132,13 +132,16 @@ func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, 
 	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_runs (id, version, directory, options, rules, state, iteration)
 			SELECT $1,$2,$3,$4::jsonb,$5::jsonb,'running',$6::int
-			FROM pokerlab_runs WHERE id=$7 AND state='complete' AND iteration=$6::int`,
-			run.ID, run.Version, run.Directory, run.Options, run.Rules, run.Iteration, source)
+			FROM pokerlab_runs src WHERE src.id=$7 AND src.iteration=$6::int
+			AND (src.state='complete' OR ($8::boolean AND src.state IN ('running', 'failed')))
+			AND EXISTS (SELECT 1 FROM pokerlab_generations g WHERE g.run_id=src.id AND g.iteration=src.iteration)
+			FOR SHARE OF src`,
+			run.ID, run.Version, run.Directory, run.Options, run.Rules, run.Iteration, source, allowCommitted)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("source run is no longer complete at generation %d", run.Iteration)
+			return fmt.Errorf("source run no longer has the requested committed boundary at generation %d", run.Iteration)
 		}
 		tag, err = tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt, artifact, digest, bytes, result)
 			SELECT $1,'parent/' || t.artifact,t.kind,t.digest,'complete',1,t.artifact,t.digest,t.bytes,'{}'::jsonb
@@ -215,6 +218,31 @@ func (s *Store) Load(ctx context.Context) (Run, error) {
 func (s *Store) SetState(ctx context.Context, state, message string) error {
 	return s.exec(ctx, `UPDATE pokerlab_runs SET state=$2, error=$3, updated_at=now() WHERE id=$1`,
 		s.runID, state, message)
+}
+
+// RegretPlanHashes reads all attempted cohort regret tasks, including any
+// interrupted ones, before a resumed API admits a single new shard.
+func (s *Store) RegretPlanHashes(ctx context.Context, generation int) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	rows, err := s.conn.Query(ctx, `SELECT task_key, plan_hash FROM pokerlab_tasks
+		WHERE run_id=$1 AND kind='traverse' AND task_key LIKE $2`, s.runID,
+		fmt.Sprintf("p%04d-learner-__-regret-%04d-%%", generation, generation))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var key, hash string
+		if err := rows.Scan(&key, &hash); err != nil {
+			return nil, err
+		}
+		out[key] = hash
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) Begin(ctx context.Context, key, kind, planHash string) (Task, error) {

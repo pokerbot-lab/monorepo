@@ -59,6 +59,8 @@ type PopulationReport struct {
 	Monitoring      []ModelObservation     `json:"monitoring,omitempty"`
 	RegretInference *neural.Workload       `json:"joint_regret_inference,omitempty"`
 	RegretSeconds   float64                `json:"joint_regret_seconds,omitempty"`
+	RegretTreeSlots int                    `json:"regret_tree_slots,omitempty"`
+	PrefixBank      *PrefixBankReport      `json:"prefix_bank,omitempty"`
 	Input           []string               `json:"input_slots"`
 	FixedCohort     bool                   `json:"fixed_cohort,omitempty"`
 	EliteIn         string                 `json:"previous_elite,omitempty"`

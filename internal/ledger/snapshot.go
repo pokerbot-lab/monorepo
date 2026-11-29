@@ -10,6 +10,21 @@ import (
 // ReadRegretTasks reads sealed shard receipts, including those belonging to a
 // generation still being fitted. It neither takes the run lock nor writes.
 func ReadRegretTasks(ctx context.Context, dsn, id string, generation int) ([]Task, error) {
+	return readTraversalTasks(ctx, dsn, id, fmt.Sprintf("p%04d-learner-__-regret-%04d-%%", generation, generation))
+}
+
+func ReadPrefixBankTask(ctx context.Context, dsn, id string, generation int) (Task, error) {
+	tasks, err := readTraversalTasks(ctx, dsn, id, fmt.Sprintf("prefix-bank-%04d", generation))
+	if err != nil {
+		return Task{}, err
+	}
+	if len(tasks) != 1 {
+		return Task{}, fmt.Errorf("generation %d has no sealed prefix bank", generation)
+	}
+	return tasks[0], nil
+}
+
+func readTraversalTasks(ctx context.Context, dsn, id, pattern string) ([]Task, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	cfg, err := pgx.ParseConfig(dsn)
@@ -25,7 +40,7 @@ func ReadRegretTasks(ctx context.Context, dsn, id string, generation int) ([]Tas
 	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT task_key, artifact, digest, bytes, result FROM pokerlab_tasks
 			WHERE run_id=$1 AND kind='traverse' AND state='complete'
-			AND task_key LIKE $2 ORDER BY task_key`, id, fmt.Sprintf("p%04d-learner-__-regret-%04d-%%", generation, generation))
+			AND task_key LIKE $2 ORDER BY task_key`, id, pattern)
 		if err != nil {
 			return err
 		}
