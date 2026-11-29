@@ -63,8 +63,10 @@ type Options struct {
 	PrefixBank                                                bool                 `json:"prefix_bank,omitempty"`
 	PrefixWorkers                                             int                  `json:"prefix_workers,omitempty"`
 	PrefixThreeMaxQuotas                                      bool                 `json:"prefix_3max_quotas,omitempty"`
+	PrefixPruneDense                                          bool                 `json:"prefix_prune_dense,omitempty"`
 	PrefixThreeMaxExtra                                       int                  `json:"prefix_3max_extra,omitempty"`
 	AdvantageThreeMaxReplay                                   bool                 `json:"advantage_3max_replay,omitempty"`
+	AdvantageMicrobatches                                     int                  `json:"advantage_microbatches,omitempty"`
 	TreeWorkers                                               int                  `json:"tree_workers,omitempty"`
 	TreeWorkersFrom                                           int                  `json:"tree_workers_from_generation,omitempty"`
 	MatchedArena                                              *MatchedArenaOptions `json:"matched_arena,omitempty"`
@@ -189,10 +191,17 @@ func (o Options) validate() error {
 		o.PrefixThreeMaxExtra > 0 && !o.PrefixThreeMaxQuotas {
 		return fmt.Errorf("--prefix-3max-quotas requires --prefix-bank; --prefix-3max-extra requires quotas and 0..%d prefixes per line", PrefixBankMaxExtra)
 	}
+	if o.PrefixPruneDense && (!o.PrefixBank || !o.PrefixThreeMaxQuotas || o.Roots != PrefixBankCompactTrees) {
+		return fmt.Errorf("--prefix-prune-dense requires a 3-Max prefix bank with %d regret slots per line", PrefixBankCompactTrees)
+	}
 	if o.AdvantageThreeMaxReplay && (!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip ||
 		!o.ExactBlindClock || o.TrainBatch < 16 || o.Reservoir < o.TrainBatch || o.AdvantageOpeningQuota != 0 ||
 		o.AdvantageCurrentReplayCap != 0) {
 		return fmt.Errorf("--advantage-3max-replay requires direct Advantage Chip EV, an exact clock, a batch of at least 16 within the reservoir, and no other replay overrides")
+	}
+	if o.AdvantageMicrobatches != 0 && (o.AdvantageMicrobatches != 2 || !o.AdvantageThreeMaxReplay ||
+		o.TrainBatch != DirectAdvantageBatch || o.Reservoir < 2*DirectAdvantageBatch) {
+		return fmt.Errorf("--advantage-microbatches=2 requires 3-Max Advantage replay and two full 128-row microbatches")
 	}
 	if o.TreeWorkers < 0 || o.TreeWorkers > traverse.MaxActiveRoots || o.TreeWorkers > 0 && !o.PrefixBank ||
 		o.TreeWorkersFrom < 0 || o.TreeWorkersFrom > o.Iterations || o.TreeWorkers == 0 && o.TreeWorkersFrom != 0 {
@@ -841,6 +850,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		m.StableAdvantageInference = opt.StableAdvantageInference
 		m.AdvantageOpeningQuota = opt.openingQuota(it)
 		m.Advantage_3MaxReplay = opt.AdvantageThreeMaxReplay
+		m.AdvantageMicrobatches = int32(opt.AdvantageMicrobatches)
 		var err error
 		m.AdvantageReplayCap, err = opt.advantageReplayPlan(it, r.datasetStages)
 		if err != nil {
@@ -908,7 +918,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 			if err == nil && !confirmReplayCap(trained, m.AdvantageReplayCap) {
 				return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 			}
-			if err == nil && !validThreeMaxReplay(trained, m.Advantage_3MaxReplay, m.Steps, m.BatchSize) {
+			if err == nil && !validThreeMaxReplay(trained, m.Advantage_3MaxReplay, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
 				return nil, fmt.Errorf("invalid worker receipt for 3-Max Advantage replay")
 			}
 			return trained, err
@@ -917,7 +927,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		if !confirmReplayCap(result, m.AdvantageReplayCap) {
 			return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 		}
-		if !validThreeMaxReplay(result, m.Advantage_3MaxReplay, m.Steps, m.BatchSize) {
+		if !validThreeMaxReplay(result, m.Advantage_3MaxReplay, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
 			return nil, fmt.Errorf("invalid committed receipt for 3-Max Advantage replay")
 		}
 		log.Printf("%s %d: %d/%d examples, loss %.5f, checkpoint %s", label, it, result.Examples, result.Seen, result.Loss, result.Model.Id[:12])
@@ -936,8 +946,11 @@ func (o Options) fitSteps(steps int32, generation int) int32 {
 	return steps
 }
 
-func validThreeMaxReplay(t *wire.Trained, enabled bool, steps, batch int32) bool {
+func validThreeMaxReplay(t *wire.Trained, enabled bool, steps, batch, microbatches int32) bool {
 	r := t.GetThreeMaxReplay()
+	if t.GetAdvantageMicrobatches() != microbatches || microbatches != 0 && (!enabled || microbatches != 2 || batch != DirectAdvantageBatch) {
+		return false
+	}
 	if !enabled {
 		return r == nil
 	}
@@ -947,17 +960,40 @@ func validThreeMaxReplay(t *wire.Trained, enabled bool, steps, batch int32) bool
 		len(r.GetDraws()) != strata || len(r.GetBonus()) != strata {
 		return false
 	}
-	batchSize := min(int64(batch), unique)
+	micro := int64(max(1, microbatches))
+	microSize := min(int64(batch), unique)
+	batchSize := microSize * micro
+	if batchSize > unique {
+		return false
+	}
 	n := int64(steps)
 	total := batchSize * n
 	if r.SampledRows != total {
 		return false
 	}
-	remainingPool, remainingDraws, remainingBonus := examples, total, (batchSize/16)*n
+	formats := r.GetSampledByFormatStreet()
+	if microbatches == 2 {
+		left := total
+		if len(formats) != 8 {
+			return false
+		}
+		for _, count := range formats {
+			if count < 0 || count > left {
+				return false
+			}
+			left -= count
+		}
+		if left != 0 {
+			return false
+		}
+	} else if len(formats) != 0 {
+		return false
+	}
+	remainingPool, remainingDraws, remainingBonus := examples, total, (microSize/16)*micro*n
 	for i, p := range r.Pool {
 		d, b := r.Draws[i], r.Bonus[i]
 		if p < 0 || p > remainingPool || d < 0 || d > min(remainingDraws, min(batchSize, p)*n) ||
-			b < 0 || b > min(d, 2*n, remainingBonus) {
+			b < 0 || b > min(d, 2*micro*n, remainingBonus) {
 			return false
 		}
 		remainingPool, remainingDraws, remainingBonus = remainingPool-p, remainingDraws-d, remainingBonus-b

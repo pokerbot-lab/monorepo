@@ -555,6 +555,7 @@ type Training struct {
 	ExactBlindClock          bool                   `protobuf:"varint,24,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // Require obs-v2 training rows and parents.
 	StableAdvantageInference bool                   `protobuf:"varint,25,opt,name=stable_advantage_inference,json=stableAdvantageInference,proto3" json:"stable_advantage_inference,omitempty"` // Record the inference recipe in this Advantage checkpoint.
 	Advantage_3MaxReplay     bool                   `protobuf:"varint,26,opt,name=advantage_3max_replay,json=advantage3maxReplay,proto3" json:"advantage_3max_replay,omitempty"`                // Mild, duplicate-free 3-Max replay sampler, v1.
+	AdvantageMicrobatches    int32                  `protobuf:"varint,27,opt,name=advantage_microbatches,json=advantageMicrobatches,proto3" json:"advantage_microbatches,omitempty"`            // 0: ordinary fit; 2: one AdamW update over two disjoint microbatches.
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -771,6 +772,13 @@ func (x *Training) GetAdvantage_3MaxReplay() bool {
 	return false
 }
 
+func (x *Training) GetAdvantageMicrobatches() int32 {
+	if x != nil {
+		return x.AdvantageMicrobatches
+	}
+	return 0
+}
+
 type Progress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          int32                  `protobuf:"varint,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -898,6 +906,7 @@ type Trained struct {
 	PolicyLearningRate    float64                `protobuf:"fixed64,11,opt,name=policy_learning_rate,json=policyLearningRate,proto3" json:"policy_learning_rate,omitempty"` // Echoed override, zero for the legacy recipe.
 	LineageParentId       string                 `protobuf:"bytes,12,opt,name=lineage_parent_id,json=lineageParentId,proto3" json:"lineage_parent_id,omitempty"`            // Echoed only with a validated lineage initialization.
 	ThreeMaxReplay        *ThreeMaxReplay        `protobuf:"bytes,13,opt,name=three_max_replay,json=threeMaxReplay,proto3" json:"three_max_replay,omitempty"`
+	AdvantageMicrobatches int32                  `protobuf:"varint,14,opt,name=advantage_microbatches,json=advantageMicrobatches,proto3" json:"advantage_microbatches,omitempty"` // Echoed only after applying the accumulation plan.
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1023,17 +1032,25 @@ func (x *Trained) GetThreeMaxReplay() *ThreeMaxReplay {
 	return nil
 }
 
+func (x *Trained) GetAdvantageMicrobatches() int32 {
+	if x != nil {
+		return x.AdvantageMicrobatches
+	}
+	return 0
+}
+
 type ThreeMaxReplay struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	UniqueObservations int64                  `protobuf:"varint,1,opt,name=unique_observations,json=uniqueObservations,proto3" json:"unique_observations,omitempty"`
 	// Four streets for each band: <=6 (multiway postflop or a contested side pot),
 	// 7–10, 11–15, and 16+. All require 3-Max tournament format.
-	Pool          []int64 `protobuf:"varint,2,rep,packed,name=pool,proto3" json:"pool,omitempty"`                           // Retained rows before sampling (includes repeated observations).
-	Draws         []int64 `protobuf:"varint,3,rep,packed,name=draws,proto3" json:"draws,omitempty"`                         // Actual rows in optimizer minibatches, cumulative through resume.
-	Bonus         []int64 `protobuf:"varint,4,rep,packed,name=bonus,proto3" json:"bonus,omitempty"`                         // Subset of draws added by the second lottery.
-	SampledRows   int64   `protobuf:"varint,5,opt,name=sampled_rows,json=sampledRows,proto3" json:"sampled_rows,omitempty"` // All optimizer minibatch entries, including non-target rows.
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Pool                  []int64 `protobuf:"varint,2,rep,packed,name=pool,proto3" json:"pool,omitempty"`                                                                    // Retained rows before sampling (includes repeated observations).
+	Draws                 []int64 `protobuf:"varint,3,rep,packed,name=draws,proto3" json:"draws,omitempty"`                                                                  // Actual rows in optimizer minibatches, cumulative through resume.
+	Bonus                 []int64 `protobuf:"varint,4,rep,packed,name=bonus,proto3" json:"bonus,omitempty"`                                                                  // Subset of draws added by the second lottery.
+	SampledRows           int64   `protobuf:"varint,5,opt,name=sampled_rows,json=sampledRows,proto3" json:"sampled_rows,omitempty"`                                          // All optimizer minibatch entries, including non-target rows.
+	SampledByFormatStreet []int64 `protobuf:"varint,6,rep,packed,name=sampled_by_format_street,json=sampledByFormatStreet,proto3" json:"sampled_by_format_street,omitempty"` // Accumulated fits: four streets for HU, then four for 3-Max.
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ThreeMaxReplay) Reset() {
@@ -1099,6 +1116,13 @@ func (x *ThreeMaxReplay) GetSampledRows() int64 {
 		return x.SampledRows
 	}
 	return 0
+}
+
+func (x *ThreeMaxReplay) GetSampledByFormatStreet() []int64 {
+	if x != nil {
+		return x.SampledByFormatStreet
+	}
+	return nil
 }
 
 type TrainingCheckpoint struct {
@@ -1280,6 +1304,7 @@ type Event struct {
 	SupportsExactBlindClock          bool          `protobuf:"varint,14,opt,name=supports_exact_blind_clock,json=supportsExactBlindClock,proto3" json:"supports_exact_blind_clock,omitempty"`                            // Set on readiness.
 	SupportsStableAdvantageInference bool          `protobuf:"varint,15,opt,name=supports_stable_advantage_inference,json=supportsStableAdvantageInference,proto3" json:"supports_stable_advantage_inference,omitempty"` // Set on readiness.
 	SupportsAdvantage_3MaxReplay     bool          `protobuf:"varint,16,opt,name=supports_advantage_3max_replay,json=supportsAdvantage3maxReplay,proto3" json:"supports_advantage_3max_replay,omitempty"`                // Set on readiness.
+	SupportsAdvantageMicrobatches    bool          `protobuf:"varint,17,opt,name=supports_advantage_microbatches,json=supportsAdvantageMicrobatches,proto3" json:"supports_advantage_microbatches,omitempty"`            // Set on readiness.
 	unknownFields                    protoimpl.UnknownFields
 	sizeCache                        protoimpl.SizeCache
 }
@@ -1441,6 +1466,13 @@ func (x *Event) GetSupportsStableAdvantageInference() bool {
 func (x *Event) GetSupportsAdvantage_3MaxReplay() bool {
 	if x != nil {
 		return x.SupportsAdvantage_3MaxReplay
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageMicrobatches() bool {
+	if x != nil {
+		return x.SupportsAdvantageMicrobatches
 	}
 	return false
 }
@@ -2854,7 +2886,7 @@ const file_lab_proto_rawDesc = "" +
 	"\x12AdvantageReplayCap\x12\x1c\n" +
 	"\titeration\x18\x01 \x01(\x05R\titeration\x12!\n" +
 	"\fcurrent_rows\x18\x02 \x01(\x03R\vcurrentRows\x12\x19\n" +
-	"\bmax_rows\x18\x03 \x01(\x03R\amaxRows\"\xe6\b\n" +
+	"\bmax_rows\x18\x03 \x01(\x03R\amaxRows\"\x9d\t\n" +
 	"\bTraining\x12\x12\n" +
 	"\x04head\x18\x01 \x01(\tR\x04head\x12\x16\n" +
 	"\x06shards\x18\x02 \x03(\tR\x06shards\x12\x16\n" +
@@ -2887,7 +2919,8 @@ const file_lab_proto_rawDesc = "" +
 	"\x13lineage_parent_link\x18\x17 \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\x11lineageParentLink\x12*\n" +
 	"\x11exact_blind_clock\x18\x18 \x01(\bR\x0fexactBlindClock\x12<\n" +
 	"\x1astable_advantage_inference\x18\x19 \x01(\bR\x18stableAdvantageInference\x122\n" +
-	"\x15advantage_3max_replay\x18\x1a \x01(\bR\x13advantage3maxReplay\"H\n" +
+	"\x15advantage_3max_replay\x18\x1a \x01(\bR\x13advantage3maxReplay\x125\n" +
+	"\x16advantage_microbatches\x18\x1b \x01(\x05R\x15advantageMicrobatches\"H\n" +
 	"\bProgress\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x14\n" +
 	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x12\n" +
@@ -2895,7 +2928,7 @@ const file_lab_proto_rawDesc = "" +
 	"\n" +
 	"CudaMemory\x120\n" +
 	"\x14peak_allocated_bytes\x18\x01 \x01(\x04R\x12peakAllocatedBytes\x12.\n" +
-	"\x13peak_reserved_bytes\x18\x02 \x01(\x04R\x11peakReservedBytes\"\xf2\x04\n" +
+	"\x13peak_reserved_bytes\x18\x02 \x01(\x04R\x11peakReservedBytes\"\xa9\x05\n" +
 	"\aTrained\x12(\n" +
 	"\x05model\x18\x01 \x01(\v2\x12.pokerlab.v1.ModelR\x05model\x12\x1a\n" +
 	"\bexamples\x18\x02 \x01(\x03R\bexamples\x12\x12\n" +
@@ -2911,13 +2944,15 @@ const file_lab_proto_rawDesc = "" +
 	" \x01(\v2\x1f.pokerlab.v1.AdvantageReplayCapR\x12advantageReplayCap\x120\n" +
 	"\x14policy_learning_rate\x18\v \x01(\x01R\x12policyLearningRate\x12*\n" +
 	"\x11lineage_parent_id\x18\f \x01(\tR\x0flineageParentId\x12E\n" +
-	"\x10three_max_replay\x18\r \x01(\v2\x1b.pokerlab.v1.ThreeMaxReplayR\x0ethreeMaxReplay\"\xa4\x01\n" +
+	"\x10three_max_replay\x18\r \x01(\v2\x1b.pokerlab.v1.ThreeMaxReplayR\x0ethreeMaxReplay\x125\n" +
+	"\x16advantage_microbatches\x18\x0e \x01(\x05R\x15advantageMicrobatches\"\xdd\x01\n" +
 	"\x0eThreeMaxReplay\x12/\n" +
 	"\x13unique_observations\x18\x01 \x01(\x03R\x12uniqueObservations\x12\x12\n" +
 	"\x04pool\x18\x02 \x03(\x03R\x04pool\x12\x14\n" +
 	"\x05draws\x18\x03 \x03(\x03R\x05draws\x12\x14\n" +
 	"\x05bonus\x18\x04 \x03(\x03R\x05bonus\x12!\n" +
-	"\fsampled_rows\x18\x05 \x01(\x03R\vsampledRows\"@\n" +
+	"\fsampled_rows\x18\x05 \x01(\x03R\vsampledRows\x127\n" +
+	"\x18sampled_by_format_street\x18\x06 \x03(\x03R\x15sampledByFormatStreet\"@\n" +
 	"\x12TrainingCheckpoint\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\xb6\x01\n" +
@@ -2926,7 +2961,7 @@ const file_lab_proto_rawDesc = "" +
 	"\tinference\x18\x02 \x01(\v2\x16.pokerlab.v1.InferenceH\x00R\tinference\x123\n" +
 	"\btraining\x18\x03 \x01(\v2\x15.pokerlab.v1.TrainingH\x00R\btraining\x12'\n" +
 	"\x0echeckpoint_ack\x18\x04 \x01(\x05H\x00R\rcheckpointAckB\x05\n" +
-	"\x03job\"\xbd\a\n" +
+	"\x03job\"\x85\b\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
 	"\x05ready\x18\x02 \x01(\tH\x00R\x05ready\x12\x16\n" +
@@ -2944,7 +2979,8 @@ const file_lab_proto_rawDesc = "" +
 	"\x1fsupports_lineage_initialization\x18\r \x01(\bR\x1dsupportsLineageInitialization\x12;\n" +
 	"\x1asupports_exact_blind_clock\x18\x0e \x01(\bR\x17supportsExactBlindClock\x12M\n" +
 	"#supports_stable_advantage_inference\x18\x0f \x01(\bR supportsStableAdvantageInference\x12C\n" +
-	"\x1esupports_advantage_3max_replay\x18\x10 \x01(\bR\x1bsupportsAdvantage3maxReplayB\a\n" +
+	"\x1esupports_advantage_3max_replay\x18\x10 \x01(\bR\x1bsupportsAdvantage3maxReplay\x12F\n" +
+	"\x1fsupports_advantage_microbatches\x18\x11 \x01(\bR\x1dsupportsAdvantageMicrobatchesB\a\n" +
 	"\x05event\"\xf1\x01\n" +
 	"\fTraverseRoot\x12\x12\n" +
 	"\x04seed\x18\x01 \x01(\x04R\x04seed\x12\x12\n" +

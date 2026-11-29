@@ -26,6 +26,69 @@ func TestPrefixBankDefaultsAreOptIn(t *testing.T) {
 	}
 }
 
+func TestCompactPrefixBankRetainsProtectedStartsAndFullPrefixDomain(t *testing.T) {
+	o := Options{PrefixBank: true, PrefixPruneDense: true, PrefixThreeMaxQuotas: true, PopulationSize: 1}
+	o.ApplyChipEVDefaults(map[string]bool{"population-size": true})
+	if o.Roots != PrefixBankCompactTrees || o.prefixSourceCount() != PrefixBankRoots || o.prefixBankProtocol() == prefixBankThreeMaxProtocol {
+		t.Fatalf("independent prefix and tree budgets are not pinned: %+v", o)
+	}
+	for _, shift := range []bool{false, true} {
+		line := PrefixBankLine{Bins: make([]PrefixBankBin, cfr.MatchedLastHand),
+			PrefixHero: make([]uint64, cfr.ActionHistogramSize), PrefixOpponents: make([]uint64, cfr.ActionHistogramSize)}
+		var slots, protected []prefixBankSlot
+		quota := cfr.MatchedHandQuotas(PrefixBankRoots)
+		for hand := 1; hand <= cfr.MatchedLastHand; hand++ {
+			b := &line.Bins[hand-1]
+			b.Hand, b.Quota, b.ThreeMaxTarget = hand, quota[hand], o.threeMaxTreeTarget(hand, quota[hand])
+			for i := range b.Quota {
+				players := 3
+				if hand == 8 && i < 2000 || hand == 9 && (i < 2000 && !shift || i < 1400 && shift) {
+					players = 2
+				}
+				s := prefixBankSlot{Source: (len(slots) + 12000) % PrefixBankRoots,
+					Start: poker.HandBoundary{Hand: hand, Stacks: [3]int{500, 500, 500}}}
+				if players == 2 {
+					s.Start.Stacks = [3]int{0, 750, 750}
+				}
+				if hand != 1 && (hand != 8 && hand != 9 || players == 3) {
+					protected = append(protected, s)
+				}
+				b.Candidates[players-2]++
+				b.Selected[players-2]++
+				slots = append(slots, s)
+			}
+		}
+		kept, err := pruneDensePrefixSlots(slots, &line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var remainingProtected []prefixBankSlot
+		for _, s := range kept {
+			if s.Start.Hand != 1 && (s.Start.Hand != 8 && s.Start.Hand != 9 || s.Start.Active() == 3) {
+				remainingProtected = append(remainingProtected, s)
+			}
+		}
+		if len(kept) != PrefixBankCompactTrees || !reflect.DeepEqual(protected, remainingProtected) ||
+			line.Bins[0].Pruned != [2]int{0, 1024} {
+			t.Fatal("pruning removed protected starts or changed their order")
+		}
+		if !shift && (line.Bins[7].Pruned[0] != 1536 || line.Bins[8].Pruned[0] != 1536) ||
+			shift && (line.Bins[7].Pruned[0] != 1672 || line.Bins[8].Pruned[0] != 1400) {
+			t.Fatalf("wrong HU cuts: #%d=%v, #%d=%v", 8, line.Bins[7].Pruned, 9, line.Bins[8].Pruned)
+		}
+		r := &PrefixBankReport{Horizon: cfr.MatchedLastHand, Concurrency: o.PrefixWorkers, PeakConcurrency: 1,
+			PrefixSeconds: 1, SelectionSeconds: 1, PrefixesPerLine: PrefixBankRoots, Lines: []PrefixBankLine{line}}
+		if !validPrefixBankReport(r, o, false) {
+			t.Fatal("compact prefix report rejected")
+		}
+		r.Lines[0].Bins[7].Pruned[0]--
+		r.Lines[0].Bins[7].Pruned[1]++
+		if validPrefixBankReport(r, o, false) {
+			t.Fatal("accepted deletion of protected 3-Max from hand 8")
+		}
+	}
+}
+
 func TestThreeMaxReserveUsesNaturalThenSupplementalStartsAndKeepsHandQuota(t *testing.T) {
 	o := Options{PrefixThreeMaxQuotas: true, PrefixThreeMaxExtra: 3}
 	var quotas prefixCounts

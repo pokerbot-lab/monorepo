@@ -57,6 +57,7 @@ type ModelSignal struct {
 	Accuracy            *monitorAccuracy     `json:"accuracy,omitempty"`
 	Actions             []MonitorActionGroup `json:"actions,omitempty"`
 	ThreeMaxReplay      *wire.ThreeMaxReplay `json:"three_max_replay,omitempty"`
+	EffectiveBatchSize  int                  `json:"effective_batch_size,omitempty"`
 }
 
 func validLoss(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -95,6 +96,7 @@ func (m *Monitor) recordGenerationSignals(g Generation) {
 		s.Line, s.Head, s.Iteration, s.Loss = line, head, g.Iteration, &loss
 		s.Rows = t.GetExamples()
 		s.ThreeMaxReplay = t.GetThreeMaxReplay()
+		s.EffectiveBatchSize = int(t.GetAdvantageMicrobatches()) * DirectAdvantageBatch
 		s.PeakAllocated = t.GetCudaMemory().GetPeakAllocatedBytes()
 		s.PeakReserved = t.GetCudaMemory().GetPeakReservedBytes()
 		s.Actions, s.Accuracy, s.ValidationIteration = nil, nil, g.Iteration

@@ -271,6 +271,10 @@ class Worker:
             or job.reservoir_size < job.batch_size or opening_quota or job.HasField("advantage_replay_cap")
         ):
             raise ValueError("3-Max replay requires exact-clock Advantage and no other replay overrides")
+        accumulation = job.advantage_microbatches
+        if accumulation and (accumulation != 2 or not job.advantage_3max_replay or job.batch_size != 128
+                             or job.reservoir_size < accumulation * job.batch_size):
+            raise ValueError("Advantage accumulation requires two 128-row 3-Max replay microbatches")
         current_replay = None
         if job.HasField("advantage_replay_cap"):
             if job.head != "advantage":
@@ -309,6 +313,8 @@ class Worker:
         replay = OpeningReplay(rows, opening_quota, cancel) if opening_quota else three_max
         audit = AdvantageReplayAudit(rows, path) if trace else None
         batch_size = min(job.batch_size, len(rows))
+        if accumulation and len(three_max.index) < accumulation * job.batch_size:
+            raise ValueError("not enough unique observations for the effective Advantage batch")
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
         net = PokerNetwork(job.width, job.blocks).to(self.device)
@@ -339,17 +345,14 @@ class Worker:
 
         loss_sum = 0.0
         if snapshots:
-            state = OptimizerState(job.plan_id, self.device, net, optimizer, rng, len(rows), seen, three_max, batch_size)
+            state = OptimizerState(job.plan_id, self.device, net, optimizer, rng, len(rows), seen,
+                                   three_max, batch_size, accumulation or 1)
             if job.resume_step:
                 with self.artifacts.fetch(job.resume_checkpoint, retain=False, cancel=cancel) as checkpoint:
                     loss_sum = state.restore(checkpoint, job.resume_step)
                 ensure_active(cancel)
                 send_progress(pb.Progress(step=job.resume_step, steps=job.steps, loss=loss_sum / job.resume_step))
-        for step in range(job.resume_step + 1, job.steps + 1):
-            ensure_active(cancel)
-            records = replay.sample(rng, batch_size) if replay is not None else rng.sample(rows, batch_size)
-            if audit is not None:
-                audit.record(records)
+        def weighted_errors(records):
             obs, targets, iterations = zip(*records)
             target = torch.tensor(targets, device=self.device, dtype=torch.float32)
             weight = torch.tensor(iterations, device=self.device, dtype=torch.float32)
@@ -361,14 +364,29 @@ class Worker:
             else:
                 log_p = pred.masked_fill(~legal, -1e9).log_softmax(dim=1)
                 errors = -(target * log_p).sum(dim=1)
-            loss = (errors * weight).sum() / weight.sum()
-            if not torch.isfinite(loss):
-                raise ValueError("nonfinite training loss")
+            return (errors * weight).sum(), weight
+
+        for step in range(job.resume_step + 1, job.steps + 1):
+            ensure_active(cancel)
+            if accumulation:
+                batches = three_max.microbatch_pair(rng, batch_size)
+                total_weight = sum(row[2] for batch in batches for row in batch)
+            else:
+                records = replay.sample(rng, batch_size) if replay is not None else rng.sample(rows, batch_size)
+                batches, total_weight = (records,), None
+                if audit is not None:
+                    audit.record(records)
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            for records in batches:
+                ensure_active(cancel)
+                numerator, weight = weighted_errors(records)
+                loss = numerator / (weight.sum() if total_weight is None else total_weight)
+                if not torch.isfinite(loss):
+                    raise ValueError("nonfinite training loss")
+                loss.backward()
+                loss_sum += loss.detach().item()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             optimizer.step()
-            loss_sum += loss.detach().item()
             if audit is not None and step in CURVE_STEPS[:-1]:
                 audit.snapshot(step, model_state(), loss_sum / step, cancel)
             if step == 1 or step == job.steps or step % max(1, job.steps // 20) == 0:
@@ -403,12 +421,13 @@ class Worker:
             policy_initialized=job.HasField("policy_init"),
             policy_learning_rate=policy_lr,
             lineage_parent_id=job.lineage_parent.id,
+            advantage_microbatches=accumulation,
         )
         if current_replay is not None:
             trained.advantage_replay_cap.CopyFrom(job.advantage_replay_cap)
         if three_max is not None:
             trained.three_max_replay.CopyFrom(
-                three_max.receipt(job.steps * min(batch_size, len(three_max.index))))
+                three_max.receipt(job.steps * min(batch_size, len(three_max.index)) * (accumulation or 1)))
         if self.device.type == "cuda":
             trained.cuda_memory.peak_allocated_bytes = torch.cuda.max_memory_allocated(self.device)
             trained.cuda_memory.peak_reserved_bytes = torch.cuda.max_memory_reserved(self.device)
@@ -496,7 +515,7 @@ def serve(worker, channel, device):
                        supports_advantage_opening_quota=True, supports_advantage_replay_cap=True,
                        supports_policy_learning_rate=True, supports_lineage_initialization=True,
                        supports_exact_blind_clock=True, supports_stable_advantage_inference=True,
-                       supports_advantage_3max_replay=True)
+                       supports_advantage_3max_replay=True, supports_advantage_microbatches=True)
         while (event := queue.get()) is not None:
             if cancelled.is_set():
                 return

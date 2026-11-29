@@ -160,7 +160,7 @@ func (r *run) fixedCohortRound(ctx context.Context, it int, pool []*PopulationMe
 			}
 		}
 		p.Candidates = append(p.Candidates, &PopulationCandidate{Member: m,
-			TableDraws: populationDrawCounts(r.options.Seed, it, i, r.options.Roots, roster)})
+			TableDraws: populationDrawCounts(r.options.Seed, it, i, r.options.prefixSourceCount(), roster)})
 		p.Next = append(p.Next, m.ID)
 	}
 	if r.options.jointHandRegret() {
@@ -307,7 +307,7 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 		if m.Lineage != parent.Lineage || m.ID != memberID(g.Iteration, fmt.Sprintf("learner-%02d", i)) || p.Next[i] != m.ID ||
 			m.Origin != "fit" || !slices.Equal(m.Parents, []string{parent.ID}) || m.LabelTeacher != nil ||
 			len(c.TeacherVsParent) != 0 || len(c.Behavior) != 0 ||
-			!slices.Equal(c.TableDraws, populationDrawCounts(o.options.Seed, g.Iteration, i, o.options.Roots, roster)) ||
+			!slices.Equal(c.TableDraws, populationDrawCounts(o.options.Seed, g.Iteration, i, o.options.prefixSourceCount(), roster)) ||
 			!slices.Equal(c.Teachers, describePopulationTeachers(o.options.cohortTeachers(o.history, i, m.Advantage.GetModel()))) {
 			return fmt.Errorf("fixed cohort slot %d borrowed a teacher or changed its lineage", i)
 		}
@@ -351,7 +351,7 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 		if !checkpoint(m.Advantage, m.ID, "advantage", "", parent.Advantage.GetModel(), regretRows) ||
 			!validOpeningReceipt(m.Advantage, o.options.openingQuota(g.Iteration)) ||
 			!validThreeMaxReplay(m.Advantage, o.options.AdvantageThreeMaxReplay,
-				o.options.fitSteps(int32(o.options.Steps), g.Iteration), int32(o.options.TrainBatch)) {
+				o.options.fitSteps(int32(o.options.Steps), g.Iteration), int32(o.options.TrainBatch), int32(o.options.AdvantageMicrobatches)) {
 			return fmt.Errorf("fixed cohort slot %d has an uncommitted Advantage or wrong parent", i)
 		}
 		if o.options.DirectAdvantage {

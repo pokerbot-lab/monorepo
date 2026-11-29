@@ -31,6 +31,7 @@ type session struct {
 	advantageOpeningQuota   bool
 	advantageReplayCap      bool
 	advantageThreeMaxReplay bool
+	advantageMicrobatches   bool
 	policyLearningRate      bool
 	exactBlindClock         bool
 	stableAdvantage         bool
@@ -72,6 +73,7 @@ func (h *Hub) Connect(stream wire.Neural_ConnectServer) error {
 		advantageOpeningQuota:   hello.GetSupportsAdvantageOpeningQuota(),
 		advantageReplayCap:      hello.GetSupportsAdvantageReplayCap(),
 		advantageThreeMaxReplay: hello.GetSupportsAdvantage_3MaxReplay(),
+		advantageMicrobatches:   hello.GetSupportsAdvantageMicrobatches(),
 		policyLearningRate:      hello.GetSupportsPolicyLearningRate(),
 		exactBlindClock:         hello.GetSupportsExactBlindClock(),
 		stableAdvantage:         hello.GetSupportsStableAdvantageInference(),
@@ -186,6 +188,9 @@ func (h *Hub) request(ctx context.Context, req *wire.Request, progress func(*wir
 	}
 	if req.GetTraining().GetAdvantage_3MaxReplay() && !s.advantageThreeMaxReplay {
 		return nil, fmt.Errorf("neural worker does not support 3-Max Advantage replay; update the worker")
+	}
+	if req.GetTraining().GetAdvantageMicrobatches() != 0 && !s.advantageMicrobatches {
+		return nil, fmt.Errorf("neural worker does not support Advantage gradient accumulation; update the worker")
 	}
 	if req.GetTraining().GetPolicyLearningRate() != 0 && !s.policyLearningRate {
 		return nil, fmt.Errorf("neural worker does not support Policy learning-rate overrides; update the worker")

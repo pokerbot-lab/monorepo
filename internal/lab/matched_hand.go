@@ -92,6 +92,9 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 		o.Roots = DirectAdvantageRoots
 		if o.PrefixBank {
 			o.Roots = PrefixBankRoots
+			if o.PrefixPruneDense {
+				o.Roots = PrefixBankCompactTrees
+			}
 		}
 	}
 	if o.PrefixBank && !explicit["prefix-workers"] {

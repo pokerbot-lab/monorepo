@@ -195,18 +195,21 @@ function training() {
       q?.metric ? metrics[q.metric] : "—",
       pct(acc), int(q?.eligible),
       q?.loss_metric ? `${metrics[q.loss_metric]} · ${num(q.validation_loss, 5)}` : "—",
-      int(x.rows), mib(x.peak_allocated_bytes),
+      int(x.rows), int(x.effective_batch_size), mib(x.peak_allocated_bytes),
     ];
   });
   content.replaceChildren(fitChart(), section("Метрики выбранной сети",
-    rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Строки fit", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
+    rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Строк в пуле", "Эфф. батч", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
   const replays = data.filter(x => x.three_max_replay && x.validation_iteration === x.iteration);
   if (replays.length) {
     content.append(section("3‑Max в minibatch", note("Только целевые ситуации. Доля пула — от строк в reservoir до выборки, доля фита — от всех строк, прошедших через AdamW."),
-      table(["Линия", "Фит", "Уник. наблюдений в пуле", "Доля пула", "Доля фита", "Из них добавлено"], replays.map(x => {
+      table(["Линия", "Фит", "Уник. в пуле", "Целевые: доля пула", "Целевые: доля фита", "Из них добавлено", "HU в фите", "3‑Max в фите"], replays.map(x => {
         const r = x.three_max_replay;
+        const mix = r.sampled_by_format_street;
         return [x.line, `G${x.iteration}`, int(r.unique_observations), fmtShare(coverageSum(r.pool), x.rows),
-          fmtShare(coverageSum(r.draws), r.sampled_rows), int(coverageSum(r.bonus))];
+          fmtShare(coverageSum(r.draws), r.sampled_rows), int(coverageSum(r.bonus)),
+          mix ? fmtShare(coverageSum(mix.slice(0, 4)), r.sampled_rows) : "—",
+          mix ? fmtShare(coverageSum(mix.slice(4)), r.sampled_rows) : "—"];
       }))));
   }
 }
@@ -491,7 +494,8 @@ function wholeCoverage(report) {
   const street_trees = [0, 0, 0, 0], street_rows = [0, 0, 0, 0], decision_trees_hu_3max = [0, 0];
   const street_coverage_hu_3max = Array.from({length: 2}, () => ({street_trees: [0, 0, 0, 0], street_rows: [0, 0, 0, 0]}));
   const three_way_side_pot_trees = [0, 0], pot_rows = [0, 0];
-  let three_max_target = 0, three_max_shortfall = 0, extra_3max_selected = 0;
+  const pruned_hu_3max = [0, 0];
+  let three_max_target = 0, three_max_shortfall = 0, extra_3max_selected = 0, pruned_empty = 0;
   report?.hands.forEach(h => {
     h.street_trees.forEach((n, i) => { street_trees[i] += n; });
     h.street_rows?.forEach((n, i) => { street_rows[i] += n; });
@@ -505,9 +509,12 @@ function wholeCoverage(report) {
     three_max_target += h.three_max_target || 0;
     three_max_shortfall += h.three_max_shortfall || 0;
     extra_3max_selected += h.extra_3max_selected || 0;
+    h.pruned_hu_3max?.forEach((n, i) => { pruned_hu_3max[i] += n; });
+    pruned_empty += h.pruned_empty || 0;
   });
   return {decision_trees: report?.total.decision_trees || 0, street_trees, street_rows, decision_trees_hu_3max,
-    street_coverage_hu_3max, three_way_side_pot_trees, pot_rows, three_max_target, three_max_shortfall, extra_3max_selected};
+    street_coverage_hu_3max, three_way_side_pot_trees, pot_rows, three_max_target, three_max_shortfall, extra_3max_selected,
+    pruned_hu_3max, pruned_empty};
 }
 
 function coverageTable(report, previous, lastHand) {
@@ -538,6 +545,12 @@ function coverageTable(report, previous, lastHand) {
       name.append(el("small", `3‑Max ${int(three)} · HU ${int(hu)}`, "coverage-change"));
       const missing = attempts - (current?.decision_trees || 0);
       if (missing > 0) name.append(el("small", `Недобор ${int(missing)}`, "coverage-change"));
+      const [skipHU, skipThree] = current?.pruned_hu_3max || [0, 0];
+      const skipEmpty = current?.pruned_empty || 0;
+      if (skipHU || skipThree || skipEmpty) {
+        const parts = [skipThree && `3‑Max ${int(skipThree)}`, skipHU && `HU ${int(skipHU)}`, skipEmpty && `пустых ${int(skipEmpty)}`];
+        name.append(el("small", `Снято: ${parts.filter(Boolean).join(" · ")}`, "coverage-change"));
+      }
     }
     const baseline = coverageValues(old);
     return [name, ...coverageValues(current).slice(1).map((n, i) =>

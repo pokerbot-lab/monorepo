@@ -26,7 +26,7 @@ def checkpoint_file(directory, payload, cancel):
 
 
 class OptimizerState:
-    def __init__(self, plan, device, net, optimizer, rng, retained, seen, three_max=None, batch_size=0):
+    def __init__(self, plan, device, net, optimizer, rng, retained, seen, three_max=None, batch_size=0, microbatches=1):
         self.plan = plan
         self.device = device
         self.net = net
@@ -35,6 +35,7 @@ class OptimizerState:
         self.observations = (retained, seen)
         self.three_max = three_max
         self.batch_size = batch_size
+        self.microbatches = microbatches
         self.runtime = (str(torch.__version__), device.type, torch.get_num_threads())
         if device.type == "cuda":
             self.runtime += torch.cuda.get_device_capability(device)
@@ -55,6 +56,8 @@ class OptimizerState:
         }
         if self.three_max is not None:
             data["three_max_counts"] = (self.three_max.draws.copy(), self.three_max.bonus.copy())
+        if self.microbatches > 1:
+            data["sampled_by_format_street"] = self.three_max.sampled_by_format_street.copy()
         return data
 
     def restore(self, path, step):
@@ -66,7 +69,13 @@ class OptimizerState:
         if data.get("observations") != self.observations or not math.isfinite(data["loss_sum"]):
             raise ValueError("optimizer checkpoint does not match the rebuilt reservoir or loss history")
         if self.three_max is not None:
-            self.three_max.restore(data.get("three_max_counts"), step, self.batch_size)
+            self.three_max.restore(data.get("three_max_counts"), step, self.batch_size, self.microbatches)
+        if self.microbatches > 1:
+            counts = data.get("sampled_by_format_street")
+            if (not isinstance(counts, list) or len(counts) != 8 or any(n < 0 for n in counts)
+                    or sum(counts) != step * self.batch_size * self.microbatches):
+                raise ValueError("invalid accumulated replay format counters")
+            self.three_max.sampled_by_format_street = counts
         self.net.load_state_dict(data["weights"])
         self.optimizer.load_state_dict(data["adamw"])
         self.rng.setstate(data["python_rng"])

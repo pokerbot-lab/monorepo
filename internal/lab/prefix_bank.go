@@ -23,16 +23,28 @@ import (
 )
 
 const PrefixBankRoots = 16384
+const PrefixBankCompactTrees = 12288
 const PrefixBankMaxExtra = 8192
 const prefixBankProtocol = "chip-ev-prefix-bank-v1"
 const prefixBankThreeMaxProtocol = "chip-ev-prefix-bank-3max-v1"
+const prefixBankPrunedProtocol = "chip-ev-prefix-bank-pruned-v1"
 const extraThreeMaxFirst, extraThreeMaxLast = 16, 20
 
 func (o Options) prefixBankProtocol() string {
+	if o.PrefixPruneDense {
+		return prefixBankPrunedProtocol
+	}
 	if o.PrefixThreeMaxQuotas {
 		return prefixBankThreeMaxProtocol
 	}
 	return prefixBankProtocol
+}
+
+func (o Options) prefixSourceCount() int {
+	if o.PrefixPruneDense {
+		return PrefixBankRoots
+	}
+	return o.Roots
 }
 
 func (o Options) threeMaxTreeTarget(hand, quota int) int {
@@ -63,6 +75,8 @@ type PrefixBankBin struct {
 	ThreeMaxShortfall int    `json:"three_max_shortfall,omitempty"`
 	ExtraCandidates   int    `json:"extra_3max_candidates,omitempty"`
 	ExtraSelected     int    `json:"extra_3max_selected,omitempty"`
+	Pruned            [2]int `json:"pruned_hu_3max,omitzero"`
+	PrunedEmpty       int    `json:"pruned_empty,omitempty"`
 }
 
 type PrefixBankLine struct {
@@ -112,6 +126,10 @@ func (r *run) collectPrefixBank(ctx context.Context, it int, plans []datasetPlan
 	for _, m := range plans[0].matchedRoster {
 		roster = append(roster, m.GetId())
 	}
+	var prefixes int
+	if r.options.PrefixPruneDense {
+		prefixes = r.options.prefixSourceCount()
+	}
 	data, err := json.Marshal(struct {
 		Rules         json.RawMessage
 		Seed          uint64
@@ -121,7 +139,8 @@ func (r *run) collectPrefixBank(ctx context.Context, it int, plans []datasetPlan
 		Concurrency   int
 		Roster        []string
 		ThreeMaxExtra int `json:",omitempty"`
-	}{rulesJSON, r.options.Seed, it, r.options.Roots, cfr.MatchedLastHand, r.options.PrefixWorkers, roster, r.options.PrefixThreeMaxExtra})
+		Prefixes      int `json:",omitempty"`
+	}{rulesJSON, r.options.Seed, it, r.options.Roots, cfr.MatchedLastHand, r.options.PrefixWorkers, roster, r.options.PrefixThreeMaxExtra, prefixes})
 	if err != nil {
 		return bank, err
 	}
@@ -158,7 +177,7 @@ func (r *run) collectPrefixBank(ctx context.Context, it int, plans []datasetPlan
 		return bank, fmt.Errorf("invalid sealed prefix bank")
 	}
 	for line, slots := range bank.Slots {
-		if err := validateBankSlots(slots, bank.Report.Lines[line], r.rules, plans[line], r.options.Roots); err != nil {
+		if err := validateBankSlots(slots, bank.Report.Lines[line], r.rules, plans[line], r.options.Roots, r.options.prefixSourceCount()); err != nil {
 			return bank, fmt.Errorf("prefix bank line %d: %w", line, err)
 		}
 	}
@@ -176,8 +195,9 @@ func (r PrefixBankReport) prefixCount() uint64 {
 
 func (r *run) buildPrefixBank(ctx context.Context, it int, plans []datasetPlan) (prefixBankSeal, error) {
 	o, lines := r.options, len(plans)
-	total := o.Roots * lines
-	report := PrefixBankReport{Horizon: cfr.MatchedLastHand, PrefixesPerLine: o.Roots,
+	prefixes := o.prefixSourceCount()
+	total := prefixes * lines
+	report := PrefixBankReport{Horizon: cfr.MatchedLastHand, PrefixesPerLine: prefixes,
 		Concurrency: o.PrefixWorkers, Lines: make([]PrefixBankLine, lines)}
 	bank := prefixBankSeal{Slots: make([][]prefixBankSlot, lines)}
 	agents := map[string]cfr.Agent{"": cfr.Random}
@@ -230,11 +250,11 @@ func (r *run) buildPrefixBank(ctx context.Context, it int, plans []datasetPlan) 
 		report.PrefixInference.MedianRowBatch, report.PrefixInference.PeakBatch)
 
 	var pools = make([]prefixPool, lines)
-	quotas := cfr.MatchedHandQuotas(o.Roots)
+	quotas := cfr.MatchedHandQuotas(prefixes)
 	for line := range lines {
 		report.Lines[line] = PrefixBankLine{Bins: make([]PrefixBankBin, report.Horizon),
 			PrefixHero: lineActions[line].PrefixHero.Flatten(), PrefixOpponents: lineActions[line].PrefixOpponents.Flatten()}
-		for source := range o.Roots {
+		for source := range prefixes {
 			root := plans[line].root(source)
 			for _, b := range starts[source*lines+line] {
 				if quotas[b.Hand] > 0 {
@@ -266,6 +286,15 @@ func (r *run) buildPrefixBank(ctx context.Context, it int, plans []datasetPlan) 
 			return cfr.BankedHandHasDecision(ctx, r.rules, s.Start, root.seed, root.seat, tableFor(root))
 		}, target, extra)
 	report.SelectionInference, report.SelectionSeconds = window.End(), time.Since(t).Seconds()
+	if err == nil && o.PrefixPruneDense {
+		for i := range bank.Slots {
+			bank.Slots[i], err = pruneDensePrefixSlots(bank.Slots[i], &report.Lines[i])
+			if err != nil {
+				return bank, fmt.Errorf("compact prefix bank line %d: %w", i, err)
+			}
+		}
+		log.Printf("G%d prefix bank: retained %d regret slots per line after trimming dense starts (ordinary prefixes %d per line)", it, o.Roots, prefixes)
+	}
 	bank.Report = report
 	return bank, err
 }
@@ -299,7 +328,7 @@ func (r *run) extraThreeMaxPrefixes(ctx context.Context, it int, plans []dataset
 	r.monitor.Stage(it, "cohort-prefix-extra", "independent late 3-Max prefixes", "roots", total, &counters)
 	started := time.Now()
 	err := cfr.Parallel(ctx, total, o.PrefixWorkers, func(ctx context.Context, i int) error {
-		l, source := needed[i%len(needed)], o.Roots+i/len(needed)
+		l, source := needed[i%len(needed)], o.prefixSourceCount()+i/len(needed)
 		root := plans[l].root(source)
 		horizon := extraThreeMaxLast
 		for deficit[l][horizon] == 0 {
@@ -317,7 +346,7 @@ func (r *run) extraThreeMaxPrefixes(ctx context.Context, it int, plans []dataset
 		return nil, err
 	}
 	for i, x := range starts {
-		l, source := needed[i%len(needed)], o.Roots+i/len(needed)
+		l, source := needed[i%len(needed)], o.prefixSourceCount()+i/len(needed)
 		root := plans[l].root(source)
 		for _, b := range x {
 			if deficit[l][b.Hand] > 0 && b.Hand >= extraThreeMaxFirst {
@@ -472,7 +501,88 @@ func selectPrefixBank(ctx context.Context, workers int, pools []prefixPool, quot
 	return nil
 }
 
-func validateBankSlots(slots []prefixBankSlot, line PrefixBankLine, rules poker.Rules, plan datasetPlan, roots int) error {
+type prefixDonor struct{ hand, players, slots int }
+
+var densePrefixDonors = [...]prefixDonor{{1, 3, 1024}, {8, 2, 1536}, {9, 2, 1536}}
+
+// Start with the same ranked, prechecked bank as the full recipe. Remove
+// only the low-ranked tail of the donor format, never a protected start.
+// If a donor is short, use surplus HU in the other donor bins before #1.
+func pruneDensePrefixSlots(slots []prefixBankSlot, line *PrefixBankLine) ([]prefixBankSlot, error) {
+	if len(line.Bins) != cfr.MatchedLastHand || len(slots) != PrefixBankRoots {
+		return nil, fmt.Errorf("dense pruning needs a complete %d-slot base bank", PrefixBankRoots)
+	}
+	var offsets [cfr.MatchedLastHand + 2]int
+	for i, b := range line.Bins {
+		if b.Quota < 0 {
+			return nil, fmt.Errorf("negative quota on hand %d", i+1)
+		}
+		offsets[i+2] = offsets[i+1] + b.Quota
+	}
+	if offsets[len(offsets)-1] != len(slots) {
+		return nil, fmt.Errorf("base quotas do not cover the bank")
+	}
+	skip := make([]bool, len(slots))
+	remove := func(d prefixDonor, want int) int {
+		b := &line.Bins[d.hand-1]
+		for i := offsets[d.hand+1] - 1; want > 0 && i >= offsets[d.hand]; i-- {
+			s := slots[i]
+			if skip[i] || s.Source >= 0 && s.Start.Active() != d.players {
+				continue
+			}
+			skip[i], want = true, want-1
+			b.Quota--
+			if s.Source == -1 {
+				b.PrunedEmpty++
+			} else {
+				k := d.players - 2
+				b.Selected[k]--
+				b.Pruned[k]++
+			}
+		}
+		return want
+	}
+	var missing int
+	for _, donor := range densePrefixDonors {
+		missing += remove(donor, donor.slots)
+	}
+	for _, i := range []int{1, 2, 0} {
+		missing = remove(densePrefixDonors[i], missing)
+	}
+	if missing != 0 {
+		return nil, fmt.Errorf("cannot trim %d more slots without removing protected starts", missing)
+	}
+	kept := make([]prefixBankSlot, 0, PrefixBankCompactTrees)
+	for i, s := range slots {
+		if !skip[i] {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) != PrefixBankCompactTrees {
+		return nil, fmt.Errorf("trimmed bank has %d slots, expected %d", len(kept), PrefixBankCompactTrees)
+	}
+	return kept, nil
+}
+
+func (b PrefixBankBin) validPruning(enabled bool, full int) bool {
+	removed := b.Pruned[0] + b.Pruned[1] + b.PrunedEmpty
+	if b.Pruned[0] < 0 || b.Pruned[1] < 0 || b.PrunedEmpty < 0 || b.Quota < 0 || b.Quota+removed != full {
+		return false
+	}
+	if removed == 0 {
+		return true
+	}
+	if enabled {
+		for _, donor := range densePrefixDonors {
+			if b.Hand == donor.hand {
+				return b.Pruned[3-donor.players] == 0 // The other format in this bin is protected.
+			}
+		}
+	}
+	return false
+}
+
+func validateBankSlots(slots []prefixBankSlot, line PrefixBankLine, rules poker.Rules, plan datasetPlan, roots, prefixes int) error {
 	if len(slots) != roots {
 		return fmt.Errorf("regret quota slot count changed")
 	}
@@ -482,7 +592,7 @@ func validateBankSlots(slots []prefixBankSlot, line PrefixBankLine, rules poker.
 		var formats [2]int
 		var extra int
 		for _, s := range slots[offset : offset+b.Quota] {
-			if s.Start.Hand != b.Hand || s.Source < -1 || s.Source >= roots+line.ExtraPrefixes ||
+			if s.Start.Hand != b.Hand || s.Source < -1 || s.Source >= prefixes+line.ExtraPrefixes ||
 				s.Source == -1 && s.Start != (poker.HandBoundary{Hand: b.Hand}) ||
 				s.Source >= 0 && (seen[s.Source] || !s.Start.Valid(rules, plan.root(s.Source).seat)) {
 				return fmt.Errorf("invalid or reused source for hand %d", b.Hand)
@@ -491,7 +601,7 @@ func validateBankSlots(slots []prefixBankSlot, line PrefixBankLine, rules poker.
 				seen[s.Source] = true
 				formats[s.Start.Active()-2]++
 			}
-			if s.Source >= roots {
+			if s.Source >= prefixes {
 				if s.Start.Active() != 3 || b.Hand < extraThreeMaxFirst || b.Hand > extraThreeMaxLast {
 					return fmt.Errorf("invalid supplemental 3-Max start on hand %d", b.Hand)
 				}
@@ -507,26 +617,29 @@ func validateBankSlots(slots []prefixBankSlot, line PrefixBankLine, rules poker.
 }
 
 func validPrefixBankReport(r *PrefixBankReport, o Options, committed bool) bool {
-	if r == nil || r.Horizon != cfr.MatchedLastHand || r.PrefixesPerLine != o.Roots ||
+	prefixes := o.prefixSourceCount()
+	if r == nil || r.Horizon != cfr.MatchedLastHand || r.PrefixesPerLine != prefixes ||
 		r.Concurrency != o.PrefixWorkers || r.PeakConcurrency < 1 || r.PeakConcurrency > r.Concurrency ||
 		r.PrefixSeconds <= 0 || r.SelectionSeconds <= 0 || len(r.Lines) != o.PopulationSize {
 		return false
 	}
-	quota := cfr.MatchedHandQuotas(o.Roots)
+	quota := cfr.MatchedHandQuotas(prefixes)
 	for _, line := range r.Lines {
 		if len(line.Bins) != r.Horizon || len(line.PrefixHero) != cfr.ActionHistogramSize ||
 			len(line.PrefixOpponents) != cfr.ActionHistogramSize ||
 			line.ExtraPrefixes != 0 && line.ExtraPrefixes != o.PrefixThreeMaxExtra {
 			return false
 		}
+		var total int
 		for i, b := range line.Bins {
+			total += b.Quota
 			useful := b.Selected[1]
 			if committed {
 				useful = b.DecisionTrees[1]
 			}
-			if b.Hand != i+1 || b.Quota != quota[b.Hand] || b.Selected[0]+b.Selected[1] > b.Quota ||
-				b.Candidates[0] < 0 || b.Candidates[1] < 0 || b.Candidates[0]+b.Candidates[1] > o.Roots ||
-				b.ThreeMaxTarget != o.threeMaxTreeTarget(b.Hand, b.Quota) ||
+			if b.Hand != i+1 || !b.validPruning(o.PrefixPruneDense, quota[i+1]) || b.Selected[0]+b.Selected[1] > b.Quota ||
+				b.Candidates[0] < 0 || b.Candidates[1] < 0 || b.Candidates[0]+b.Candidates[1] > prefixes ||
+				b.ThreeMaxTarget != o.threeMaxTreeTarget(b.Hand, quota[i+1]) ||
 				b.ThreeMaxShortfall != max(0, b.ThreeMaxTarget-useful) ||
 				b.ExtraCandidates < 0 || b.ExtraCandidates > line.ExtraPrefixes ||
 				b.ExtraSelected < 0 || b.ExtraSelected > min(b.ExtraCandidates, b.ThreeMaxTarget, b.Selected[1]) ||
@@ -539,10 +652,13 @@ func validPrefixBankReport(r *PrefixBankReport, o Options, committed bool) bool 
 				if k == 1 {
 					ordinary -= b.ExtraSelected
 				}
-				if n < 0 || n > b.Selected[k] || ordinary > b.Candidates[k] || !committed && n != 0 {
+				if n < 0 || n > b.Selected[k] || ordinary+b.Pruned[k] > b.Candidates[k] || !committed && n != 0 {
 					return false
 				}
 			}
+		}
+		if total != o.Roots {
+			return false
 		}
 	}
 	return true

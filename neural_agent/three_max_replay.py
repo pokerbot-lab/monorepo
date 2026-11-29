@@ -33,6 +33,7 @@ class ThreeMaxReplay:
         self.pool = [0] * STRATA
         self.draws = [0] * STRATA
         self.bonus = [0] * STRATA
+        self.sampled_by_format_street = [0] * 8
         for i, (raw, _, _) in enumerate(rows):
             if i % 2048 == 0:
                 ensure_active(cancel)
@@ -44,10 +45,10 @@ class ThreeMaxReplay:
                 self.pool[key[0]] += 1
         self.has_targets = any(self.pool)
 
-    def sample(self, rng, size):
-        size = min(size, len(self.index))
+    def sample(self, rng, size, exclude=()):
+        size = min(size, len(self.index) - len(exclude))
         universe = range(len(self.rows))
-        selected = set()
+        selected = set(exclude)
         baseline = []
 
         def add(i):
@@ -96,18 +97,46 @@ class ThreeMaxReplay:
                 self.draws[kind] += 1
         return [self.rows[i] for i in baseline]
 
-    def restore(self, counts, step, batch_size):
+    def microbatch_pair(self, rng, size):
+        if len(self.index) < 2 * size:
+            raise ValueError("advantage accumulation needs two full, disjoint microbatches")
+        first = self.sample(rng, size)
+        taken = {row[0] for row in first}
+        draws, bonus = self.draws.copy(), self.bonus.copy()
+        for _ in range(100):
+            second = self.sample(rng, size)
+            if not any(row[0] in taken for row in second):
+                break
+            # Rejected samples advance RNG, but are not optimizer draws.
+            self.draws[:], self.bonus[:] = draws, bonus
+        else:
+            # When a tiny pool occupies most of the batch, ordinary redraws
+            # need not converge quickly. Refill directly from untaken keys.
+            second = self.sample(rng, size, exclude=taken)
+        for batch in (first, second):
+            for raw, _, _ in batch:
+                g = pb.Observation.FromString(raw).globals
+                if len(g) < 2 or g[1] not in (2, 3) or not 0 <= g[0] < 4:
+                    raise ValueError("invalid format or street in an accumulated minibatch")
+                self.sampled_by_format_street[4 * (g[1] - 2) + g[0]] += 1
+        return first, second
+
+    def restore(self, counts, step, batch_size, microbatches=1):
         if not isinstance(counts, (tuple, list)) or len(counts) != 2:
             raise ValueError("missing 3-Max replay counters")
         draws, bonus = counts
-        size = min(batch_size, len(self.index))
+        micro = min(batch_size, len(self.index))
+        size = micro * microbatches
         if (len(draws) != STRATA or len(bonus) != STRATA
-                or any(not 0 <= b <= min(d, 2 * step) or not 0 <= d <= min(size, p) * step
+                or size > len(self.index)
+                or any(not 0 <= b <= min(d, 2 * microbatches * step) or not 0 <= d <= min(size, p) * step
                        for d, b, p in zip(draws, bonus, self.pool))
-                or sum(draws) > size * step or sum(bonus) > (size // 16) * step):
+                or sum(draws) > size * step or sum(bonus) > (micro // 16) * microbatches * step):
             raise ValueError("invalid 3-Max replay counters")
         self.draws, self.bonus = list(draws), list(bonus)
 
     def receipt(self, sampled_rows):
         return pb.ThreeMaxReplay(unique_observations=len(self.index), pool=self.pool,
-                                 draws=self.draws, bonus=self.bonus, sampled_rows=sampled_rows)
+                                 draws=self.draws, bonus=self.bonus, sampled_rows=sampled_rows,
+                                 sampled_by_format_street=(self.sampled_by_format_street
+                                                           if any(self.sampled_by_format_street) else []))

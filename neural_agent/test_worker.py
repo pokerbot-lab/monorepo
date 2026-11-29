@@ -252,7 +252,7 @@ class TestWorker(unittest.TestCase):
         job = pb.Training()
         job.CopyFrom(source)
         job.steps = 5
-        job.batch_size = 32 if balanced_rows else 2 if quota else 1
+        job.batch_size = 128 if job.advantage_microbatches else 32 if balanced_rows else 2 if quota else 1
         job.advantage_opening_quota = quota
         if cap:
             job.advantage_replay_cap.CopyFrom(pb.AdvantageReplayCap(iteration=1, current_rows=4, max_rows=cap))
@@ -280,7 +280,13 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(full.seen, balanced_rows or cap or (4 if job.head == "advantage" else 2))
         if balanced_rows:
             self.assertGreater(sum(full.three_max_replay.bonus), 0)
-            self.assertEqual(full.three_max_replay.sampled_rows, job.batch_size * job.steps)
+            sampled = job.batch_size * job.steps * (job.advantage_microbatches or 1)
+            self.assertEqual(full.three_max_replay.sampled_rows, sampled)
+            self.assertEqual(full.advantage_microbatches, job.advantage_microbatches)
+            if job.advantage_microbatches:
+                self.assertEqual(sum(full.three_max_replay.sampled_by_format_street), sampled)
+                snap = torch.load(committed[job.steps], map_location="cpu", weights_only=True)
+                self.assertTrue(all(v["step"].item() == job.steps for v in snap["adamw"]["state"].values()))
         self.assertEqual(full.policy_learning_rate, source.policy_learning_rate)
         self.assertEqual(list(committed), [2, 4, 5])
         for step in (2, 5):
@@ -315,17 +321,18 @@ class TestWorker(unittest.TestCase):
 
     def test_three_max_optimizer_resume_is_bitwise_exact(self):
         torch.set_num_threads(1)
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            shard = directory / "balanced.parquet"
-            rows = [observation(i, 14 if i % 5 == 0 else 2, 0, 3).SerializeToString() for i in range(64)]
-            rows += rows[:16]
-            pq.write_table(pa.table({"observation": rows, "target": [[0.] * 6] * len(rows),
-                                     "iteration": [1] * 64 + [2] * 16}), shard)
-            worker = Worker(torch.device("cpu"), 2, ArtifactCache(directory, 0))
-            job = pb.Training(head="advantage", width=32, blocks=1, reservoir_size=72, exact_blind_clock=True,
-                              shards=[str(shard)], advantage_3max_replay=True)
-            self.exercise_optimizer_resume(worker, directory, job, balanced_rows=len(rows))
+        for microbatches, size in [(0, 64), (2, 400)]:
+            with self.subTest(microbatches=microbatches), TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                shard = directory / "balanced.parquet"
+                rows = [observation(i, 14 if i % 5 == 0 else 2, 0, 3).SerializeToString() for i in range(size)]
+                rows += rows[:16]
+                pq.write_table(pa.table({"observation": rows, "target": [[0.] * 6] * len(rows),
+                                         "iteration": [1] * size + [2] * 16}), shard)
+                worker = Worker(torch.device("cpu"), 2, ArtifactCache(directory, 0))
+                job = pb.Training(head="advantage", width=32, blocks=1, reservoir_size=size + 8, exact_blind_clock=True,
+                                  shards=[str(shard)], advantage_3max_replay=True, advantage_microbatches=microbatches)
+                self.exercise_optimizer_resume(worker, directory, job, balanced_rows=len(rows))
 
     @unittest.skipUnless(os.getenv("POKERLAB_TEST_CUDA") == "1", "requires an explicit GPU test")
     def test_heads_on_cuda(self):

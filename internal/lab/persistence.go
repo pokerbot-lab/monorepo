@@ -110,6 +110,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	if o.AdvantageThreeMaxReplay {
 		v += ":advantage-3max-replay-v1"
 	}
+	if o.AdvantageMicrobatches != 0 {
+		v += ":advantage-accumulation-v1"
+	}
 	if o.ChipParent != nil {
 		v += ":" + chipContinuationProtocol
 	}

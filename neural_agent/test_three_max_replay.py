@@ -59,3 +59,15 @@ class TestThreeMaxReplay(unittest.TestCase):
             iterations.update(row[2] for row in batch if row[0] == a)
         self.assertEqual(iterations, {1, 2})
         self.assertEqual(sum(replay.bonus), 0)
+
+    def test_effective_batch_is_disjoint_and_counts_only_accepted_draws(self):
+        rows = [(observation(i, 12, i % 4, 3).SerializeToString(), [0.], 1) for i in range(256)]
+        rows += [(raw, [1.], 2) for raw, _, _ in rows[:32]]
+        replay = ThreeMaxReplay(rows)
+        first, second = replay.microbatch_pair(random.Random(13), 128)
+        self.assertEqual((len(first), len(second)), (128, 128))
+        self.assertEqual(len({row[0] for row in first + second}), 256)
+        self.assertEqual(sum(replay.draws), 256)
+        self.assertEqual(replay.sampled_by_format_street, [0, 0, 0, 0, 64, 64, 64, 64])
+        with self.assertRaisesRegex(ValueError, "two full"):
+            ThreeMaxReplay(rows[:200]).microbatch_pair(random.Random(13), 128)

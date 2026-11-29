@@ -44,6 +44,8 @@ type handCoverage struct {
 	ThreeMaxTarget    int                     `json:"three_max_target,omitempty"`
 	ThreeMaxShortfall int                     `json:"three_max_shortfall,omitempty"`
 	ExtraSelected     int                     `json:"extra_3max_selected,omitempty"`
+	Pruned            [2]int                  `json:"pruned_hu_3max,omitzero"`
+	PrunedEmpty       int                     `json:"pruned_empty,omitempty"`
 }
 
 type streetFormatCoverage struct {
@@ -332,16 +334,21 @@ func (b *coverageBook) collect(ctx context.Context, o Options, osrc *objectstore
 	if prefix != nil {
 		for l, line := range prefix.Lines {
 			for _, bin := range line.Bins {
-				if bin.ThreeMaxTarget == 0 {
+				if bin.ThreeMaxTarget == 0 && bin.Pruned == [2]int{} && bin.PrunedEmpty == 0 {
 					continue
 				}
 				h := byLine[l][bin.Hand]
 				if h == nil {
-					return false, fmt.Errorf("missing scheduled 3-Max quota on hand %d", bin.Hand)
+					if bin.Quota > 0 {
+						return false, fmt.Errorf("missing scheduled coverage quota on hand %d", bin.Hand)
+					}
+					h = &handCoverage{Hand: bin.Hand}
+					byLine[l][bin.Hand] = h
 				}
 				h.ThreeMaxTarget = bin.ThreeMaxTarget
 				h.ThreeMaxShortfall = max(0, bin.ThreeMaxTarget-int(h.Formats[1]))
 				h.ExtraSelected = bin.ExtraSelected
+				h.Pruned, h.PrunedEmpty = bin.Pruned, bin.PrunedEmpty
 			}
 		}
 	}
@@ -418,9 +425,11 @@ func (m coverageHands) add(h handCoverage) {
 	total.ThreeMaxTarget += h.ThreeMaxTarget
 	total.ThreeMaxShortfall += h.ThreeMaxShortfall
 	total.ExtraSelected += h.ExtraSelected
+	total.PrunedEmpty += h.PrunedEmpty
 	for i, n := range h.Formats {
 		total.Formats[i] += n
 		total.PotTrees[i] += h.PotTrees[i]
+		total.Pruned[i] += h.Pruned[i]
 	}
 	for i, n := range h.Streets {
 		total.Streets[i] += n
