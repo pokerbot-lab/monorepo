@@ -168,8 +168,15 @@ func (o Options) validatePopulation() error {
 		}
 		return nil
 	}
+	maxGeneration := 64
+	if o.DirectAdvantage && o.MatchedHandLeaf == cfr.MatchedChip && o.PopulationFixedLines {
+		maxGeneration = maxDirectChipGeneration
+	}
+	if o.Iterations > maxGeneration {
+		return fmt.Errorf("population generation limit is G%d", maxGeneration)
+	}
 	if o.PopulationSize < 2 || o.PopulationSize > 5 || o.PopulationReplay < 1 || o.PopulationReplay > 32 ||
-		o.Width > 512 || o.Blocks > 12 || o.Iterations > 64 || o.Roots > 65536 || o.StrategyRoots > 65536 ||
+		o.Width > 512 || o.Blocks > 12 || o.Roots > 65536 || o.StrategyRoots > 65536 ||
 		o.Reservoir < o.TrainBatch || o.EvalSeeds < 2 || o.EvalSeeds > 8192 {
 		return fmt.Errorf("invalid population size, replay window, model or training budget")
 	}

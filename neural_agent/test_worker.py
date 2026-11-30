@@ -278,7 +278,13 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(full.advantage_opening_pool, 2 if quota else 0)
         self.assertEqual(full.HasField("advantage_replay_cap"), bool(cap))
         self.assertEqual(full.seen, balanced_rows or cap or (4 if job.head == "advantage" else 2))
-        if balanced_rows:
+        if job.advantage_fit_coverage:
+            sampled = job.batch_size * job.steps * job.advantage_microbatches
+            self.assertEqual(full.fit_coverage.sampled_rows, sampled)
+            self.assertFalse(full.HasField("three_max_replay"))
+            snap = torch.load(committed[2], map_location="cpu", weights_only=True)
+            self.assertEqual(snap["selection_sha256"], full.fit_coverage.selection_sha256)
+        elif balanced_rows:
             self.assertGreater(sum(full.three_max_replay.bonus), 0)
             sampled = job.batch_size * job.steps * (job.advantage_microbatches or 1)
             self.assertEqual(full.three_max_replay.sampled_rows, sampled)
@@ -306,6 +312,7 @@ class TestWorker(unittest.TestCase):
             self.assertEqual(resumed.advantage_opening_pool, full.advantage_opening_pool)
             self.assertEqual(resumed.advantage_replay_cap, full.advantage_replay_cap)
             self.assertEqual(resumed.three_max_replay, full.three_max_replay)
+            self.assertEqual(resumed.fit_coverage, full.fit_coverage)
             self.assertEqual(resumed.policy_learning_rate, full.policy_learning_rate)
             expected = torch.load(full.model.path, map_location="cpu", weights_only=True)["weights"]
             actual = torch.load(resumed.model.path, map_location="cpu", weights_only=True)["weights"]
@@ -333,6 +340,19 @@ class TestWorker(unittest.TestCase):
                 job = pb.Training(head="advantage", width=32, blocks=1, reservoir_size=size + 8, exact_blind_clock=True,
                                   shards=[str(shard)], advantage_3max_replay=True, advantage_microbatches=microbatches)
                 self.exercise_optimizer_resume(worker, directory, job, balanced_rows=len(rows))
+
+    def test_fit_coverage_optimizer_resume_is_bitwise_exact(self):
+        torch.set_num_threads(1)
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            shard = directory / "fit-coverage.parquet"
+            rows = [observation(i, 2, 0, 3).SerializeToString() for i in range(1400)]
+            pq.write_table(pa.table({"observation": rows, "target": [[0.] * 6] * len(rows),
+                                     "iteration": [1 + i % 2 for i in range(len(rows))]}), shard)
+            worker = Worker(torch.device("cpu"), 2, ArtifactCache(directory, 0))
+            job = pb.Training(head="advantage", width=32, blocks=1, reservoir_size=len(rows), exact_blind_clock=True,
+                              shards=[str(shard)], advantage_fit_coverage=True, advantage_microbatches=2)
+            self.exercise_optimizer_resume(worker, directory, job, balanced_rows=len(rows))
 
     @unittest.skipUnless(os.getenv("POKERLAB_TEST_CUDA") == "1", "requires an explicit GPU test")
     def test_heads_on_cuda(self):

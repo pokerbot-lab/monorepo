@@ -8,6 +8,9 @@ import (
 	"pokerlab/internal/wire"
 )
 
+// Absolute label, including any imported starting generation.
+const maxDirectChipGeneration = 256
+
 const retainedCohortWeights = 3
 
 // DirectAdvantageBatch is the minibatch size of new one-network runs.

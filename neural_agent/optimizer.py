@@ -26,7 +26,8 @@ def checkpoint_file(directory, payload, cancel):
 
 
 class OptimizerState:
-    def __init__(self, plan, device, net, optimizer, rng, retained, seen, three_max=None, batch_size=0, microbatches=1):
+    def __init__(self, plan, device, net, optimizer, rng, retained, seen, three_max=None, batch_size=0,
+                 microbatches=1, selection_sha256=""):
         self.plan = plan
         self.device = device
         self.net = net
@@ -36,6 +37,7 @@ class OptimizerState:
         self.three_max = three_max
         self.batch_size = batch_size
         self.microbatches = microbatches
+        self.selection_sha256 = selection_sha256
         self.runtime = (str(torch.__version__), device.type, torch.get_num_threads())
         if device.type == "cuda":
             self.runtime += torch.cuda.get_device_capability(device)
@@ -56,8 +58,10 @@ class OptimizerState:
         }
         if self.three_max is not None:
             data["three_max_counts"] = (self.three_max.draws.copy(), self.three_max.bonus.copy())
-        if self.microbatches > 1:
+        if self.microbatches > 1 and self.three_max is not None:
             data["sampled_by_format_street"] = self.three_max.sampled_by_format_street.copy()
+        if self.selection_sha256:
+            data["selection_sha256"] = self.selection_sha256
         return data
 
     def restore(self, path, step):
@@ -68,9 +72,11 @@ class OptimizerState:
             raise ValueError("optimizer checkpoint requires the original PyTorch version, device class and worker thread count")
         if data.get("observations") != self.observations or not math.isfinite(data["loss_sum"]):
             raise ValueError("optimizer checkpoint does not match the rebuilt reservoir or loss history")
+        if data.get("selection_sha256", "") != self.selection_sha256:
+            raise ValueError("optimizer checkpoint does not match the fit-wide observation order")
         if self.three_max is not None:
             self.three_max.restore(data.get("three_max_counts"), step, self.batch_size, self.microbatches)
-        if self.microbatches > 1:
+        if self.microbatches > 1 and self.three_max is not None:
             counts = data.get("sampled_by_format_street")
             if (not isinstance(counts, list) or len(counts) != 8 or any(n < 0 for n in counts)
                     or sum(counts) != step * self.batch_size * self.microbatches):

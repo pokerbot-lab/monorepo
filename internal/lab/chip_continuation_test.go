@@ -32,6 +32,22 @@ func TestChipContinuationDefaultsToDirectPlay(t *testing.T) {
 	}
 }
 
+func TestDirectChipContinuationAllowsOneHundredNewGenerations(t *testing.T) {
+	o := Options{Iterations: 146, ChipParent: &ChipParent{Run: "run-123", Generation: 46}, Steps: 96,
+		AdvantageFitCoverage: true, AdvantageMicrobatches: 2, ArtifactBucket: "fixture", DatasetMiB: 4096}
+	o.ApplyChipEVDefaults(map[string]bool{"iterations": true, "steps": true})
+	if err := o.validatePopulation(); err != nil {
+		t.Fatal(err)
+	}
+	if o.Iterations-o.baseGeneration() != 100 || o.fitSteps(int32(o.Steps), 47) != 96 {
+		t.Fatal("changed the requested continuation or fit horizon")
+	}
+	o.Iterations = maxDirectChipGeneration + 1
+	if err := o.validatePopulation(); err == nil {
+		t.Fatal("accepted unchecked direct Chip EV generation count")
+	}
+}
+
 func TestChipContinuationRejectsUnapprovedSourceOrPins(t *testing.T) {
 	o := Options{ChipParent: &ChipParent{Run: "run-123", Generation: 8}, ArtifactBucket: "fixture"}
 	o.ApplyChipEVDefaults(nil)

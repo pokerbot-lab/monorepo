@@ -184,6 +184,58 @@ function fitChart() {
 
 const selected = () => measures.filter(s => s.head === prefs.head && (prefs.line === "all" || prefs.line === s.line));
 
+const openFitCoverage = new Set();
+const fitFormats = labels => ["HU", "3‑Max"].flatMap(f => labels.map(label => `${f} · ${label}`));
+const fitRanks = "23456789TJQKA";
+const fitCoverageLabels = {
+  format_street: ["Формат × улица", fitFormats(actionStreets.map(([, label]) => label))],
+  format_stack: ["Формат × эфф. стек", fitFormats(["≤5 BB", "5–10 BB", "10–20 BB", ">20 BB"])],
+  hand_band: ["Номер раздачи", ["№1", "№2–6", "№7–10", "№11–15", "№16–20", "№21+"]],
+  call_price: ["Цена колла", ["Без колла", "≤20%", "20–33⅓%", ">33⅓%"]],
+  pot_shape: ["Тип банка", ["Двое без олл‑ина", "Трое без олл‑ина", "Есть олл‑ин", "Оспариваемый побочный"]],
+  private_hand: ["Рука героя", Array.from({length: 169}, (_, i) => {
+    const a = Math.floor(i / 13), b = i % 13;
+    return fitRanks[Math.max(a, b)] + fitRanks[Math.min(a, b)] + (a === b ? "" : a < b ? "s" : "o");
+  })],
+  board_texture: ["Текстура борда", ["Префлоп", ...["Без пары", "С парой"].flatMap(pair =>
+    ["разные масти", "до двух одной масти", "≥3 одной масти"].flatMap(suit =>
+      [`${pair}, ${suit}`, `${pair}, ${suit}, связан`]))]],
+};
+
+function fitCoverageSection(lines) {
+  const summary = table(["Линия", "Фит", "Уник. в пуле", "Уник. в фите", "Из резерва", "HU", "3‑Max",
+    "Комбинации карт постфлоп: фит / пул"], lines.map(x => {
+    const r = x.fit_coverage;
+    const mix = r.axes[0].sampled;
+    return [x.line, `G${x.iteration}`, int(r.unique_pool), int(r.sampled_rows), int(r.priority_rows || 0),
+      fmtShare(coverageSum(mix.slice(0, 4)), r.sampled_rows), fmtShare(coverageSum(mix.slice(4)), r.sampled_rows),
+      `${int(r.postflop_card_sampled || 0)} / ${int(r.postflop_card_pool || 0)}`];
+  }));
+  const details = lines.map(x => {
+    const d = el("details");
+    const key = `${x.line}/${x.iteration}/${x.fit_coverage.selection_sha256}`;
+    d.append(el("summary", `${x.line} · G${x.iteration} · разрезы выборки`));
+    const renderAxes = () => {
+      if (d.children.length > 1) return;
+      d.append(table(["Ось", "Группа", "Пул", "Цель", "Фит", "Доля фита"], x.fit_coverage.axes.flatMap(a => {
+        const [axis, labels] = fitCoverageLabels[a.name];
+        return a.available.flatMap((n, i) => n || a.sampled[i] ? [
+          [axis, labels[i], int(n), int(a.goal?.[i]), int(a.sampled[i]), fmtShare(a.sampled[i], x.fit_coverage.sampled_rows)],
+        ] : []);
+      })));
+    };
+    d.open = openFitCoverage.has(key);
+    if (d.open) renderAxes();
+    d.addEventListener("toggle", () => {
+      if (d.open) { openFitCoverage.add(key); renderAxes(); }
+      else openFitCoverage.delete(key);
+    });
+    return d;
+  });
+  return section("Покрытие replay за весь фит",
+    note("Без повторов наблюдений. Цели мягкие; карточные комбинации не равны числу независимых деревьев."), summary, ...details);
+}
+
 function training() {
   const data = selected();
   const rows = data.map(x => {
@@ -212,6 +264,8 @@ function training() {
           mix ? fmtShare(coverageSum(mix.slice(4)), r.sampled_rows) : "—"];
       }))));
   }
+  const fitCoverage = data.filter(x => x.fit_coverage && x.validation_iteration === x.iteration);
+  if (fitCoverage.length) content.append(fitCoverageSection(fitCoverage));
 }
 
 const actionNetworkKey = m => `${m.head}:${m.line}`;

@@ -19,6 +19,7 @@ import torch
 
 from .artifacts import ArtifactCache, digest, upload
 from .cancellation import JobCancelled, ensure_active
+from .fit_coverage import FitCoverageReplay
 from .network import (
     EXACT_CLOCK_SCHEMA,
     PokerNetwork,
@@ -272,9 +273,13 @@ class Worker:
         ):
             raise ValueError("3-Max replay requires exact-clock Advantage and no other replay overrides")
         accumulation = job.advantage_microbatches
-        if accumulation and (accumulation != 2 or not job.advantage_3max_replay or job.batch_size != 128
+        if accumulation and (accumulation != 2 or not (job.advantage_3max_replay or job.advantage_fit_coverage) or job.batch_size != 128
                              or job.reservoir_size < accumulation * job.batch_size):
-            raise ValueError("Advantage accumulation requires two 128-row 3-Max replay microbatches")
+            raise ValueError("Advantage accumulation requires two 128-row replay microbatches")
+        if job.advantage_fit_coverage and (job.head != "advantage" or not job.exact_blind_clock or accumulation != 2
+                                           or job.advantage_3max_replay or opening_quota or job.HasField("advantage_replay_cap")
+                                           or job.reservoir_size < job.steps * accumulation * job.batch_size):
+            raise ValueError("fit coverage requires two full Advantage microbatches, an exact clock, and no other replay overrides")
         current_replay = None
         if job.HasField("advantage_replay_cap"):
             if job.head != "advantage":
@@ -295,7 +300,7 @@ class Worker:
             raise ValueError("lineage link without a parent")
         trace = self.audit_advantage_replay and job.head == "advantage"
         if trace and (remote or snapshots or current_replay is not None or job.steps != CURVE_STEPS[-1]
-                      or job.HasField("lineage_parent") or job.advantage_3max_replay):
+                      or job.HasField("lineage_parent") or job.advantage_3max_replay or job.advantage_fit_coverage):
             raise ValueError("replay audit requires a local scratch Advantage curve")
         if remote:
             temporary_directory = self.artifacts.root
@@ -310,10 +315,11 @@ class Worker:
         with closing(self.training_shards(job, cancel)) as shards:
             rows, seen = reservoir(shards, job.reservoir_size, rng, cancel, current_replay, job.exact_blind_clock)
         three_max = ThreeMaxReplay(rows, cancel) if job.advantage_3max_replay else None
+        coverage = FitCoverageReplay(rows, rng, job.steps, job.batch_size, cancel) if job.advantage_fit_coverage else None
         replay = OpeningReplay(rows, opening_quota, cancel) if opening_quota else three_max
         audit = AdvantageReplayAudit(rows, path) if trace else None
         batch_size = min(job.batch_size, len(rows))
-        if accumulation and len(three_max.index) < accumulation * job.batch_size:
+        if accumulation and three_max is not None and len(three_max.index) < accumulation * job.batch_size:
             raise ValueError("not enough unique observations for the effective Advantage batch")
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
@@ -346,7 +352,8 @@ class Worker:
         loss_sum = 0.0
         if snapshots:
             state = OptimizerState(job.plan_id, self.device, net, optimizer, rng, len(rows), seen,
-                                   three_max, batch_size, accumulation or 1)
+                                   three_max, batch_size, accumulation or 1,
+                                   coverage.receipt.selection_sha256 if coverage else "")
             if job.resume_step:
                 with self.artifacts.fetch(job.resume_checkpoint, retain=False, cancel=cancel) as checkpoint:
                     loss_sum = state.restore(checkpoint, job.resume_step)
@@ -369,7 +376,7 @@ class Worker:
         for step in range(job.resume_step + 1, job.steps + 1):
             ensure_active(cancel)
             if accumulation:
-                batches = three_max.microbatch_pair(rng, batch_size)
+                batches = coverage.batches[step-1] if coverage else three_max.microbatch_pair(rng, batch_size)
                 total_weight = sum(row[2] for batch in batches for row in batch)
             else:
                 records = replay.sample(rng, batch_size) if replay is not None else rng.sample(rows, batch_size)
@@ -428,6 +435,8 @@ class Worker:
         if three_max is not None:
             trained.three_max_replay.CopyFrom(
                 three_max.receipt(job.steps * min(batch_size, len(three_max.index)) * (accumulation or 1)))
+        if coverage is not None:
+            trained.fit_coverage.CopyFrom(coverage.receipt)
         if self.device.type == "cuda":
             trained.cuda_memory.peak_allocated_bytes = torch.cuda.max_memory_allocated(self.device)
             trained.cuda_memory.peak_reserved_bytes = torch.cuda.max_memory_reserved(self.device)
@@ -515,7 +524,8 @@ def serve(worker, channel, device):
                        supports_advantage_opening_quota=True, supports_advantage_replay_cap=True,
                        supports_policy_learning_rate=True, supports_lineage_initialization=True,
                        supports_exact_blind_clock=True, supports_stable_advantage_inference=True,
-                       supports_advantage_3max_replay=True, supports_advantage_microbatches=True)
+                       supports_advantage_3max_replay=True, supports_advantage_microbatches=True,
+                       supports_advantage_fit_coverage=True)
         while (event := queue.get()) is not None:
             if cancelled.is_set():
                 return

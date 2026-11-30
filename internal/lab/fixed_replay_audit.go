@@ -170,7 +170,7 @@ func AuditFixedReplay(ctx context.Context, runID string, through int) (FixedRepl
 func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, error) {
 	var setup runSetup
 	dsn := os.Getenv("POKERLAB_POSTGRES_DSN")
-	if !supervisedRunID.MatchString(runID) || through < 1 || through > 64 || dsn == "" {
+	if !supervisedRunID.MatchString(runID) || through < 1 || through > maxDirectChipGeneration || dsn == "" {
 		return setup, fmt.Errorf("a valid run ID, committed iteration and PostgreSQL are required")
 	}
 	source, history, receipts, err := ledger.ReadCommittedPrefix(ctx, dsn, runID, through)
@@ -184,6 +184,9 @@ func loadFixedPrefix(ctx context.Context, runID string, through int) (runSetup, 
 		return setup, err
 	}
 	o := setup.options
+	if through > 64 && (!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip) {
+		return setup, fmt.Errorf("only direct Advantage Chip EV supports loading beyond G64")
+	}
 	setup.archivedChip = o.MatchedHandLeaf == cfr.MatchedChip && source.Version == storedRecoveryVersion(o, true)
 	if !o.PopulationFixedLines || o.ArtifactBucket == "" ||
 		o.MatchedHandLeaf != "" && o.MatchedHandLeaf != cfr.MatchedChip ||

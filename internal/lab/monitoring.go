@@ -44,20 +44,21 @@ type ModelObservation struct {
 type modelSignalKey struct{ line, head string }
 
 type ModelSignal struct {
-	Line                string               `json:"line"`
-	Head                string               `json:"head"`
-	Iteration           int                  `json:"iteration"`
-	ValidationIteration int                  `json:"validation_iteration,omitempty"`
-	Step                int32                `json:"step,omitempty"`
-	Steps               int32                `json:"steps,omitempty"`
-	Loss                *float64             `json:"loss,omitempty"`
-	Rows                int64                `json:"rows,omitempty"`
-	PeakAllocated       uint64               `json:"peak_allocated_bytes,omitempty"`
-	PeakReserved        uint64               `json:"peak_reserved_bytes,omitempty"`
-	Accuracy            *monitorAccuracy     `json:"accuracy,omitempty"`
-	Actions             []MonitorActionGroup `json:"actions,omitempty"`
-	ThreeMaxReplay      *wire.ThreeMaxReplay `json:"three_max_replay,omitempty"`
-	EffectiveBatchSize  int                  `json:"effective_batch_size,omitempty"`
+	Line                string                  `json:"line"`
+	Head                string                  `json:"head"`
+	Iteration           int                     `json:"iteration"`
+	ValidationIteration int                     `json:"validation_iteration,omitempty"`
+	Step                int32                   `json:"step,omitempty"`
+	Steps               int32                   `json:"steps,omitempty"`
+	Loss                *float64                `json:"loss,omitempty"`
+	Rows                int64                   `json:"rows,omitempty"`
+	PeakAllocated       uint64                  `json:"peak_allocated_bytes,omitempty"`
+	PeakReserved        uint64                  `json:"peak_reserved_bytes,omitempty"`
+	Accuracy            *monitorAccuracy        `json:"accuracy,omitempty"`
+	Actions             []MonitorActionGroup    `json:"actions,omitempty"`
+	ThreeMaxReplay      *wire.ThreeMaxReplay    `json:"three_max_replay,omitempty"`
+	FitCoverage         *wire.FitCoverageReplay `json:"fit_coverage,omitempty"`
+	EffectiveBatchSize  int                     `json:"effective_batch_size,omitempty"`
 }
 
 func validLoss(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -96,6 +97,7 @@ func (m *Monitor) recordGenerationSignals(g Generation) {
 		s.Line, s.Head, s.Iteration, s.Loss = line, head, g.Iteration, &loss
 		s.Rows = t.GetExamples()
 		s.ThreeMaxReplay = t.GetThreeMaxReplay()
+		s.FitCoverage = t.GetFitCoverage()
 		s.EffectiveBatchSize = int(t.GetAdvantageMicrobatches()) * DirectAdvantageBatch
 		s.PeakAllocated = t.GetCudaMemory().GetPeakAllocatedBytes()
 		s.PeakReserved = t.GetCudaMemory().GetPeakReservedBytes()

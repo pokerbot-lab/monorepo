@@ -196,6 +196,13 @@ func TestTraversalCoverageAggregateCanBeUpgraded(t *testing.T) {
 	if !newCoverageBook(dir, id, nil).has(10) {
 		t.Fatal("complete line matrices were not recovered")
 	}
+	old.Generation = 100
+	if err := writeJSON(book.path(old.Generation), old); err != nil {
+		t.Fatal(err)
+	}
+	if !newCoverageBook(dir, id, nil).has(old.Generation) {
+		t.Fatal("coverage beyond the legacy G64 horizon was not recovered")
+	}
 }
 
 func TestTraversalCoverageKeepsFormatSumsSeparateInAggregate(t *testing.T) {

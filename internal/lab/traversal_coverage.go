@@ -93,7 +93,7 @@ type coverageBook struct {
 
 func newCoverageBook(dir, run string, parent *ChipParent) *coverageBook {
 	book := &coverageBook{dir: dir, run: run, reports: make(map[int]traversalCoverage)}
-	for it := 1; it <= 64; it++ {
+	for it := 1; it <= maxDirectChipGeneration; it++ {
 		if report, ok := book.read(it); ok {
 			book.remember(report)
 		}

@@ -174,6 +174,7 @@ func run(ctx context.Context, args []string) error {
 	f.IntVar(&opt.AdvantageOpeningQuota, "advantage-opening-quota", 0, "first decisions per Advantage minibatch; zero uses uniform replay")
 	f.IntVar(&opt.AdvantageOpeningStart, "advantage-opening-start", 0, "first generation using the Advantage opening quota; zero selects 1")
 	f.BoolVar(&opt.AdvantageThreeMaxReplay, "advantage-3max-replay", false, "lightly favor scarce 3-Max decisions without duplicate observations in a batch")
+	f.BoolVar(&opt.AdvantageFitCoverage, "advantage-fit-coverage", false, "preselect a coverage-aware Advantage replay sequence without duplicate observations across the fit")
 	f.IntVar(&opt.AdvantageMicrobatches, "advantage-microbatches", 0, "2 accumulates two disjoint 128-row Advantage microbatches before one AdamW update")
 	f.IntVar(&opt.Reservoir, "reservoir", 50000, "uniform replay reservoir size")
 	f.IntVar(&opt.Width, "width", 128, "transformer width divisible by 32")
@@ -206,8 +207,8 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("--tree-workers-from-generation on resume requires --tree-workers")
 	}
 	if opt.Resume != "" && (explicit["prefix-3max-quotas"] || explicit["prefix-3max-extra"] || explicit["advantage-3max-replay"] ||
-		explicit["prefix-prune-dense"] || explicit["advantage-microbatches"]) {
-		return fmt.Errorf("3-Max coverage and accumulation options are immutable on resume; use a new Chip EV continuation")
+		explicit["prefix-prune-dense"] || explicit["advantage-microbatches"] || explicit["advantage-fit-coverage"]) {
+		return fmt.Errorf("coverage and accumulation options are immutable on resume; use a new Chip EV continuation")
 	}
 	explicitParent := explicit["continue-chip-run"] || explicit["continue-chip-generation"]
 	if chipParent.CommittedBoundary && (!explicitParent || opt.Resume != "") {

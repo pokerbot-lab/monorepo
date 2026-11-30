@@ -113,6 +113,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	if o.AdvantageMicrobatches != 0 {
 		v += ":advantage-accumulation-v1"
 	}
+	if o.AdvantageFitCoverage {
+		v += ":advantage-fit-coverage-v1"
+	}
 	if o.ChipParent != nil {
 		v += ":" + chipContinuationProtocol
 	}

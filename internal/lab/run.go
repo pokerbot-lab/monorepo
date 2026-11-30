@@ -66,6 +66,7 @@ type Options struct {
 	PrefixPruneDense                                          bool                 `json:"prefix_prune_dense,omitempty"`
 	PrefixThreeMaxExtra                                       int                  `json:"prefix_3max_extra,omitempty"`
 	AdvantageThreeMaxReplay                                   bool                 `json:"advantage_3max_replay,omitempty"`
+	AdvantageFitCoverage                                      bool                 `json:"advantage_fit_coverage,omitempty"`
 	AdvantageMicrobatches                                     int                  `json:"advantage_microbatches,omitempty"`
 	TreeWorkers                                               int                  `json:"tree_workers,omitempty"`
 	TreeWorkersFrom                                           int                  `json:"tree_workers_from_generation,omitempty"`
@@ -199,9 +200,14 @@ func (o Options) validate() error {
 		o.AdvantageCurrentReplayCap != 0) {
 		return fmt.Errorf("--advantage-3max-replay requires direct Advantage Chip EV, an exact clock, a batch of at least 16 within the reservoir, and no other replay overrides")
 	}
-	if o.AdvantageMicrobatches != 0 && (o.AdvantageMicrobatches != 2 || !o.AdvantageThreeMaxReplay ||
+	if o.AdvantageMicrobatches != 0 && (o.AdvantageMicrobatches != 2 || !(o.AdvantageThreeMaxReplay || o.AdvantageFitCoverage) ||
 		o.TrainBatch != DirectAdvantageBatch || o.Reservoir < 2*DirectAdvantageBatch) {
-		return fmt.Errorf("--advantage-microbatches=2 requires 3-Max Advantage replay and two full 128-row microbatches")
+		return fmt.Errorf("--advantage-microbatches=2 requires 3-Max replay or fit coverage and two full 128-row microbatches")
+	}
+	if o.AdvantageFitCoverage && (!o.DirectAdvantage || o.MatchedHandLeaf != cfr.MatchedChip || !o.ExactBlindClock ||
+		o.AdvantageMicrobatches != 2 || o.Steps > o.Reservoir/(2*DirectAdvantageBatch) ||
+		o.AdvantageThreeMaxReplay || o.AdvantageOpeningQuota != 0 || o.AdvantageCurrentReplayCap != 0) {
+		return fmt.Errorf("--advantage-fit-coverage requires exact-clock direct Advantage Chip EV, room for the entire fit, and no other replay overrides")
 	}
 	if o.TreeWorkers < 0 || o.TreeWorkers > traverse.MaxActiveRoots || o.TreeWorkers > 0 && !o.PrefixBank ||
 		o.TreeWorkersFrom < 0 || o.TreeWorkersFrom > o.Iterations || o.TreeWorkers == 0 && o.TreeWorkersFrom != 0 {
@@ -850,6 +856,7 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		m.StableAdvantageInference = opt.StableAdvantageInference
 		m.AdvantageOpeningQuota = opt.openingQuota(it)
 		m.Advantage_3MaxReplay = opt.AdvantageThreeMaxReplay
+		m.AdvantageFitCoverage = opt.AdvantageFitCoverage
 		m.AdvantageMicrobatches = int32(opt.AdvantageMicrobatches)
 		var err error
 		m.AdvantageReplayCap, err = opt.advantageReplayPlan(it, r.datasetStages)
@@ -918,8 +925,8 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 			if err == nil && !confirmReplayCap(trained, m.AdvantageReplayCap) {
 				return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 			}
-			if err == nil && !validThreeMaxReplay(trained, m.Advantage_3MaxReplay, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
-				return nil, fmt.Errorf("invalid worker receipt for 3-Max Advantage replay")
+			if err == nil && !validAdvantageReplay(trained, m.Advantage_3MaxReplay, m.AdvantageFitCoverage, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
+				return nil, fmt.Errorf("invalid worker receipt for Advantage replay")
 			}
 			return trained, err
 		})
@@ -927,10 +934,14 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		if !confirmReplayCap(result, m.AdvantageReplayCap) {
 			return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 		}
-		if !validThreeMaxReplay(result, m.Advantage_3MaxReplay, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
-			return nil, fmt.Errorf("invalid committed receipt for 3-Max Advantage replay")
+		if !validAdvantageReplay(result, m.Advantage_3MaxReplay, m.AdvantageFitCoverage, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
+			return nil, fmt.Errorf("invalid committed receipt for Advantage replay")
 		}
 		log.Printf("%s %d: %d/%d examples, loss %.5f, checkpoint %s", label, it, result.Examples, result.Seen, result.Loss, result.Model.Id[:12])
+		if coverage := result.GetFitCoverage(); coverage != nil {
+			log.Printf("%s %d fit coverage: %d unique sampled / %d pool; %d priority rows; plan %s",
+				label, it, coverage.SampledRows, coverage.UniquePool, coverage.PriorityRows, coverage.SelectionSha256[:12])
+		}
 		if m := result.GetCudaMemory(); m != nil {
 			log.Printf("%s %d CUDA peak: %.1f MiB allocated / %.1f MiB reserved", label, it,
 				float64(m.PeakAllocatedBytes)/(1<<20), float64(m.PeakReservedBytes)/(1<<20))

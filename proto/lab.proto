@@ -82,6 +82,7 @@ message Training {
   bool stable_advantage_inference = 25; // Record the inference recipe in this Advantage checkpoint.
   bool advantage_3max_replay = 26; // Mild, duplicate-free 3-Max replay sampler, v1.
   int32 advantage_microbatches = 27; // 0: ordinary fit; 2: one AdamW update over two disjoint microbatches.
+  bool advantage_fit_coverage = 28; // Preselect one coverage-aware, no-repeat sequence for the entire fit.
 }
 message Progress {
   int32 step = 1;
@@ -107,6 +108,22 @@ message Trained {
   string lineage_parent_id = 12; // Echoed only with a validated lineage initialization.
   ThreeMaxReplay three_max_replay = 13;
   int32 advantage_microbatches = 14; // Echoed only after applying the accumulation plan.
+  FitCoverageReplay fit_coverage = 15;
+}
+message FitCoverageAxis {
+  string name = 1;
+  repeated int64 available = 2; // Unique observations available by bin.
+  repeated int64 sampled = 3; // Observations actually consumed by the completed fit.
+  repeated int64 goal = 4; // Soft target, only for primary axes.
+}
+message FitCoverageReplay {
+  int64 unique_pool = 1;
+  int64 sampled_rows = 2; // All distinct, ordered and hashed in selection_sha256.
+  int64 priority_rows = 3; // Filled through the coverage reserve rather than the natural queue.
+  string selection_sha256 = 4;
+  int64 postflop_card_pool = 5;
+  int64 postflop_card_sampled = 6;
+  repeated FitCoverageAxis axes = 7;
 }
 message ThreeMaxReplay {
   int64 unique_observations = 1;
@@ -151,6 +168,7 @@ message Event {
   bool supports_stable_advantage_inference = 15; // Set on readiness.
   bool supports_advantage_3max_replay = 16; // Set on readiness.
   bool supports_advantage_microbatches = 17; // Set on readiness.
+  bool supports_advantage_fit_coverage = 18; // Set on readiness.
 }
 service Neural {
   rpc Connect(stream Event) returns (stream Request);
