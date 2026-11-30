@@ -273,7 +273,8 @@ func (l *FixedReplayLine) observe(row cfr.Example, iteration int, rules poker.Ru
 	if level < 0 || level >= len(rules.Levels) || left < 0 || elapsed < 0 {
 		return fmt.Errorf("invalid blind clock in regret example")
 	}
-	expired := level+1 < len(rules.Levels) && (left == 0 || rules.ExactBlindClock && left <= elapsed)
+	expired := rules.LevelHands == 0 && level+1 < len(rules.Levels) &&
+		(left == 0 || rules.ExactBlindClock && left <= elapsed)
 	low, high := math.Inf(1), math.Inf(-1)
 	for i, v := range row.Target {
 		x := float64(v)

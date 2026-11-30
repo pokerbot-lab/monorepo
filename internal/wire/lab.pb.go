@@ -107,6 +107,7 @@ type Model struct {
 	ProfileId                string                 `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`                                                 // Legacy metadata, empty for new heads.
 	ExactBlindClock          bool                   `protobuf:"varint,5,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // obs-v2 checkpoint.
 	StableAdvantageInference bool                   `protobuf:"varint,6,opt,name=stable_advantage_inference,json=stableAdvantageInference,proto3" json:"stable_advantage_inference,omitempty"` // Use the training encoder path; Advantage only.
+	Architecture             string                 `protobuf:"bytes,7,opt,name=architecture,proto3" json:"architecture,omitempty"`                                                            // Empty for historical weights; descriptive for a portable graph.
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -181,6 +182,13 @@ func (x *Model) GetStableAdvantageInference() bool {
 		return x.StableAdvantageInference
 	}
 	return false
+}
+
+func (x *Model) GetArchitecture() string {
+	if x != nil {
+		return x.Architecture
+	}
+	return ""
 }
 
 type ArtifactLink struct {
@@ -557,6 +565,9 @@ type Training struct {
 	Advantage_3MaxReplay     bool                   `protobuf:"varint,26,opt,name=advantage_3max_replay,json=advantage3maxReplay,proto3" json:"advantage_3max_replay,omitempty"`                // Mild, duplicate-free 3-Max replay sampler, v1.
 	AdvantageMicrobatches    int32                  `protobuf:"varint,27,opt,name=advantage_microbatches,json=advantageMicrobatches,proto3" json:"advantage_microbatches,omitempty"`            // 0: ordinary fit; 2: one AdamW update over two disjoint microbatches.
 	AdvantageFitCoverage     bool                   `protobuf:"varint,28,opt,name=advantage_fit_coverage,json=advantageFitCoverage,proto3" json:"advantage_fit_coverage,omitempty"`             // Preselect one coverage-aware, no-repeat sequence for the entire fit.
+	Architecture             string                 `protobuf:"bytes,29,opt,name=architecture,proto3" json:"architecture,omitempty"`                                                            // Empty preserves the legacy eager checkpoint recipe.
+	Ffn                      int32                  `protobuf:"varint,30,opt,name=ffn,proto3" json:"ffn,omitempty"`
+	RulesJson                []byte                 `protobuf:"bytes,31,opt,name=rules_json,json=rulesJson,proto3" json:"rules_json,omitempty"` // Public rules snapshot embedded in the portable model manifest.
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -785,6 +796,27 @@ func (x *Training) GetAdvantageFitCoverage() bool {
 		return x.AdvantageFitCoverage
 	}
 	return false
+}
+
+func (x *Training) GetArchitecture() string {
+	if x != nil {
+		return x.Architecture
+	}
+	return ""
+}
+
+func (x *Training) GetFfn() int32 {
+	if x != nil {
+		return x.Ffn
+	}
+	return 0
+}
+
+func (x *Training) GetRulesJson() []byte {
+	if x != nil {
+		return x.RulesJson
+	}
+	return nil
 }
 
 type Progress struct {
@@ -1482,6 +1514,7 @@ type Event struct {
 	SupportsAdvantage_3MaxReplay     bool          `protobuf:"varint,16,opt,name=supports_advantage_3max_replay,json=supportsAdvantage3maxReplay,proto3" json:"supports_advantage_3max_replay,omitempty"`                // Set on readiness.
 	SupportsAdvantageMicrobatches    bool          `protobuf:"varint,17,opt,name=supports_advantage_microbatches,json=supportsAdvantageMicrobatches,proto3" json:"supports_advantage_microbatches,omitempty"`            // Set on readiness.
 	SupportsAdvantageFitCoverage     bool          `protobuf:"varint,18,opt,name=supports_advantage_fit_coverage,json=supportsAdvantageFitCoverage,proto3" json:"supports_advantage_fit_coverage,omitempty"`             // Set on readiness.
+	SupportsStructuredAdvantage      bool          `protobuf:"varint,19,opt,name=supports_structured_advantage,json=supportsStructuredAdvantage,proto3" json:"supports_structured_advantage,omitempty"`                  // Set on readiness.
 	unknownFields                    protoimpl.UnknownFields
 	sizeCache                        protoimpl.SizeCache
 }
@@ -1657,6 +1690,13 @@ func (x *Event) GetSupportsAdvantageMicrobatches() bool {
 func (x *Event) GetSupportsAdvantageFitCoverage() bool {
 	if x != nil {
 		return x.SupportsAdvantageFitCoverage
+	}
+	return false
+}
+
+func (x *Event) GetSupportsStructuredAdvantage() bool {
+	if x != nil {
+		return x.SupportsStructuredAdvantage
 	}
 	return false
 }
@@ -3035,7 +3075,7 @@ const file_lab_proto_rawDesc = "" +
 	"\aglobals\x18\x02 \x03(\x05R\aglobals\x12\x18\n" +
 	"\ahistory\x18\x03 \x03(\x05R\ahistory\x12\x14\n" +
 	"\x05legal\x18\x04 \x01(\rR\x05legal\x12*\n" +
-	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\"\xc8\x01\n" +
+	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\"\xec\x01\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04head\x18\x02 \x01(\tR\x04head\x12\x12\n" +
@@ -3043,7 +3083,8 @@ const file_lab_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x04 \x01(\tR\tprofileId\x12*\n" +
 	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\x12<\n" +
-	"\x1astable_advantage_inference\x18\x06 \x01(\bR\x18stableAdvantageInference\"L\n" +
+	"\x1astable_advantage_inference\x18\x06 \x01(\bR\x18stableAdvantageInference\x12\"\n" +
+	"\farchitecture\x18\a \x01(\tR\farchitecture\"L\n" +
 	"\fArtifactLink\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x12\n" +
@@ -3070,7 +3111,8 @@ const file_lab_proto_rawDesc = "" +
 	"\x12AdvantageReplayCap\x12\x1c\n" +
 	"\titeration\x18\x01 \x01(\x05R\titeration\x12!\n" +
 	"\fcurrent_rows\x18\x02 \x01(\x03R\vcurrentRows\x12\x19\n" +
-	"\bmax_rows\x18\x03 \x01(\x03R\amaxRows\"\xd3\t\n" +
+	"\bmax_rows\x18\x03 \x01(\x03R\amaxRows\"\xa8\n" +
+	"\n" +
 	"\bTraining\x12\x12\n" +
 	"\x04head\x18\x01 \x01(\tR\x04head\x12\x16\n" +
 	"\x06shards\x18\x02 \x03(\tR\x06shards\x12\x16\n" +
@@ -3105,7 +3147,11 @@ const file_lab_proto_rawDesc = "" +
 	"\x1astable_advantage_inference\x18\x19 \x01(\bR\x18stableAdvantageInference\x122\n" +
 	"\x15advantage_3max_replay\x18\x1a \x01(\bR\x13advantage3maxReplay\x125\n" +
 	"\x16advantage_microbatches\x18\x1b \x01(\x05R\x15advantageMicrobatches\x124\n" +
-	"\x16advantage_fit_coverage\x18\x1c \x01(\bR\x14advantageFitCoverage\"H\n" +
+	"\x16advantage_fit_coverage\x18\x1c \x01(\bR\x14advantageFitCoverage\x12\"\n" +
+	"\farchitecture\x18\x1d \x01(\tR\farchitecture\x12\x10\n" +
+	"\x03ffn\x18\x1e \x01(\x05R\x03ffn\x12\x1d\n" +
+	"\n" +
+	"rules_json\x18\x1f \x01(\fR\trulesJson\"H\n" +
 	"\bProgress\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x14\n" +
 	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x12\n" +
@@ -3161,7 +3207,7 @@ const file_lab_proto_rawDesc = "" +
 	"\tinference\x18\x02 \x01(\v2\x16.pokerlab.v1.InferenceH\x00R\tinference\x123\n" +
 	"\btraining\x18\x03 \x01(\v2\x15.pokerlab.v1.TrainingH\x00R\btraining\x12'\n" +
 	"\x0echeckpoint_ack\x18\x04 \x01(\x05H\x00R\rcheckpointAckB\x05\n" +
-	"\x03job\"\xcc\b\n" +
+	"\x03job\"\x90\t\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
 	"\x05ready\x18\x02 \x01(\tH\x00R\x05ready\x12\x16\n" +
@@ -3181,7 +3227,8 @@ const file_lab_proto_rawDesc = "" +
 	"#supports_stable_advantage_inference\x18\x0f \x01(\bR supportsStableAdvantageInference\x12C\n" +
 	"\x1esupports_advantage_3max_replay\x18\x10 \x01(\bR\x1bsupportsAdvantage3maxReplay\x12F\n" +
 	"\x1fsupports_advantage_microbatches\x18\x11 \x01(\bR\x1dsupportsAdvantageMicrobatches\x12E\n" +
-	"\x1fsupports_advantage_fit_coverage\x18\x12 \x01(\bR\x1csupportsAdvantageFitCoverageB\a\n" +
+	"\x1fsupports_advantage_fit_coverage\x18\x12 \x01(\bR\x1csupportsAdvantageFitCoverage\x12B\n" +
+	"\x1dsupports_structured_advantage\x18\x13 \x01(\bR\x1bsupportsStructuredAdvantageB\a\n" +
 	"\x05event\"\xf1\x01\n" +
 	"\fTraverseRoot\x12\x12\n" +
 	"\x04seed\x18\x01 \x01(\x04R\x04seed\x12\x12\n" +

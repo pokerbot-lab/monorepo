@@ -79,7 +79,7 @@ func AuditForecast(ctx context.Context, rules poker.Rules, cfg ForecastAuditConf
 		focal := i % 2
 		table := cfr.Table{opponent, opponent}
 		table[focal] = policy
-		stack := poker.Seats * rules.StartingStack * [3]int{5, 6, 4}[i%3] / 10
+		stack := rules.TotalChips() * [3]int{5, 6, 4}[i%3] / 10
 		start := poker.NewHeadsUp(rules, seed, stack, min(2, len(rules.Levels)-1))
 		counts := &cfr.Counters{}
 		eligible := func(s poker.State) bool {

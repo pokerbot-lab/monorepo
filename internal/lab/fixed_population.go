@@ -61,6 +61,7 @@ func (r *run) fitCohortHead(ctx context.Context, it int, label, head, profile st
 	}
 	if t.GetSeen() != int64(rows) || t.GetExamples() != int64(min(rows, uint64(r.options.Reservoir))) ||
 		t.GetModel().GetExactBlindClock() != r.options.ExactBlindClock ||
+		t.GetModel().GetArchitecture() != r.options.advantageArchitecture() ||
 		t.GetModel().GetStableAdvantageInference() != (r.options.StableAdvantageInference && head == "advantage") ||
 		t.GetPolicyInitialized() || t.GetLineageParentId() != parent.GetId() {
 		return nil, fmt.Errorf("%s: worker did not verify its cohort replay or parent", label)
@@ -293,6 +294,7 @@ func (o *runSetup) validateFixedCohort(g Generation, nameOf func(string) string)
 		key := fmt.Sprintf("%s-%s-%04d", member, head, g.Iteration)
 		return fixedTaskArtifact(name, key, ".pt") && id != "" && id == o.artifacts[name].Digest &&
 			m.GetHead() == head && m.GetProfileId() == profile && !t.GetPolicyInitialized() &&
+			m.GetArchitecture() == o.options.advantageArchitecture() &&
 			m.GetExactBlindClock() == o.options.ExactBlindClock &&
 			m.GetStableAdvantageInference() == (o.options.StableAdvantageInference && head == "advantage") &&
 			t.GetLineageParentId() == parent.GetId() && t.GetSeen() == int64(rows) && t.GetExamples() == int64(min(rows, uint64(o.options.Reservoir)))

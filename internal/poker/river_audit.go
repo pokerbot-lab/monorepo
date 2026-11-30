@@ -24,7 +24,7 @@ type HUAfterRiver struct {
 func (h HUAfterRiver) Winner() int { return h.winner }
 
 func (h HUAfterRiver) ChipShare(seat int) float64 {
-	return float64(h.players[seat].Stack) / float64(h.rules.StartingStack*Seats)
+	return float64(h.players[seat].Stack) / float64(h.rules.TotalChips())
 }
 
 func (h HUAfterRiver) Continue(seed uint64) (State, error) {

@@ -117,7 +117,7 @@ func (s *Store) Create(ctx context.Context, run Run) error {
 // CreateContinuation starts at a committed source iteration without
 // importing its history or optimizer tasks. The destination payloads have
 // already passed SHA checks. Recheck all source receipts atomically.
-func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact, allowCommitted bool) error {
+func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact, allowCommitted bool, students ...Artifact) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run.ID == "" || run.ID != s.runID || run.ID == source || source == "" || run.Iteration < 1 || len(pins) == 0 {
@@ -126,6 +126,15 @@ func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, 
 	data, err := json.Marshal(pins)
 	if err != nil {
 		return err
+	}
+	converted, err := json.Marshal(students)
+	if err != nil {
+		return err
+	}
+	for _, a := range students {
+		if a.Name == "" || len(a.Digest) != 64 || a.Bytes <= 0 {
+			return fmt.Errorf("invalid converted checkpoint receipt")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -153,6 +162,17 @@ func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, 
 		}
 		if tag.RowsAffected() != int64(len(pins)) {
 			return fmt.Errorf("source artifact receipts changed before continuation commit")
+		}
+		if len(students) != 0 {
+			tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt, artifact, digest, bytes, result)
+				SELECT $1,'transfer/' || p."Name",'train',p."Digest",'complete',1,p."Name",p."Digest",p."Bytes",'{}'::jsonb
+				FROM jsonb_to_recordset($2::jsonb) AS p("Name" text,"Digest" text,"Bytes" bigint)`, run.ID, converted)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != int64(len(students)) {
+				return fmt.Errorf("not all converted checkpoints reached the ledger")
+			}
 		}
 		return nil
 	})

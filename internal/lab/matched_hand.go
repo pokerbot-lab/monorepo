@@ -91,6 +91,9 @@ func (o *Options) ApplyChipEVDefaults(explicit map[string]bool) {
 	o.applyMatchedHandDefaults(explicit)
 	o.DirectAdvantage = true
 	o.StrategyRoots = 0
+	if o.StructuredAdvantage && !explicit["blocks"] {
+		o.Blocks = 6
+	}
 	if !explicit["roots"] {
 		o.Roots = DirectAdvantageRoots
 		if o.PrefixBank {

@@ -1,6 +1,6 @@
 import argparse
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 from queue import Queue
@@ -20,10 +20,16 @@ import torch
 from .artifacts import ArtifactCache, digest, upload
 from .cancellation import JobCancelled, ensure_active
 from .fit_coverage import FitCoverageReplay
+from .model_bundle import bundle_weights, load_graph, model_bundle_file, read_manifest
 from .network import (
     EXACT_CLOCK_SCHEMA,
     PokerNetwork,
     SCHEMA,
+    STRUCTURED,
+    STRUCTURED_BLOCKS,
+    STRUCTURED_FFN,
+    STRUCTURED_WIDTH,
+    StructuredAdvantage,
     batch_observations,
 )
 from .optimizer import OptimizerState, checkpoint_file
@@ -144,43 +150,65 @@ class Worker:
         self.audit_advantage_replay = audit_advantage_replay
         self.artifacts = cache
 
-    def read_checkpoint(self, model, remote, cancel):
-        schema = checkpoint_schema(model)
+    @contextmanager
+    def checkpoint_path(self, model, remote, cancel):
         ensure_active(cancel)
         if remote is not None:
             if remote.sha256 != model.id:
                 raise ValueError("signed checkpoint does not match model ID")
             with self.artifacts.fetch(remote, cancel=cancel) as path:
-                checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+                yield path
         else:
             path = Path(model.path)
             if digest(path, cancel) != model.id:
                 raise ValueError(f"checkpoint digest mismatch: {path.name}")
-            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-        ensure_active(cancel)
+            yield path
+
+    def validate_checkpoint(self, model, checkpoint):
         if (
-            checkpoint["schema"] != schema
+            checkpoint["schema"] != checkpoint_schema(model)
             or checkpoint["head"] != model.head
             or checkpoint.get("profile_id", "") != model.profile_id
             or checkpoint.get("stable_advantage_inference", False) != model.stable_advantage_inference
+            or model.architecture and checkpoint.get("architecture") != model.architecture
         ):
             raise ValueError(f"checkpoint schema or head mismatch: {model.id[:12]}")
+
+    def read_checkpoint(self, model, remote, cancel):
+        with self.checkpoint_path(model, remote, cancel) as path:
+            checkpoint = read_manifest(path)
+            if checkpoint is None:
+                checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+            else:
+                self.validate_checkpoint(model, checkpoint)
+                checkpoint["weights"] = bundle_weights(load_graph(path, "cpu"))
+        self.validate_checkpoint(model, checkpoint)
+        ensure_active(cancel)
         return checkpoint
 
     def load(self, model, remote=None, cancel=None):
         ensure_active(cancel)
-        key = (model.id, model.head, model.profile_id, model.exact_blind_clock, model.stable_advantage_inference)
+        key = (model.id, model.head, model.profile_id, model.exact_blind_clock, model.stable_advantage_inference,
+               model.architecture)
         if key in self.models:
             self.models.move_to_end(key)
             return self.models[key]
-        checkpoint = self.read_checkpoint(model, remote, cancel)
         if len(self.models) == self.resident:
             self.models.popitem(last=False)
-        net = PokerNetwork(checkpoint["width"], checkpoint["blocks"])
-        net.load_state_dict(checkpoint["weights"])
-        net.to(self.device).eval()
-        if model.stable_advantage_inference:
-            net.use_training_encoder_path()
+        with self.checkpoint_path(model, remote, cancel) as path:
+            manifest = read_manifest(path)
+            if manifest is not None:
+                self.validate_checkpoint(model, manifest)
+                net = load_graph(path, self.device)
+            else:
+                checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+                self.validate_checkpoint(model, checkpoint)
+                net = PokerNetwork(checkpoint["width"], checkpoint["blocks"])
+                net.load_state_dict(checkpoint["weights"])
+                net.to(self.device).eval()
+                if model.stable_advantage_inference:
+                    net.use_training_encoder_path()
+        ensure_active(cancel)
         self.models[key] = net
         return net
 
@@ -225,7 +253,9 @@ class Worker:
             # This task's optimizer snapshot already includes the weights.
             return None
         ckpt = self.read_checkpoint(parent, job.lineage_parent_link if remote else None, cancel)
-        if (ckpt["width"], ckpt["blocks"]) != (job.width, job.blocks):
+        if ((ckpt["width"], ckpt["blocks"]) != (job.width, job.blocks)
+                or job.architecture != ckpt.get("architecture", "")
+                or job.architecture and ckpt.get("ffn") != job.ffn):
             raise ValueError("lineage parent architecture differs from training")
         return ckpt["weights"]
 
@@ -261,6 +291,15 @@ class Worker:
         schema = checkpoint_schema(job)
         if min(job.steps, job.batch_size, job.reservoir_size) <= 0:
             raise ValueError("training budget must be positive")
+        structured = job.architecture == STRUCTURED
+        if structured:
+            if (job.head != "advantage" or not job.stable_advantage_inference or not job.advantage_fit_coverage
+                    or (job.width, job.blocks, job.ffn) != (STRUCTURED_WIDTH, STRUCTURED_BLOCKS, STRUCTURED_FFN)
+                    or not job.rules_json):
+                raise ValueError("invalid structured Advantage fit")
+            rules = json.loads(job.rules_json)
+        elif job.architecture or job.ffn or job.rules_json:
+            raise ValueError("unsupported training architecture")
         policy_lr = job.policy_learning_rate
         if policy_lr != 0 and (job.head != "policy" or not 1e-6 <= policy_lr <= 1e-2):
             raise ValueError("a learning-rate override must be in [1e-6, 1e-2] and used only for Policy")
@@ -323,7 +362,8 @@ class Worker:
             raise ValueError("not enough unique observations for the effective Advantage batch")
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
-        net = PokerNetwork(job.width, job.blocks).to(self.device)
+        net = (StructuredAdvantage(job.width, job.blocks, job.ffn, rules) if structured
+               else PokerNetwork(job.width, job.blocks)).to(self.device)
         if job.HasField("policy_init"):
             initial = self.policy_weights(job, remote, cancel)
             if initial is not None:
@@ -336,18 +376,20 @@ class Worker:
             del initial
         optimizer = torch.optim.AdamW(net.parameters(), lr=policy_lr or 3e-4)
 
-        def model_state():
+        def model_metadata():
             state = {
                 "schema": schema,
                 "head": job.head,
                 "profile_id": job.profile_id,
                 "width": job.width,
                 "blocks": job.blocks,
-                "weights": {k: v.cpu() for k, v in net.state_dict().items()},
             }
             if job.stable_advantage_inference:
                 state["stable_advantage_inference"] = True
             return state
+
+        def model_state():
+            return {**model_metadata(), "weights": {k: v.cpu() for k, v in net.state_dict().items()}}
 
         loss_sum = 0.0
         if snapshots:
@@ -405,7 +447,14 @@ class Worker:
                     send_checkpoint(pb.TrainingCheckpoint(step=step, sha256=sha))
 
         ensure_active(cancel)
-        with checkpoint_file(temporary_directory, model_state(), cancel) as (temp, sha):
+        if structured:
+            examples = [batch_observations([row[0] for row in micro[:16]], self.device, job.exact_blind_clock)
+                        for micro in coverage.batches[-1]]
+            metadata = {**model_metadata(), "architecture": job.architecture, "ffn": job.ffn, "rules": rules}
+            output = model_bundle_file(temporary_directory, net, metadata, examples, cancel)
+        else:
+            output = checkpoint_file(temporary_directory, model_state(), cancel)
+        with output as (temp, sha):
             if remote:
                 upload(temp, job.upload_url, cancel)
             else:
@@ -418,7 +467,7 @@ class Worker:
         trained = pb.Trained(
             model=pb.Model(id=sha, head=job.head, path=job.output, profile_id=job.profile_id,
                            exact_blind_clock=job.exact_blind_clock,
-                           stable_advantage_inference=job.stable_advantage_inference),
+                           stable_advantage_inference=job.stable_advantage_inference, architecture=job.architecture),
             examples=len(rows),
             seen=seen,
             loss=loss_sum / job.steps,
@@ -525,7 +574,7 @@ def serve(worker, channel, device):
                        supports_policy_learning_rate=True, supports_lineage_initialization=True,
                        supports_exact_blind_clock=True, supports_stable_advantage_inference=True,
                        supports_advantage_3max_replay=True, supports_advantage_microbatches=True,
-                       supports_advantage_fit_coverage=True)
+                       supports_advantage_fit_coverage=True, supports_structured_advantage=True)
         while (event := queue.get()) is not None:
             if cancelled.is_set():
                 return

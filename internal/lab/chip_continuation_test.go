@@ -134,3 +134,18 @@ func TestChipContinuationMayPinLatestCommittedBoundaryOnlyWhenExplicit(t *testin
 		t.Fatal("accepted an uncommitted parent boundary")
 	}
 }
+
+func TestStructuredContinuationOnlyWidensMatchingLegacyTeachers(t *testing.T) {
+	parent := &ChipParent{Run: "run-123", Generation: 84, CommittedBoundary: true}
+	o := Options{ChipParent: parent, ArtifactBucket: "fixture", StructuredAdvantage: true}
+	o.ApplyChipEVDefaults(nil)
+	source := runSetup{options: o, committed: 84, state: "failed", rules: poker.Rules{StartingStack: 500}}
+	source.options.Blocks, source.options.StructuredAdvantage = 5, false
+	if err := compatibleChipParent(o, source.rules, source); err != nil {
+		t.Fatal(err)
+	}
+	source.options.Width = 192
+	if err := compatibleChipParent(o, source.rules, source); err == nil {
+		t.Fatal("accepted a different teacher width")
+	}
+}

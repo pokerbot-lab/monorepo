@@ -77,7 +77,7 @@ func Audit(ctx context.Context, rules poker.Rules, cfg AuditConfig, policy, oppo
 		focal := i % 2
 		table := cfr.Table{opponent, opponent}
 		table[focal] = policy
-		total := poker.Seats * rules.StartingStack
+		total := rules.TotalChips()
 		stack := total * [3]int{5, 6, 4}[i%3] / 10
 		start := poker.NewHeadsUp(rules, seed, stack, min(2, len(rules.Levels)-1))
 		s, err := cfr.PlayUntil(ctx, start, table, poker.Seed(seed, 2), counts, func(s poker.State) bool {

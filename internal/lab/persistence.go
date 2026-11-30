@@ -116,6 +116,9 @@ func storedRecoveryVersion(o Options, archivedChip bool) string {
 	if o.AdvantageFitCoverage {
 		v += ":advantage-fit-coverage-v1"
 	}
+	if o.StructuredAdvantage {
+		v += ":" + structuredAdvantageArchitecture
+	}
 	if o.ChipParent != nil {
 		v += ":" + chipContinuationProtocol
 	}
@@ -212,6 +215,14 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 		if err := out.copyChipParent(ctx, source); err != nil {
 			return out, err
 		}
+		if opt.StructuredAdvantage && opt.ChipParent.Lines[0].Architecture == "" {
+			if err := out.transferChipParent(ctx, source); err != nil {
+				return out, err
+			}
+			if err := opt.validatePinnedChipParent(id, out.artifacts); err != nil {
+				return out, err
+			}
+		}
 	}
 	options, err := json.Marshal(opt)
 	if err != nil {
@@ -224,7 +235,7 @@ func setupRun(ctx context.Context, opt Options) (out runSetup, err error) {
 	record := ledger.Run{ID: id, Version: recoveryVersionFor(opt), Directory: out.dir,
 		Options: options, Rules: rules, Iteration: opt.baseGeneration()}
 	if p := opt.ChipParent; p != nil {
-		err = out.store.CreateContinuation(ctx, record, p.Run, p.artifacts(), p.CommittedBoundary)
+		err = out.store.CreateContinuation(ctx, record, p.Run, p.artifacts(), p.CommittedBoundary, p.students()...)
 	} else {
 		err = out.store.Create(ctx, record)
 	}

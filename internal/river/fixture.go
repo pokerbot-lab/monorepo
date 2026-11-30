@@ -10,7 +10,7 @@ import (
 // selected river, rather than collecting only the rivals' showdowns,
 // guarantees coverage even for a tiny smoke test.
 func Fixture(r poker.Rules, seed uint64, block int) (poker.State, error) {
-	total := poker.Seats * r.StartingStack
+	total := r.TotalChips()
 	stack := total * [3]int{5, 4, 6}[block%3] / 10
 	var level int
 	for i, b := range r.Levels {

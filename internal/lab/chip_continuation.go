@@ -26,10 +26,12 @@ type ChipParent struct {
 }
 
 type ChipParentLine struct {
-	Advantage ledger.Artifact   `json:"advantage"`
-	Policy    ledger.Artifact   `json:"policy,omitzero"` // present only in a historical two-head continuation
-	Regret    []ledger.Artifact `json:"regret"`
-	Rows      uint64            `json:"regret_rows"`
+	Advantage    ledger.Artifact   `json:"advantage"`
+	Student      ledger.Artifact   `json:"student,omitzero"`
+	Architecture string            `json:"architecture,omitempty"`
+	Policy       ledger.Artifact   `json:"policy,omitzero"` // present only in a historical two-head continuation
+	Regret       []ledger.Artifact `json:"regret"`
+	Rows         uint64            `json:"regret_rows"`
 }
 
 func (o Options) baseGeneration() int {
@@ -73,6 +75,16 @@ func (o Options) validatePinnedChipParent(id string, artifacts map[string]ledger
 			return fmt.Errorf("invalid parent Advantage or replay for Chip EV line-%02d", i)
 		}
 		advantages[l.Advantage.Digest] = true
+		if l.Student.Name != "" {
+			if !o.StructuredAdvantage || l.Architecture != "" || l.Student.Name != structuredParentName(p.Generation, i) ||
+				!curveDigest(l.Student.Digest) || l.Student.Bytes <= 0 || l.Student == l.Advantage ||
+				advantages[l.Student.Digest] || artifacts[l.Student.Name] != l.Student {
+				return fmt.Errorf("invalid structured student for Chip EV line-%02d", i)
+			}
+			advantages[l.Student.Digest] = true
+		} else if l.Architecture != o.advantageArchitecture() {
+			return fmt.Errorf("unconverted parent for Chip EV line-%02d", i)
+		}
 		if o.DirectAdvantage {
 			if l.Policy != (ledger.Artifact{}) {
 				return fmt.Errorf("unexpected parent Policy for Chip EV line-%02d", i)
@@ -88,6 +100,16 @@ func (o Options) validatePinnedChipParent(id string, artifacts map[string]ledger
 		}
 	}
 	return nil
+}
+
+func (p *ChipParent) students() []ledger.Artifact {
+	var out []ledger.Artifact
+	for _, l := range p.Lines {
+		if l.Student.Name != "" {
+			out = append(out, l.Student)
+		}
+	}
+	return out
 }
 
 func (p *ChipParent) artifacts() []ledger.Artifact {
@@ -122,7 +144,8 @@ func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objects
 		m := c.Member
 		fresh := m.Replay[len(m.Replay)-1]
 		receipt := func(path string) ledger.Artifact { return source.artifacts[source.objects.Name(path)] }
-		line := ChipParentLine{Advantage: receipt(m.Advantage.GetModel().GetPath()), Rows: fresh.Rows}
+		line := ChipParentLine{Advantage: receipt(m.Advantage.GetModel().GetPath()), Rows: fresh.Rows,
+			Architecture: m.Advantage.GetModel().GetArchitecture()}
 		if !o.DirectAdvantage {
 			line.Policy = receipt(m.Policy.GetModel().GetPath())
 		}
@@ -132,7 +155,13 @@ func pinChipParent(ctx context.Context, o *Options, rules poker.Rules) (*objects
 		pinned.Lines = append(pinned.Lines, line)
 	}
 	o.ChipParent = pinned
-	return source.objects, o.validatePinnedChipParent("", source.artifacts)
+	validation := *o
+	// The verified source pins precede the worker transfer. The complete
+	// child options are checked again once the students have been stored.
+	if o.StructuredAdvantage && !source.options.StructuredAdvantage {
+		validation.StructuredAdvantage = false
+	}
+	return source.objects, validation.validatePinnedChipParent("", source.artifacts)
 }
 
 func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
@@ -147,10 +176,14 @@ func compatibleChipParent(o Options, rules poker.Rules, source runSetup) error {
 	}
 	w, b := o.policyShape()
 	sw, sb := s.policyShape()
+	transfer := o.StructuredAdvantage && s.DirectAdvantage && !s.StructuredAdvantage &&
+		s.Width == 256 && s.Blocks == 5 && o.Width == 256 && o.Blocks == 6 &&
+		source.rules.StartingStack == 500
 	if s.MatchedHandLeaf != cfr.MatchedChip || s.PopulationSize != o.PopulationSize ||
 		s.ArtifactBucket != o.ArtifactBucket || !sameArenaRules(source.rules, rules) ||
 		s.ExactBlindClock != o.ExactBlindClock || s.StableAdvantageInference != o.StableAdvantageInference ||
-		s.Width != o.Width || s.Blocks != o.Blocks || !o.DirectAdvantage && (s.DirectAdvantage || w != sw || b != sb) {
+		!transfer && (s.Width != o.Width || s.Blocks != o.Blocks || s.StructuredAdvantage != o.StructuredAdvantage) ||
+		!o.DirectAdvantage && (s.DirectAdvantage || w != sw || b != sb) {
 		return fmt.Errorf("continuation needs a Chip EV cohort with the same rules, checkpoint shapes and bucket")
 	}
 	return nil
@@ -204,6 +237,10 @@ func (o Options) cohortStart(objects *objectstore.Store) []*PopulationMember {
 			Lineage: fmt.Sprintf("line-%02d", i), Origin: "chip-parent",
 			Advantage: model(l.Advantage, "advantage"),
 			Replay:    []PopulationReplay{replay}}
+		if l.Student.Name != "" {
+			out[i].Advantage = model(l.Student, "advantage")
+		}
+		out[i].Advantage.Model.Architecture = o.advantageArchitecture()
 		if !o.DirectAdvantage {
 			out[i].Policy = model(l.Policy, "policy")
 		}

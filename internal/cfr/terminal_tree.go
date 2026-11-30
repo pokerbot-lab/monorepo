@@ -74,7 +74,7 @@ func HandChipRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, sea
 	if err != nil || !reached {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, nil, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, nil, emit)
 }
 
 // HandRegretRoot expands one preselected target hand and scores settled chip shares.
@@ -110,7 +110,7 @@ func HandRegretRootObserved(ctx context.Context, rules poker.Rules, seed uint64,
 	if err != nil || !regretHandReached(s, seat, target) {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, poker.Seats*rules.StartingStack, fork, c, tree, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, emit)
 }
 
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,

@@ -35,10 +35,10 @@ func (s State) ObservationWithClock(exact bool) *wire.Observation {
 		panic("cannot observe a terminal state")
 	}
 	g := s.publicGlobals()
-	if exact && s.Level+1 < len(s.rules.Levels) {
+	if exact {
 		// Together with elapsed hand time this recovers the clock even
 		// after crossing scheduled levels during a long hand.
-		g[4] = int32((s.Level+1)*s.rules.LevelSeconds - s.HandStart)
+		g[4] = int32(s.rules.levelCountdown(s.Level, s.Hand, s.HandStart))
 	}
 	for _, a := range grid[2:] {
 		g = append(g, int32(a.To))
@@ -59,16 +59,13 @@ func (s State) isFreshDecision() bool {
 }
 
 func (s State) publicGlobals() []int32 {
-	left := 0
-	if s.Level+1 < len(s.rules.Levels) {
-		left = max(0, (s.Level+1)*s.rules.LevelSeconds-s.Clock)
-	}
+	left := s.rules.levelCountdown(s.Level, s.Hand, s.Clock)
 	b := s.rules.Levels[s.Level]
 	g := []int32{
 		int32(s.Street), int32(s.Active()), int32(s.Hand), int32(s.Level), int32(left),
 		int32(s.Clock - s.HandStart), int32(b[0]), int32(b[1]), int32(s.Pot()),
 		int32(s.ToCall()), int32(s.Bet), int32(s.LastFullRaise), s.RelativeSeat(s.Button),
-		s.RelativeSeat(s.SB), s.RelativeSeat(s.BB), int32(Seats * s.rules.StartingStack),
+		s.RelativeSeat(s.SB), s.RelativeSeat(s.BB), int32(s.rules.TotalChips()),
 	}
 	for j := range Seats {
 		p := s.Players[(s.Actor+j)%Seats]

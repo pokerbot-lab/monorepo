@@ -153,7 +153,7 @@ func (v RiverPublic) payoffs(s State) (out [2][3]float64) {
 	for i, p := range s.Players {
 		paid[i] = p.Paid
 	}
-	total := float64(Seats * s.rules.StartingStack)
+	total := float64(s.rules.TotalChips())
 	for outcome := Lose; outcome <= Win; outcome++ {
 		var rank [Seats]uint32
 		if outcome == Win {

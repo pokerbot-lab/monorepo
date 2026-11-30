@@ -45,7 +45,7 @@ func NewDecisionAuditHand(r Rules, stacks [Seats]int, hand, button, clock int,
 			}
 		}
 	}
-	if live < 2 || total != Seats*r.StartingStack {
+	if live < 2 || total != r.TotalChips() {
 		return State{}, fmt.Errorf("audit stacks are not a live tournament")
 	}
 	s.beginHand(button)

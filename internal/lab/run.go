@@ -2,6 +2,7 @@ package lab
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -67,6 +68,7 @@ type Options struct {
 	PrefixThreeMaxExtra                                       int                  `json:"prefix_3max_extra,omitempty"`
 	AdvantageThreeMaxReplay                                   bool                 `json:"advantage_3max_replay,omitempty"`
 	AdvantageFitCoverage                                      bool                 `json:"advantage_fit_coverage,omitempty"`
+	StructuredAdvantage                                       bool                 `json:"structured_advantage,omitempty"`
 	AdvantageMicrobatches                                     int                  `json:"advantage_microbatches,omitempty"`
 	TreeWorkers                                               int                  `json:"tree_workers,omitempty"`
 	TreeWorkersFrom                                           int                  `json:"tree_workers_from_generation,omitempty"`
@@ -208,6 +210,10 @@ func (o Options) validate() error {
 		o.AdvantageMicrobatches != 2 || o.Steps > o.Reservoir/(2*DirectAdvantageBatch) ||
 		o.AdvantageThreeMaxReplay || o.AdvantageOpeningQuota != 0 || o.AdvantageCurrentReplayCap != 0) {
 		return fmt.Errorf("--advantage-fit-coverage requires exact-clock direct Advantage Chip EV, room for the entire fit, and no other replay overrides")
+	}
+	if o.StructuredAdvantage && (!o.AdvantageFitCoverage || !o.StableAdvantageInference ||
+		o.Width != 256 || o.Blocks != 6 || o.ArtifactBucket == "" || o.ChipParent == nil || o.Python == "") {
+		return fmt.Errorf("--structured-advantage requires a durable local-worker Chip EV continuation with 256×6 and fit coverage")
 	}
 	if o.TreeWorkers < 0 || o.TreeWorkers > traverse.MaxActiveRoots || o.TreeWorkers > 0 && !o.PrefixBank ||
 		o.TreeWorkersFrom < 0 || o.TreeWorkersFrom > o.Iterations || o.TreeWorkers == 0 && o.TreeWorkersFrom != 0 {
@@ -859,6 +865,13 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 		m.AdvantageFitCoverage = opt.AdvantageFitCoverage
 		m.AdvantageMicrobatches = int32(opt.AdvantageMicrobatches)
 		var err error
+		if opt.StructuredAdvantage {
+			m.Architecture, m.Ffn = structuredAdvantageArchitecture, 1536
+			m.RulesJson, err = json.Marshal(r.rules)
+			if err != nil {
+				return nil, err
+			}
+		}
 		m.AdvantageReplayCap, err = opt.advantageReplayPlan(it, r.datasetStages)
 		if err != nil {
 			return nil, err
@@ -928,9 +941,15 @@ func (r *run) fitSeedFrom(ctx context.Context, it int, label, head, profileID st
 			if err == nil && !validAdvantageReplay(trained, m.Advantage_3MaxReplay, m.AdvantageFitCoverage, m.Steps, m.BatchSize, m.AdvantageMicrobatches) {
 				return nil, fmt.Errorf("invalid worker receipt for Advantage replay")
 			}
+			if err == nil && trained.GetModel().GetArchitecture() != m.Architecture {
+				return nil, fmt.Errorf("worker returned a checkpoint with the wrong architecture")
+			}
 			return trained, err
 		})
 	if err == nil {
+		if result.GetModel().GetArchitecture() != m.Architecture {
+			return nil, fmt.Errorf("committed checkpoint has the wrong architecture")
+		}
 		if !confirmReplayCap(result, m.AdvantageReplayCap) {
 			return nil, fmt.Errorf("worker did not confirm the configured Advantage replay cap")
 		}

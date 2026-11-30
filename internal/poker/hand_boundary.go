@@ -38,12 +38,12 @@ func (b HandBoundary) Valid(r Rules, seat int) bool {
 	}
 	total := 0
 	for _, stack := range b.Stacks {
-		if stack < 0 || stack > Seats*r.StartingStack {
+		if stack < 0 || stack > r.TotalChips() {
 			return false
 		}
 		total += stack
 	}
-	return total == Seats*r.StartingStack
+	return total == r.TotalChips()
 }
 
 // Redeal uses the same blind, seat and betting engine as an ordinary start.

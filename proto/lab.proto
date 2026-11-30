@@ -20,6 +20,7 @@ message Model {
   string profile_id = 4; // Legacy metadata, empty for new heads.
   bool exact_blind_clock = 5; // obs-v2 checkpoint.
   bool stable_advantage_inference = 6; // Use the training encoder path; Advantage only.
+  string architecture = 7; // Empty for historical weights; descriptive for a portable graph.
 }
 
 message ArtifactLink {
@@ -83,6 +84,9 @@ message Training {
   bool advantage_3max_replay = 26; // Mild, duplicate-free 3-Max replay sampler, v1.
   int32 advantage_microbatches = 27; // 0: ordinary fit; 2: one AdamW update over two disjoint microbatches.
   bool advantage_fit_coverage = 28; // Preselect one coverage-aware, no-repeat sequence for the entire fit.
+  string architecture = 29; // Empty preserves the legacy eager checkpoint recipe.
+  int32 ffn = 30;
+  bytes rules_json = 31; // Public rules snapshot embedded in the portable model manifest.
 }
 message Progress {
   int32 step = 1;
@@ -169,6 +173,7 @@ message Event {
   bool supports_advantage_3max_replay = 16; // Set on readiness.
   bool supports_advantage_microbatches = 17; // Set on readiness.
   bool supports_advantage_fit_coverage = 18; // Set on readiness.
+  bool supports_structured_advantage = 19; // Set on readiness.
 }
 service Neural {
   rpc Connect(stream Event) returns (stream Request);
