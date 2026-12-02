@@ -1,0 +1,177 @@
+syntax = "proto3";
+
+package pokerlab.vr.v1;
+option go_package = "pokerlab/internal/vrwire";
+
+message Link {
+  string url = 1;
+  string sha256 = 2;
+  int64 size = 3;
+}
+
+message Head {
+  int32 width = 1;
+  int32 blocks = 2;
+  int32 ffn = 3;
+  int32 min_parameters = 4;
+  int32 max_parameters = 5;
+}
+
+message Weights {
+  string role = 1;
+  int32 iteration = 2;
+  Head shape = 3;
+  Link file = 4;
+}
+
+message Shard {
+  Link file = 1;
+  bytes receipt = 2;  // SR-v1 JSON, verified against the file and episode range.
+}
+
+message Freeze {
+  int32 iteration = 1;    // Collection iteration; weights are from iteration - 1.
+  repeated Weights weights = 2;
+}
+
+message Infer {
+  string role = 1;        // "predictive" (R/r scores), "Q", or an audit policy alias.
+  double alpha = 2;
+  repeated bytes observations = 3;
+  repeated int32 relative_actors = 4;  // Only for Q.
+}
+
+message Values { repeated double slots = 1; }
+message Predictions { repeated Values rows = 1; }
+
+message Prepare {
+  int32 iteration = 1;
+  uint64 seed = 2;
+  int32 q_capacity = 3;
+  int32 pi_capacity = 4;
+  int32 episodes = 5;
+  repeated Shard shards = 6;
+  Link previous = 7;
+  string upload = 8;
+  bool fifo_q = 9;
+  bool q_only = 10;
+  int32 previous_pi_capacity = 11;
+}
+
+message PreparePi {
+  int32 iteration = 1;
+  uint64 seed = 2;
+  int32 capacity = 3;
+  int64 previous_seen = 4;
+  int32 episodes = 5;
+  repeated Shard shards = 6;
+  string upload = 7;
+  repeated Link previous = 8; // Only supplied when compacting the delta chain.
+  bool compact = 9;
+}
+
+message Fit {
+  string plan = 1;
+  Weights output = 2;    // Identifies output role, iteration and shape (no download link).
+  uint64 seed = 3;
+  int32 steps = 4;
+  int32 batch = 5;
+  double learning_rate = 6;
+  double alpha = 7;
+  double gamma = 8;
+  repeated Weights frozen = 9;
+  repeated Shard shards = 10;
+  int32 episodes = 11;
+  int32 q_capacity = 12;
+  int32 pi_capacity = 13;
+  Link buffers = 14;
+  string upload = 15;
+  int32 checkpoint_every = 16;
+  string checkpoint_upload = 17;
+  Link resume_checkpoint = 18;
+  int32 resume_step = 19;
+  // Nonzero selects fixed logical batches and row-wise R/r sampling.
+  int32 microbatch = 20;
+  bool cold_start = 21;  // Manual Π fit; must not supply a parent.
+  bool reference_fit = 22;  // Adam with the next-policy critic target.
+  bool carry_adam = 23;     // Require the previous R's committed Adam moments.
+  bool partitioned_pi = 24;
+  int32 advantage_prefix_steps = 25; // For a longer r fit, seal the shared R batch prefix.
+}
+
+message Release {
+  Weights pi = 1;
+  string upload = 2;
+}
+
+message AuditLoad {
+  Link candidate = 1;
+  Link reference = 2;
+  Weights candidate_weights = 3;  // Unarchived, committed Π. Mutually exclusive with candidate.
+  repeated Weights advantage_heads = 4; // Committed R/r for an independent head arena.
+}
+
+message Progress {
+  int32 step = 1;
+  int32 steps = 2;
+  double loss = 3;
+  int32 batch = 4;
+  int32 microbatch = 5;
+}
+
+message Checkpoint {
+  int32 step = 1;
+  string sha256 = 2;
+}
+
+message Result {
+  string sha256 = 1;
+  int32 steps = 2;
+  int32 batch = 3;
+  int64 examples = 4;
+  int64 seen = 5;
+  int64 parameters = 6;
+  double loss = 7;
+  string selection_sha256 = 8;
+  int32 resumed = 9;
+  int64 q_seen = 10;
+  int64 pi_seen = 11;
+  int32 microbatch = 12;
+  int64 sampled = 13;
+  int32 adam_steps = 14;       // Total Adam steps, including R's carried state.
+  int32 target_syncs = 15;     // Q target copies after completed optimizer steps.
+  string advantage_prefix_sha256 = 16;
+}
+
+message Request {
+  uint64 id = 1;
+  oneof job {
+    Freeze freeze = 2;
+    Infer infer = 3;
+    Prepare prepare = 4;
+    Fit fit = 5;
+    Release release = 6;
+    int32 ack = 7;
+    AuditLoad audit_load = 8;
+    PreparePi prepare_pi = 9;
+  }
+}
+
+message Event {
+  uint64 id = 1;
+  oneof event {
+    string ready = 2;
+    string error = 3;
+    Predictions predictions = 4;
+    Progress progress = 5;
+    Checkpoint checkpoint = 6;
+    Result result = 7;
+  }
+  bool supports_logical_batch = 8;  // Readiness capability.
+  bool supports_cold_start = 9;    // Readiness capability for manual Π.
+  bool supports_reference_fit = 10;
+  bool supports_partitioned_pi = 11;
+  bool supports_advantage_prefix = 12;
+}
+
+service Worker { rpc Connect(stream Event) returns (stream Request); }

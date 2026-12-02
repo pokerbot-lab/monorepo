@@ -51,11 +51,14 @@ type State struct {
 }
 
 func New(r Rules, seed uint64) State {
-	var stacks [Seats]int
+	return newAt(r, seed, startingStacks(r), 0)
+}
+
+func startingStacks(r Rules) (stacks [Seats]int) {
 	for i := range r.PlayersAtStart() {
 		stacks[i] = r.StartingStack
 	}
-	return newAt(r, seed, stacks, 0)
+	return stacks
 }
 
 // NewHeadsUp initializes a separate HU benchmark, not a tournament reset.
@@ -68,6 +71,12 @@ func newAt(r Rules, seed uint64, stacks [Seats]int, clock int) State {
 }
 
 func newAtHand(r Rules, seed uint64, stacks [Seats]int, clock, played int) State {
+	s := newAtHandStart(r, seed, stacks, clock, played)
+	s.advance((s.BB + 1) % Seats)
+	return s
+}
+
+func newAtHandStart(r Rules, seed uint64, stacks [Seats]int, clock, played int) State {
 	s := State{seed: seed, rules: r, Actor: -1, Clock: clock, Hand: played}
 	for i, n := range stacks {
 		s.Players[i].Stack = n
@@ -76,7 +85,6 @@ func newAtHand(r Rules, seed uint64, stacks [Seats]int, clock, played int) State
 		}
 	}
 	s.beginHand(int(Seed(seed, 2) % Seats))
-	s.advance((s.BB + 1) % Seats)
 	return s
 }
 

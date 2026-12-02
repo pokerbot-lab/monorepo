@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"pokerlab/internal/vrwire"
 	"pokerlab/internal/wire"
 
 	"google.golang.org/grpc"
@@ -113,7 +114,7 @@ func (f Files) ClientCredentials(addr string) (credentials.TransportCredentials,
 func authorizeStream(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handle grpc.StreamHandler) error {
 	var role string
 	switch info.FullMethod {
-	case wire.Neural_Connect_FullMethodName:
+	case wire.Neural_Connect_FullMethodName, vrwire.Worker_Connect_FullMethodName:
 		role = neuralRole
 	case wire.Traverser_Connect_FullMethodName:
 		role = traverseRole

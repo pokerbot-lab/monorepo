@@ -1,0 +1,133 @@
+{
+  "uid": "pokerlab-vr",
+  "title": "PokerLab · VR-DeepPDCFR+",
+  "schemaVersion": 41,
+  "version": 3,
+  "time": {"from": "now-6h", "to": "now"},
+  "refresh": "10s",
+  "templating": {
+    "list": [
+      {
+        "name": "loss_window",
+        "label": "Loss averaging window",
+        "type": "custom",
+        "query": "30s,1m,2m,5m,10m,30m",
+        "current": {"text": "2m", "value": "2m"},
+        "options": [
+          {"text": "30s", "value": "30s", "selected": false},
+          {"text": "1m", "value": "1m", "selected": false},
+          {"text": "2m", "value": "2m", "selected": true},
+          {"text": "5m", "value": "5m", "selected": false},
+          {"text": "10m", "value": "10m", "selected": false},
+          {"text": "30m", "value": "30m", "selected": false}
+        ]
+      },
+      {
+        "name": "loss_head",
+        "label": "Loss heads",
+        "type": "custom",
+        "query": "R,r,Q,Pi",
+        "multi": true,
+        "includeAll": true,
+        "current": {"text": "All", "value": "$__all"},
+        "options": [
+          {"text": "All", "value": "$__all", "selected": true},
+          {"text": "R", "value": "R", "selected": false},
+          {"text": "r", "value": "r", "selected": false},
+          {"text": "Q", "value": "Q", "selected": false},
+          {"text": "Pi", "value": "Pi", "selected": false}
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Committed iteration",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "pokerlab-vr-prom"},
+      "targets": [
+        {"refId": "A", "expr": "pokerlab_vr_iterations_committed", "legendFormat": "{{run}}"},
+        {"refId": "B", "expr": "pokerlab_vr_iteration", "legendFormat": "in flight"}
+      ]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Hand collection",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "pokerlab-vr-prom"},
+      "targets": [
+        {"refId": "A", "expr": "pokerlab_vr_iteration_hands", "legendFormat": "hands"},
+        {"refId": "B", "expr": "pokerlab_vr_iteration_aborted_hands", "legendFormat": "aborted"},
+        {"refId": "C", "expr": "pokerlab_vr_iteration_protected_backfills", "legendFormat": "rare backfills"}
+      ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Optimizer steps per iteration",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "pokerlab-vr-prom"},
+      "targets": [{"refId": "A", "expr": "pokerlab_vr_fit_steps", "legendFormat": "{{head}}"}]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Replay stream rows seen",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "pokerlab-vr-prom"},
+      "targets": [
+        {"refId": "A", "expr": "pokerlab_vr_q_seen", "legendFormat": "Q"},
+        {"refId": "B", "expr": "pokerlab_vr_pi_seen", "legendFormat": "Π"}
+      ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Loss · $loss_head",
+      "description": "Blue: original reported loss, without averaging. Amber dashed: moving average with the selected window. Both use the same scale. Periods without recent optimizer updates are hidden.",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 9},
+      "repeat": "loss_head",
+      "repeatDirection": "h",
+      "maxPerRow": 2,
+      "datasource": {"type": "prometheus", "uid": "pokerlab-vr-prom"},
+      "targets": [
+        {
+          "refId": "B",
+          "expr": "pokerlab_vr_fit_loss{head=~\"${loss_head:regex}\"} and (changes(pokerlab_vr_fit_steps{head=~\"${loss_head:regex}\"}[75s]) > 0)",
+          "legendFormat": "Raw loss",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "A",
+          "expr": "avg_over_time((pokerlab_vr_fit_loss{head=~\"${loss_head:regex}\"} and (changes(pokerlab_vr_fit_steps{head=~\"${loss_head:regex}\"}[15s]) > 0))[${loss_window}:5s]) and (changes(pokerlab_vr_fit_steps{head=~\"${loss_head:regex}\"}[75s]) > 0)",
+          "legendFormat": "Moving average (${loss_window})",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "options": {
+        "tooltip": {"mode": "multi", "sort": "none"},
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed", "fixedColor": "#67B7FF"},
+          "custom": {
+            "drawStyle": "line",
+            "lineStyle": {"fill": "solid"},
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "fillOpacity": 0,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byFrameRefID", "options": "A"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "#FFB74E"}},
+              {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 5]}},
+              {"id": "custom.lineWidth", "value": 3},
+              {"id": "custom.showPoints", "value": "never"}
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

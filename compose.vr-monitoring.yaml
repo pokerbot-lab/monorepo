@@ -1,0 +1,37 @@
+name: pokerlab-vr-monitoring
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.1
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.listen-address=127.0.0.1:19091
+    volumes:
+      - ./monitoring/vr/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - vr-prometheus:/prometheus
+  grafana:
+    image: grafana/grafana:12.3.3
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3001"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/pokerlab-vr.json
+    volumes:
+      - vr-grafana:/var/lib/grafana
+      - ./monitoring/vr/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/vr/dashboards:/var/lib/grafana/dashboards:ro
+volumes:
+  vr-prometheus:
+  vr-grafana:

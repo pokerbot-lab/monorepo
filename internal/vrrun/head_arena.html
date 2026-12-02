@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VR · Арена R/r</title>
+<style>
+body{background:#12161c;color:#e6edf3;font:15px system-ui;margin:auto;max-width:1120px;padding:24px}
+h1{margin:0} p,small{color:#a7b3bd} a{color:#7ac8ff} label{display:inline-block;margin:0 12px 10px 0}
+select{background:#222a35;color:inherit;border:1px solid #485360;border-radius:4px;padding:6px}
+section{background:#1b222c;border:1px solid #344050;border-radius:6px;margin:12px 0;padding:12px}
+svg{display:block;width:100%;height:auto}.axis{fill:#a7b3bd;font-size:12px}.grid{stroke:#465263;stroke-width:1}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #344050;padding:6px}
+th:first-child,td:first-child{text-align:left}.r{color:#69aaff}.rr{color:#75d6a5}.delta{color:#f9c775}.scroll{overflow:auto}
+</style>
+<h1>Арена R/r</h1>
+<p>Подтверждённые веса после CFR-итерации; без Π, Q и исследовательской примеси.</p>
+<label>Метрика <select id="metric"><option value="chips-per-hand">Фишки за руку</option><option value="win-rate">Победы в турнирах</option></select></label>
+<label>Формат <select id="format"><option value="3-max">3-Max</option><option value="inherited-hu">HU после вылета</option><option value="standalone-hu">Standalone HU</option></select></label>
+<label>Соперник <select id="reference"><option value="fixed-grid-v1">fixed-grid-v1</option></select></label>
+<p id="status" role="status">Загружаем отчёты…</p>
+<section><b class="r">R-only</b> · <b class="rr">R+r</b><svg id="absolute" viewBox="0 0 960 245" role="img" aria-label="Результаты обеих политик"></svg></section>
+<section><b class="delta">R+r − R-only</b> · <small>парный 95% ДИ по блокам</small><svg id="paired" viewBox="0 0 960 245" role="img" aria-label="Парная разница"></svg></section>
+<section class="scroll"><table>
+<thead><tr><th>Веса / σ</th><th>Блоки</th><th>R-only</th><th>R+r</th><th>Δ</th><th>95% ДИ Δ</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+<script>
+const $ = id => document.getElementById(id);
+let data = [];
+const ref = r => r.iteration ? `${r.run} · Π${r.iteration}` : r.run;
+const svgNode = (tag, attrs, value) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+  if (value !== undefined) el.textContent = value;
+  return el;
+};
+function chart(svg, points, keys, baseline, units, ci) {
+  svg.replaceChildren();
+  if (!points.length) return;
+  const from = points[0].iteration, to = points.at(-1).iteration;
+  const vals = [baseline];
+  for (const p of points) {
+    for (const k of keys) vals.push(p[k].mean);
+    if (ci) vals.push(...p[ci].block_ci95);
+  }
+  const low = Math.min(...vals), high = Math.max(...vals), pad = Math.max((high-low)*.1,.001);
+  const W=960,H=245,L=76,R=20,T=14,B=35;
+  const x = t => to===from ? (W+L-R)/2 : L+(t-from)/(to-from)*(W-R-L);
+  const y = v => H-B-(v-low+pad)/(high-low+2*pad)*(H-T-B);
+  for (let i=0;i<5;i++) {
+    const v=low-pad+(high-low+2*pad)*i/4;
+    svg.append(svgNode("line",{x1:L,x2:W-R,y1:y(v),y2:y(v),class:"grid"}),
+               svgNode("text",{x:L-6,y:y(v)+4,"text-anchor":"end",class:"axis"},units(v)));
+  }
+  svg.append(svgNode("line",{x1:L,x2:W-R,y1:y(baseline),y2:y(baseline),stroke:"#a7b3bd","stroke-dasharray":"5 5"}));
+  for (const t of new Set([from,Math.round((from+to)/2),to])) {
+    svg.append(svgNode("text",{x:x(t),y:H-11,"text-anchor":"middle",class:"axis"},`CFR ${t}`));
+  }
+  const colors = ci ? ["#f9c775"] : ["#69aaff","#75d6a5"];
+  keys.forEach((key,i) => {
+    const color=colors[i], coords=points.map(p=>`${x(p.iteration)},${y(p[key].mean)}`);
+    svg.append(svgNode("polyline",{points:coords.join(" "),stroke:color,fill:"none","stroke-width":2}));
+    for (const p of points) {
+      const px=x(p.iteration), v=p[key];
+      if (ci) svg.append(svgNode("line",{x1:px,x2:px,y1:y(v.block_ci95[0]),y2:y(v.block_ci95[1]),stroke:color,"stroke-opacity":.5}));
+      const dot=svgNode("circle",{cx:px,cy:y(v.mean),r:3,fill:color});
+      dot.append(svgNode("title",{},`CFR ${p.iteration}: ${units(v.mean)} (${v.block_ci95.map(units).join(" … ")})`));
+      svg.append(dot);
+    }
+  });
+}
+function render() {
+  const mode=$("metric").value, fmt=$("format").value;
+  const available=[...new Set(["fixed-grid-v1",...data.filter(r=>r.metric===mode).map(r=>ref(r.reference))])];
+  const prior=$("reference").value;
+  $("reference").replaceChildren(...available.map(r=>new Option(r,r)));
+  if (available.includes(prior)) $("reference").value=prior;
+  const series=new Map();
+  for (const d of data) {
+    if (d.metric!==mode || ref(d.reference)!==$("reference").value) continue;
+    const p=d.formats.find(x=>x.format===fmt);
+    if (p && !series.has(d.iteration)) series.set(d.iteration,{...p,iteration:d.iteration,policy_iteration:d.policy_iteration});
+  }
+  const points=[...series.values()].sort((a,b)=>a.iteration-b.iteration);
+  const win=mode==="win-rate", units=x=>win?`${(100*x).toFixed(2)}%`:x.toFixed(2);
+  const diff=x=>win?`${(100*x).toFixed(2)} п.п.`:x.toFixed(2);
+  $("status").textContent=points.length ? `${points.length} отчётов · последний: CFR ${points.at(-1).iteration}` : "Отчётов для этого сравнения пока нет.";
+  chart($("absolute"),points,["r_only","r_plus_r"],win?(fmt==="3-max"?1/3:.5):0,units);
+  chart($("paired"),points,["r_plus_r_minus_r_only"],0,diff,"r_plus_r_minus_r_only");
+  $("rows").replaceChildren(...points.slice(-20).reverse().map(p=>{
+    const tr=document.createElement("tr"), d=p.r_plus_r_minus_r_only;
+    for (const value of [`${p.iteration} / ${p.policy_iteration}`,p.blocks,units(p.r_only.mean),
+                         units(p.r_plus_r.mean),diff(d.mean),d.block_ci95.map(diff).join(" … ")]) {
+      const td=document.createElement("td");
+      td.textContent=value;
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
+async function update() {
+  try {
+    const response=await fetch("./reports",{cache:"no-store"});
+    if (!response.ok) throw new Error("нет ответа");
+    data=await response.json();
+    render();
+  } catch {
+    $("status").textContent="Не удалось обновить отчёты.";
+  }
+}
+for (const id of ["metric","format","reference"]) $(id).addEventListener("change",render);
+update();
+setInterval(update,15000);
+</script>
+</html>

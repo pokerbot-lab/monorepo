@@ -245,10 +245,14 @@ type Stage struct {
 }
 
 func (s *Store) Stage(ctx context.Context, name string) (Stage, error) {
+	return s.StageFor(ctx, name, linkTTL)
+}
+
+func (s *Store) StageFor(ctx context.Context, name string, ttl time.Duration) (Stage, error) {
 	// name is already unique per persisted attempt. Only the staging key
 	// (not the final object) is signed for worker writes.
 	stage := Stage{upload: s.prefix + "staging/" + name, index: s.prefix + "staging/" + name + ".jsonl"}
-	u, err := s.client.PresignedPutObject(ctx, s.bucket, stage.upload, linkTTL)
+	u, err := s.client.PresignedPutObject(ctx, s.bucket, stage.upload, ttl)
 	if err != nil {
 		return stage, err
 	}
@@ -331,7 +335,14 @@ func (s *Store) RemoveArtifact(ctx context.Context, name string) error {
 	if !segment.MatchString(name) {
 		return fmt.Errorf("invalid artifact name")
 	}
-	return s.client.RemoveObject(ctx, s.bucket, s.key(name), minio.RemoveObjectOptions{})
+	if err := s.client.RemoveObject(ctx, s.bucket, s.key(name), minio.RemoveObjectOptions{}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.known, name)
+	delete(s.signed, name)
+	return nil
 }
 
 func (s *Store) CleanupStage(ctx context.Context, stage Stage) {

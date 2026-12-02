@@ -4,6 +4,7 @@ import "pokerlab/internal/wire"
 
 const ObservationVersion = "obs-v1:grid-v1"
 const ExactClockObservationVersion = "obs-v2:grid-v1"
+const BaselineObservationVersion = "vr-q-obs-v1:grid-v1"
 
 func (r Rules) ObservationSchema() string {
 	if r.ExactBlindClock {
@@ -30,11 +31,33 @@ func (s State) UsesExactBlindClock() bool { return s.rules.ExactBlindClock }
 // table (and vice versa). Only decision observations change: at a
 // fresh-hand Value boundary the old clock was already exact.
 func (s State) ObservationWithClock(exact bool) *wire.Observation {
+	return s.observationFor(s.Actor, exact)
+}
+
+// BaselineView is training-only. Cards and seat indices are from the
+// beneficiary's perspective; ToCall and the action grid describe the actor.
+// The actor is explicit so a critic never has to guess whose action it values.
+type BaselineView struct {
+	View          *wire.Observation
+	RelativeActor int32
+}
+
+func (s State) BaselineObservation(beneficiary int) (BaselineView, bool) {
+	if s.Terminal() || beneficiary < 0 || beneficiary >= Seats || s.Players[beneficiary].Finish != 0 {
+		return BaselineView{}, false
+	}
+	return BaselineView{
+		View:          s.observationFor(beneficiary, s.UsesExactBlindClock()),
+		RelativeActor: relativeSeat(beneficiary, s.Actor),
+	}, true
+}
+
+func (s State) observationFor(observer int, exact bool) *wire.Observation {
 	grid, mask := s.Grid()
 	if mask == 0 {
 		panic("cannot observe a terminal state")
 	}
-	g := s.publicGlobals()
+	g := s.publicGlobals(observer)
 	if exact {
 		// Together with elapsed hand time this recovers the clock even
 		// after crossing scheduled levels during a long hand.
@@ -45,30 +68,32 @@ func (s State) ObservationWithClock(exact bool) *wire.Observation {
 	}
 	h := make([]int32, 0, len(s.history)*6)
 	for _, e := range s.history {
-		h = append(h, s.RelativeSeat(e.Seat), int32(e.Kind), int32(e.Street), int32(e.To), int32(e.Added), int32(e.Pot))
+		h = append(h, relativeSeat(observer, e.Seat), int32(e.Kind), int32(e.Street), int32(e.To), int32(e.Added), int32(e.Pot))
 	}
 	n := [4]int{0, 3, 4, 5}[s.Street]
-	cards := canonicalCards(s.holes[s.Actor], s.board[:n])
+	cards := canonicalCards(s.holes[observer], s.board[:n])
 	return &wire.Observation{Cards: cards[:], Globals: g, History: h, Legal: uint32(mask), ExactBlindClock: exact}
 }
 
-func (s State) RelativeSeat(seat int) int32 { return int32((seat - s.Actor + Seats) % Seats) }
+func relativeSeat(observer, seat int) int32 { return int32((seat - observer + Seats) % Seats) }
+
+func (s State) RelativeSeat(seat int) int32 { return relativeSeat(s.Actor, seat) }
 
 func (s State) isFreshDecision() bool {
 	return !s.Terminal() && s.Street == 0 && len(s.history) == 0 && s.Clock == s.HandStart
 }
 
-func (s State) publicGlobals() []int32 {
+func (s State) publicGlobals(observer int) []int32 {
 	left := s.rules.levelCountdown(s.Level, s.Hand, s.Clock)
 	b := s.rules.Levels[s.Level]
 	g := []int32{
 		int32(s.Street), int32(s.Active()), int32(s.Hand), int32(s.Level), int32(left),
 		int32(s.Clock - s.HandStart), int32(b[0]), int32(b[1]), int32(s.Pot()),
-		int32(s.ToCall()), int32(s.Bet), int32(s.LastFullRaise), s.RelativeSeat(s.Button),
-		s.RelativeSeat(s.SB), s.RelativeSeat(s.BB), int32(s.rules.TotalChips()),
+		int32(s.ToCall()), int32(s.Bet), int32(s.LastFullRaise), relativeSeat(observer, s.Button),
+		relativeSeat(observer, s.SB), relativeSeat(observer, s.BB), int32(s.rules.TotalChips()),
 	}
 	for j := range Seats {
-		p := s.Players[(s.Actor+j)%Seats]
+		p := s.Players[(observer+j)%Seats]
 		status := int32(3)
 		switch {
 		case p.Finish != 0:

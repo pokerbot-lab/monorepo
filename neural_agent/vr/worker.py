@@ -1,0 +1,371 @@
+"""Dedicated VR GPU worker. Its only artifact access is via signed links."""
+
+import argparse
+from collections import defaultdict
+from contextlib import contextmanager
+import ipaddress
+import json
+import logging
+from pathlib import Path
+from queue import SimpleQueue
+import tempfile
+from threading import Event
+
+import grpc
+import torch
+
+from ..artifacts import ArtifactCache, digest, upload
+from ..cancellation import JobCancelled, ensure_active
+from ..proto.lab_pb2 import Observation
+from . import vr_pb2 as pb
+from .buffers import Buffers, Reservoir, Ring, load_buffers, save_buffers
+from .dataset import iter_shard
+from .fit import (Fit, Head, Q_TARGET_INTERVAL, Spec, configure_device, load_head, load_r_adam,
+                  release_policy, save_head)
+from .losses import predictive_scores
+from .pi_replay import delta, load_bundle, load_recent, write_part
+from .networks import ReleasePolicy
+from .observations import collate
+
+
+PROTOCOL = "pokerlab-vr-deep-pdcfr-3p-v1"
+METHOD = "/pokerlab.vr.v1.Worker/Connect"
+INFERENCE_WIDTH = 32
+
+
+def _head(shape):
+    return Head(shape.width, shape.blocks, shape.ffn, shape.min_parameters, shape.max_parameters)
+
+
+class Worker:
+    def __init__(self, device, scratch, cancel, audit_only=False):
+        self.device = device
+        self.scratch, self.cancel = Path(scratch), cancel
+        self.cache = ArtifactCache(scratch, 2 << 30)
+        self.models, self.iteration = {}, 0
+        self.audit_only = audit_only
+        self.audit_heads = {}
+
+    def _models(self, weights, roles, iteration=None):
+        expected = dict.fromkeys(roles, iteration) if iteration is not None else roles
+        got = {}
+        for w in weights:
+            if w.role in got or expected.get(w.role) != w.iteration:
+                raise ValueError("unexpected frozen VR weight receipt")
+            with self.cache.fetch(w.file, cancel=self.cancel) as path:
+                got[w.role] = load_head(path, w.role, w.iteration, _head(w.shape), self.device)
+        if set(got) != set(expected):
+            raise ValueError("incomplete frozen VR weight set")
+        return got
+
+    def freeze(self, job):
+        if job.iteration < 1:
+            raise ValueError("invalid collection boundary")
+        roles = () if job.iteration == 1 else ("R", "r", "Q")
+        self.models.clear()
+        self.models = self._models(job.weights, roles, job.iteration - 1)
+        self.iteration = job.iteration
+        return pb.Result()
+
+    @torch.inference_mode()
+    def infer(self, job):
+        data, actors = job.observations, job.relative_actors
+        roles = set(self.models) if self.audit_only else ("predictive", "Q")
+        head_role = bool(self.audit_heads) and job.role in ("r-only", "r-plus-r")
+        if (self.iteration == 0 or not head_role and job.role not in roles or not 1 <= len(data) <= 1024
+                or (len(actors) != len(data) if job.role == "Q" else bool(actors))):
+            raise ValueError("invalid VR inference request")
+        if not self.audit_only and self.iteration == 1:
+            return pb.Predictions(rows=[pb.Values(slots=[0.] * 6) for _ in data])
+        groups = defaultdict(list)
+        for i, raw in enumerate(data):
+            tokens = len(Observation.FromString(raw).history) // 6
+            if tokens > 512:
+                raise ValueError("VR inference history exceeds its maximum")
+            capacity = 0 if not tokens else max(4, 1 << (tokens - 1).bit_length())
+            groups[capacity].append(i)
+        out = [None] * len(data)
+        for history, entries in groups.items():
+            for start in range(0, len(entries), INFERENCE_WIDTH):
+                ensure_active(self.cancel)
+                chunk = entries[start:start + INFERENCE_WIDTH]
+                # Constant kernel shapes per history bucket, regardless of
+                # which roots arrived together or which cache hits occurred.
+                idxs = chunk + [chunk[-1]] * (INFERENCE_WIDTH - len(chunk))
+                batch = collate([data[i] for i in idxs], self.device, history_capacity=history,
+                                relative_actors=[actors[i] for i in idxs] if actors else None)
+                if head_role:
+                    prior = self.audit_heads["R"](*batch)
+                    instant = (self.audit_heads["r"](*batch) if job.role == "r-plus-r"
+                               else torch.zeros_like(prior))
+                    val = predictive_scores(prior, instant, batch[-1], self.iteration, job.alpha)
+                elif self.audit_only:
+                    val = self.models[job.role](*batch)
+                    val = val.double()
+                    val = val / val.sum(dim=-1, keepdim=True)
+                elif job.role == "Q":
+                    val = self.models["Q"](*batch)
+                else:
+                    val = predictive_scores(self.models["R"](*batch), self.models["r"](*batch),
+                                            batch[-1], self.iteration, job.alpha)
+                for i, row in zip(chunk, val[:len(chunk)].tolist()):
+                    out[i] = pb.Values(slots=row)
+        return pb.Predictions(rows=out)
+
+    def _rows(self, shards, iteration, episodes):
+        first = 0
+        if episodes < 1:
+            raise ValueError("VR job requires a positive episode count")
+        for shard in shards:
+            receipt = json.loads(shard.receipt)
+            if ((receipt["sha256"], receipt["bytes"], receipt["first"])
+                    != (shard.file.sha256, shard.file.size, first)):
+                raise ValueError("VR signed shard differs from its ordered receipt")
+            with self.cache.fetch(shard.file, cancel=self.cancel) as path:
+                yield from iter_shard(path, iteration, receipt, self.cancel)
+            first += receipt["episodes"]
+        if first != episodes:
+            raise ValueError("VR shard set does not cover the planned episodes")
+
+    @contextmanager
+    def _artifact(self, suffix):
+        with tempfile.TemporaryDirectory(prefix="write-", dir=self.scratch) as root:
+            yield Path(root, suffix)
+
+    def _upload(self, path, url):
+        sha = digest(path, self.cancel)
+        upload(path, url, self.cancel)
+        return sha
+
+    def prepare(self, job):
+        if job.iteration < 1 or (job.iteration > 1) != job.HasField("previous"):
+            raise ValueError("incorrect previous VR buffer dependency")
+        caps = job.q_capacity, job.pi_capacity
+        if job.iteration == 1:
+            buffers = Buffers.empty(*caps)
+        else:
+            with self.cache.fetch(job.previous, cancel=self.cancel) as path:
+                previous = (job.q_capacity, job.previous_pi_capacity) if job.q_only else caps
+                buffers = load_buffers(path, job.iteration - 1, previous,
+                                       ("q",) if job.q_only else ("q", "pi"), self.cancel)
+                if job.q_only:
+                    buffers.pi = Reservoir(job.pi_capacity)
+        buffers.set_q_mode(job.fifo_q)
+        buffers.update(job.iteration, job.seed, self._rows(job.shards, job.iteration, job.episodes),
+                       self.cancel, q_only=job.q_only)
+        with self._artifact("buffers.parquet") as path:
+            save_buffers(path, buffers, self.cancel)
+            return pb.Result(sha256=self._upload(path, job.upload),
+                             q_seen=buffers.q.seen, pi_seen=buffers.pi.seen)
+
+    def prepare_pi(self, job):
+        if not job.compact and job.previous or job.compact and not job.previous:
+            raise ValueError("invalid VR Π compaction dependencies")
+        t, cap, prior = job.iteration, job.capacity, job.previous_seen
+        seen, changes = delta(self._rows(job.shards, t, job.episodes), t, job.seed,
+                              cap, prior, self.cancel)
+        with self._artifact("pi.parquet") as path:
+            if job.compact:
+                # Consume the signed parts serially so the scratch cache can
+                # continue evicting files that are no longer in use.
+                def parts():
+                    for link in job.previous:
+                        with self.cache.fetch(link, cancel=self.cancel) as old:
+                            yield old
+                rows = load_recent(parts(), cap, prior, t - 1, self.cancel, size=min(cap, seen))
+                for slot, row in changes.items():
+                    rows.put(slot, row)
+                write_part(path, rows, range(len(rows)), t, cap, 0, seen, True, self.cancel)
+            else:
+                write_part(path, changes, sorted(changes), t, cap, prior, seen, False, self.cancel)
+            return pb.Result(sha256=self._upload(path, job.upload), pi_seen=seen)
+
+    def fit(self, job, on_checkpoint, on_step):
+        w = job.output
+        spec = Spec(w.role, w.iteration, job.plan, _head(w.shape), job.seed, job.steps, job.batch,
+                    job.learning_rate, job.alpha, job.gamma, job.checkpoint_every, job.microbatch,
+                    job.cold_start, job.reference_fit, job.carry_adam, job.advantage_prefix_steps)
+        spec.validate()
+        self.models.clear()  # Collection weights are not active during fits.
+        self.iteration = 0
+        roles = ({"R": ("R",), "r": (), "Q": ("R", "r", "Q"), "Pi": ("Pi",)}[w.role]
+                 if w.iteration > 1 and not spec.cold_start else ())
+        expected = dict.fromkeys(roles, w.iteration - 1)
+        if spec.reference_fit and w.role == "Q":
+            expected.update(R=w.iteration, r=w.iteration)
+        frozen = self._models(job.frozen, expected)
+        adam = None
+        if spec.carry_adam:
+            with self.cache.fetch(job.frozen[0].file, cancel=self.cancel) as path:
+                adam = load_r_adam(path, w.iteration - 1, spec.architecture)
+        if w.role in ("R", "r"):
+            if job.HasField("buffers"):
+                raise ValueError("R/r must use only this iteration's raw advantages")
+            inputs = (a for a, _ in self._rows(job.shards, w.iteration, job.episodes) if isinstance(a, tuple))
+        else:
+            if job.shards or job.episodes:
+                raise ValueError("Q/Pi must use the sealed bounded buffer")
+            with self.cache.fetch(job.buffers, cancel=self.cancel) as path:
+                if job.partitioned_pi and w.role == "Pi":
+                    inputs = load_bundle(path, w.iteration, job.pi_capacity, self.cancel)
+                else:
+                    inputs = load_buffers(path, w.iteration, (job.q_capacity, job.pi_capacity),
+                                          (w.role.lower(),), self.cancel)
+            if w.role == "Q" and spec.reference_fit != isinstance(inputs.q, Ring):
+                raise ValueError("Q replay mode differs from the frozen fit")
+        fit = Fit(spec, self.device, inputs, frozen, adam)
+        if job.resume_step:
+            with self.cache.fetch(job.resume_checkpoint, retain=False, cancel=self.cancel) as path:
+                fit.restore(path, job.resume_step)
+        elif job.HasField("resume_checkpoint"):
+            raise ValueError("unexpected VR fit checkpoint")
+
+        def checkpoint(state):
+            with self._artifact("optimizer.pt") as path:
+                state.checkpoint(path)
+                on_checkpoint(state.step, self._upload(path, job.checkpoint_upload))
+
+        fit.run(checkpoint, lambda step, steps, loss: on_step(step, steps, loss, fit.batch, spec.microbatch),
+                self.cancel)
+        with self._artifact("weights.pt") as path:
+            save_head(path, fit.model, spec, fit.optimizer)
+            sha = self._upload(path, job.upload)
+        adam_steps = int(fit.optimizer.state[fit.model.head[-1].bias]["step"]) if spec.reference_fit else 0
+        return pb.Result(sha256=sha, steps=fit.step, batch=fit.batch, examples=fit.examples,
+                         seen=fit.seen, parameters=fit.parameters, loss=fit.loss,
+                         selection_sha256=fit.selection, resumed=job.resume_step, microbatch=spec.microbatch,
+                         sampled=fit.step * fit.batch if spec.microbatch else 0,
+                         adam_steps=adam_steps, target_syncs=fit.step // Q_TARGET_INTERVAL if fit.target_q is not None else 0,
+                         advantage_prefix_sha256=fit.prefix_selection)
+
+    def release(self, job):
+        model = self._models((job.pi,), ("Pi",), job.pi.iteration)["Pi"]
+        with self._artifact("policy.pt") as path:
+            release_policy(path, model, job.pi.iteration)
+            return pb.Result(sha256=self._upload(path, job.upload))
+
+
+    def audit_load(self, job):
+        self.models.clear()
+        self.audit_heads.clear()
+        self.iteration = 0
+        if job.advantage_heads:
+            if job.HasField("candidate") or job.HasField("candidate_weights") or len(job.advantage_heads) != 2:
+                raise ValueError("invalid VR audit head set")
+            t = job.advantage_heads[0].iteration
+            if t < 1:
+                raise ValueError("invalid VR audit head iteration")
+            self.audit_heads = self._models(job.advantage_heads, ("R", "r"), t)
+        if job.HasField("candidate_weights"):
+            if job.HasField("candidate") or job.candidate_weights.iteration < 1:
+                raise ValueError("invalid VR candidate weight receipt")
+            model = self._models((job.candidate_weights,), ("Pi",), job.candidate_weights.iteration)["Pi"]
+            self.models["candidate"] = torch.jit.script(ReleasePolicy(model).eval())
+        for role in ("candidate", "reference"):
+            if not job.HasField(role):
+                continue
+            with self.cache.fetch(getattr(job, role), cancel=self.cancel) as path:
+                extra = {"pokerlab.json": b""}
+                model = torch.jit.load(path, map_location=self.device, _extra_files=extra).eval()
+                manifest = json.loads(extra["pokerlab.json"])
+                if (manifest["format"] != "pokerlab-vr-policy-v1"
+                        or manifest["observation"] != "obs-v2:grid-v1"
+                        or manifest["output"] != "masked-probabilities:f32[B,6]"):
+                    raise ValueError("artifact is not a portable VR strategy")
+                self.models[role] = model
+        if "candidate" not in self.models and not self.audit_heads:
+            raise ValueError("audit requires a sealed candidate")
+        self.iteration = t + 1 if self.audit_heads else 1
+        return pb.Result()
+
+
+def connect(channel, device, root, audit_only=False):
+    events, cancel = SimpleQueue(), Event()
+    events.put(pb.Event(ready=PROTOCOL + ("-audit" if audit_only else ""),
+                        supports_logical_batch=not audit_only, supports_cold_start=not audit_only,
+                        supports_reference_fit=not audit_only, supports_partitioned_pi=not audit_only,
+                        supports_advantage_prefix=not audit_only))
+    stream_rpc = channel.stream_stream(METHOD, request_serializer=pb.Event.SerializeToString,
+                                       response_deserializer=pb.Request.FromString)
+    call = stream_rpc(iter(events.get, None))
+    call.add_callback(cancel.set)
+    try:
+        with tempfile.TemporaryDirectory(prefix="pokerlab-vr-", dir=root) as scratch:
+            worker = Worker(device, scratch, cancel, audit_only)
+            for req in call:
+                ensure_active(cancel)
+                if not req.id or req.WhichOneof("job") in (None, "ack"):
+                    raise ValueError("unexpected VR request")
+                try:
+                    kind = req.WhichOneof("job")
+                    if (audit_only and kind not in ("audit_load", "infer")) or (not audit_only and kind == "audit_load"):
+                        raise ValueError("incorrect command for this VR worker mode")
+                    if kind == "fit":
+                        def checkpoint(step, sha):
+                            events.put(pb.Event(id=req.id, checkpoint=pb.Checkpoint(step=step, sha256=sha)))
+                            ack = next(call)
+                            if ack.id != req.id or ack.WhichOneof("job") != "ack" or ack.ack != step:
+                                raise ValueError("mismatched VR checkpoint acknowledgment")
+
+                        def progress(step, total, loss, batch, microbatch):
+                            if step == 1 or step == total or step % 50 == 0:
+                                events.put(pb.Event(id=req.id, progress=pb.Progress(
+                                    step=step, steps=total, loss=loss, batch=batch, microbatch=microbatch)))
+
+                        result = worker.fit(req.fit, checkpoint, progress)
+                    else:
+                        result = getattr(worker, kind)(getattr(req, kind))
+                    field = "predictions" if kind == "infer" else "result"
+                    events.put(pb.Event(id=req.id, **{field: result}))
+                except (JobCancelled, grpc.RpcError):
+                    raise
+                except Exception as exc:
+                    # Preserve useful schema/model diagnostics without emitting
+                    # arbitrary transport errors or request content (signed links).
+                    message = str(exc) if isinstance(exc, (ValueError, FloatingPointError)) and "://" not in str(exc) else type(exc).__name__
+                    events.put(pb.Event(id=req.id, error=message[:512] or "VR worker error"))
+    finally:
+        cancel.set()
+        events.put(None)
+        call.cancel()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--api", required=True, help="VR broker host:port")
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--threads", type=int, default=1)
+    p.add_argument("--scratch", help="worker-private temp directory")
+    p.add_argument("--audit-only", action="store_true", help="read-only snapshot evaluator; accepts no fits or uploads")
+    p.add_argument("--tls-ca", type=Path)
+    p.add_argument("--tls-cert", type=Path)
+    p.add_argument("--tls-key", type=Path)
+    args = p.parse_args()
+    host, sep, port = args.api.rpartition(":")
+    if not sep or not host or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+        p.error("--api must be host:port")
+    opts = [("grpc.max_send_message_length", 16 << 20), ("grpc.max_receive_message_length", 16 << 20)]
+    if args.tls_ca and args.tls_cert and args.tls_key:
+        creds = grpc.ssl_channel_credentials(args.tls_ca.read_bytes(), args.tls_key.read_bytes(), args.tls_cert.read_bytes())
+        channel = grpc.secure_channel(args.api, creds, options=opts)
+    elif any((args.tls_ca, args.tls_cert, args.tls_key)):
+        p.error("all three TLS files are required")
+    else:
+        try:
+            loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            p.error("plaintext VR worker access is restricted to numeric loopback")
+        channel = grpc.insecure_channel(args.api, options=opts)
+    device = configure_device(args.device, args.threads)
+    try:
+        with channel:
+            connect(channel, device, args.scratch, args.audit_only)
+    except grpc.RpcError as exc:
+        logging.error("VR broker disconnected (%s)", exc.code().name)
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()

@@ -15,11 +15,44 @@ func (s State) HandBoundary() (b HandBoundary, ok bool) {
 	if !s.isFreshDecision() {
 		return b, false
 	}
+	return s.openingBoundary(), true
+}
+
+func (s State) openingBoundary() (b HandBoundary) {
 	b.Hand, b.Button, b.Clock = s.Hand, s.Button, s.HandStart
 	for i, p := range s.Players {
 		b.Stacks[i] = p.Stack + p.Paid
 	}
-	return b, true
+	return b
+}
+
+// FirstTournamentHand and FollowingTournamentHand expose every opening,
+// including forced hands which settle without a decision. Their returned
+// State can be played with NextInHand, then passed to FollowingTournamentHand.
+func FirstTournamentHand(r Rules, seed uint64) (HandBoundary, State) {
+	s := newAtHandStart(r, seed, startingStacks(r), 0, 0)
+	b := s.openingBoundary()
+	s.advanceHand((s.BB + 1) % Seats)
+	return b, s
+}
+
+// A zero boundary with no error means the tournament has a winner.
+func (s State) FollowingTournamentHand() (HandBoundary, State, error) {
+	if !s.Terminal() || s.Hand < 1 || s.Pot() != 0 {
+		return HandBoundary{}, s, fmt.Errorf("next hand requires a settled pot")
+	}
+	if s.Winner() != -1 {
+		return HandBoundary{}, s, nil
+	}
+	if s.Active() == 0 {
+		return HandBoundary{}, s, fmt.Errorf("settled hand has no live player")
+	}
+	if !s.beginFollowingHand() {
+		return HandBoundary{}, s, nil
+	}
+	b := s.openingBoundary()
+	s.advanceHand((s.BB + 1) % Seats)
+	return b, s, nil
 }
 
 func (b HandBoundary) Active() (n int) {
@@ -29,6 +62,11 @@ func (b HandBoundary) Active() (n int) {
 		}
 	}
 	return n
+}
+
+// Blinds returns the scheduled blinds at this validated public opening.
+func (b HandBoundary) Blinds(r Rules) [2]int {
+	return r.Levels[r.levelAt(b.Hand, b.Clock)]
 }
 
 func (b HandBoundary) Valid(r Rules, seat int) bool {

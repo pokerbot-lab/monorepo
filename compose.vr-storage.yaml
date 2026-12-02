@@ -1,0 +1,27 @@
+name: pokerlab-vr-storage
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pokerlab_vr
+      POSTGRES_USER: pokerlab_vr
+      POSTGRES_PASSWORD: "${VR_POSTGRES_PASSWORD:?set VR_POSTGRES_PASSWORD}"
+    ports:
+      - "127.0.0.1:15488:5432"
+    volumes:
+      - vr-postgres:/var/lib/postgresql/data
+    restart: unless-stopped
+  minio:
+    image: quay.io/minio/minio:latest
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: pokerlab-vr
+      MINIO_ROOT_PASSWORD: "${VR_MINIO_PASSWORD:?set VR_MINIO_PASSWORD}"
+    ports:
+      - "127.0.0.1:19088:9000"
+    volumes:
+      - vr-minio:/data
+    restart: unless-stopped
+volumes:
+  vr-postgres:
+  vr-minio:

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>VR‑DeepPDCFR+ · Spin &amp; Gold 3‑Max ×4</title>
+<style>
+body { max-width: 62rem; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem; border-bottom: 1px solid #80808070; padding-bottom: .75rem; }
+button { font: inherit; padding: .3rem .6rem; }
+button[aria-selected="true"] { font-weight: bold; border-color: #52a0e9; }
+table { border-collapse: collapse; width: 100%; }
+th,td { text-align: left; border-bottom: 1px solid #80808060; padding: .4rem; overflow-wrap: anywhere; }
+th { width: 15rem; }
+#notice { color: #d27540; }
+</style>
+</head>
+<body>
+<h1>VR‑DeepPDCFR+ · Spin &amp; Gold 3‑Max ×4</h1>
+<p id="subtitle">Подключение…</p>
+<p id="notice"></p>
+<nav role="tablist">
+  <button id="overview" role="tab">Итерации</button>
+  <button id="fits" role="tab">Обучение</button>
+  <button id="replay" role="tab">Реплей</button>
+  <button id="snapshots" role="tab">Снимки и оценка</button>
+</nav>
+<section role="tabpanel" id="panel" aria-live="polite"></section>
+<p><a href="/metrics">Prometheus</a> · <a href="http://127.0.0.1:3001/d/pokerlab-vr">Grafana</a></p>
+<script>
+const $ = id => document.getElementById(id);
+let status, reports = [];
+const tabs = ["overview", "fits", "replay", "snapshots"];
+const num = x => Number(x ?? 0).toLocaleString("ru-RU");
+const pct = x => (100 * x).toFixed(2) + "%";
+function table(rows) {
+  const t = document.createElement("table");
+  for (const [k,v] of rows) {
+    const r = t.insertRow(), h = document.createElement("th");
+    h.textContent = k; r.append(h); r.insertCell().textContent = v;
+  }
+  $("panel").append(t);
+}
+function render() {
+  const key = location.hash.slice(1);
+  const tab = tabs.includes(key) ? key : "overview";
+  for (const k of tabs) $(k).setAttribute("aria-selected", String(tab === k));
+  $("panel").setAttribute("aria-labelledby", tab);
+  if (!status) return;
+  $("panel").replaceChildren();
+  $("subtitle").textContent = status.run + " · " + num(status.committed) + " / " + num(status.total) + " подтверждено";
+  $("notice").textContent = status.failure || "";
+  const h = status.hand_rows;
+  if (tab === "overview") table([["Фаза", status.phase], ["Текущая итерация", num(status.iteration)],
+      ["Версия плана", num(status.config_version)],
+      ["Попытки раздач", num(h.episodes)], ["Вынужденные без решений", num(h.forced)], ["Отброшено по глубине", num(h.aborted)],
+      ["Замены редких стартов", num(h.backfill)]]);
+  if (tab === "fits") table(Object.entries(status.heads).map(([k,v]) =>
+      [k === "Pi" ? "Π" : k, num(v.step) + " / " + num(v.steps) +
+       (v.batch ? " · батч " + num(v.batch) : "") + (v.microbatch ? " · микробатч " + num(v.microbatch) : "") +
+       " · loss " + v.loss.toPrecision(5)]));
+  if (tab === "replay") table([["Решения", num(h.decisions)], ["Примеры R/r", num(h.advantage)],
+      ["Примеры Π", num(h.strategy)], ["Всего принял буфер Q", num(status.q_seen)],
+      ["Всего принял буфер Π", num(status.pi_seen)]]);
+  if (tab === "snapshots") {
+    const rows = Object.entries(status.archives).reverse().map(([n,sha]) => ["Π " + n, sha]);
+    for (const audit of reports) for (const f of audit.formats) {
+      rows.push(["Π " + audit.candidate.iteration + " · " + f.format,
+        pct(f.win_rate) + " (" + pct(f.block_ci95[0]) + " – " + pct(f.block_ci95[1]) + ") · "
+        + num(f.tournaments) + " турниров · против " + audit.reference.run
+        + (audit.reference.iteration ? " / " + audit.reference.iteration : "")]);
+    }
+    table(rows.length ? rows : [["Снимки", "Ещё нет опубликованных архивов"]]);
+  }
+}
+async function update() {
+  try {
+    const result = await fetch("/status");
+    if (!result.ok) throw new Error();
+    status = await result.json();
+    if (location.hash === "#snapshots") reports = await (await fetch("/evaluations")).json();
+    render();
+  } catch { $("notice").textContent = "Нет связи с VR admin"; }
+}
+for (const tab of tabs) $(tab).onclick = () => { location.hash = tab; };
+window.addEventListener("hashchange", () => { render(); update(); });
+update(); setInterval(update, 5000);
+</script>
+</body>
+</html>

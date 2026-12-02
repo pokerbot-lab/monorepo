@@ -86,6 +86,19 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) Own(ctx context.Context, id string) error {
+	return s.own(ctx, id, "pokerlab/run/"+id)
+}
+
+// OwnVRPolicy coordinates retries of one manual publication independently
+// of the training writer. Its caller may only write manual task receipts.
+func (s *Store) OwnVRPolicy(ctx context.Context, id string, iteration int) error {
+	if iteration < 1 {
+		return fmt.Errorf("invalid VR policy iteration")
+	}
+	return s.own(ctx, id, fmt.Sprintf("pokerlab/vr-policy/%s/%d", id, iteration))
+}
+
+func (s *Store) own(ctx context.Context, id, lock string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -94,15 +107,41 @@ func (s *Store) Own(ctx context.Context, id string) error {
 		return fmt.Errorf("ledger requires an unowned run ID")
 	}
 	var acquired bool
-	err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended('pokerlab/run/' || $1::text, 0))", id).Scan(&acquired)
+	err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))", lock).Scan(&acquired)
 	if err != nil {
 		return err
 	}
 	if !acquired {
-		return fmt.Errorf("run %s is already owned by another API", id)
+		return fmt.Errorf("ledger scope for %s is already owned by another API", id)
 	}
 	s.runID = id
 	return nil
+}
+
+func (s *Store) NotifyVRPolicy(ctx context.Context, key string) error {
+	return s.exec(ctx, `SELECT pg_notify('pokerlab_vr_archive', $1::text)
+		WHERE EXISTS (SELECT 1 FROM pokerlab_tasks WHERE run_id=$1 AND task_key=$2 AND state='complete')`, s.runID, key)
+}
+
+// LockVRReplay serializes copying policy replay for a release with deletion
+// of retired replay. It is never held while waiting for a worker or fitting.
+func (s *Store) LockVRReplay(ctx context.Context) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runID == "" {
+		return nil, fmt.Errorf("replay lock requires an owned run")
+	}
+	key := "pokerlab/vr-replay/" + s.runID
+	if _, err := s.conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text,0))", key); err != nil {
+		return nil, err
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+		defer cancel()
+		_, _ = s.conn.Exec(ctx, "SELECT pg_advisory_unlock(hashtextextended($1::text,0))", key)
+	}, nil
 }
 
 func (s *Store) Create(ctx context.Context, run Run) error {
@@ -368,8 +407,36 @@ func (s *Store) Publish(ctx context.Context, iteration int, result []byte) error
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO pokerlab_generations (run_id, iteration, result)
 			VALUES ($1, $2, $3::jsonb)`, s.runID, iteration, result)
+		if err == nil && len(s.runID) > 3 && s.runID[:3] == "vr-" {
+			// A notification is delivered only after this transaction commits.
+			_, err = tx.Exec(ctx, `SELECT pg_notify('pokerlab_vr_archive', $1::text)
+				WHERE $2::jsonb->'policy' IS NOT NULL`, s.runID, result)
+		}
 		return err
 	})
+}
+
+// VRIterationPlan atomically freezes a new descriptor at the committed
+// boundary. A restart always receives the original pending descriptor.
+func (s *Store) VRIterationPlan(ctx context.Context, iteration int, makePlan func() ([]byte, error)) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var raw []byte
+	err := s.conn.QueryRow(ctx, `SELECT plan FROM pokerlab_vr_iteration_plans WHERE run_id=$1 AND iteration=$2`,
+		s.runID, iteration).Scan(&raw)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return raw, err
+	}
+	raw, err = makePlan()
+	if err != nil {
+		return nil, err
+	}
+	err = s.conn.QueryRow(ctx, `INSERT INTO pokerlab_vr_iteration_plans (run_id, iteration, plan)
+		SELECT id, $2::int, $3::jsonb FROM pokerlab_runs
+		WHERE id=$1 AND state='running' AND iteration=$2::int-1 RETURNING plan`, s.runID, iteration, raw).Scan(&raw)
+	return raw, err
 }
 
 func (s *Store) exec(ctx context.Context, sql string, args ...any) error {
