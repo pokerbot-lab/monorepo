@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"pokerlab/internal/wire"
+	"pokerlab/internal/vrwire"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -25,10 +25,7 @@ type Files struct {
 	CA, Cert, Key string
 }
 
-const (
-	neuralRole   = "urn:pokerlab:worker:neural"
-	traverseRole = "urn:pokerlab:worker:traverser"
-)
+const neuralRole = "urn:pokerlab:worker:neural"
 
 func (f Files) Enabled() bool { return f != (Files{}) }
 
@@ -111,13 +108,7 @@ func (f Files) ClientCredentials(addr string) (credentials.TransportCredentials,
 }
 
 func authorizeStream(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handle grpc.StreamHandler) error {
-	var role string
-	switch info.FullMethod {
-	case wire.Neural_Connect_FullMethodName:
-		role = neuralRole
-	case wire.Traverser_Connect_FullMethodName:
-		role = traverseRole
-	default:
+	if info.FullMethod != vrwire.Worker_Connect_FullMethodName {
 		return status.Error(codes.PermissionDenied, "worker RPC is not authorized")
 	}
 	p, ok := peer.FromContext(stream.Context())
@@ -133,7 +124,7 @@ func authorizeStream(srv any, stream grpc.ServerStream, info *grpc.StreamServerI
 	// with one exact role URI and an explicit clientAuth usage can enter.
 	for _, usage := range leaf.ExtKeyUsage {
 		if usage == x509.ExtKeyUsageClientAuth && !leaf.IsCA &&
-			len(leaf.URIs) == 1 && leaf.URIs[0].String() == role {
+			len(leaf.URIs) == 1 && leaf.URIs[0].String() == neuralRole {
 			return handle(srv, stream)
 		}
 	}

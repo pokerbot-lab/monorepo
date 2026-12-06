@@ -10,7 +10,7 @@ import (
 
 func rules(t *testing.T) Rules {
 	t.Helper()
-	r, err := LoadRules("../../config/spin3x4.json")
+	r, err := LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
 	}

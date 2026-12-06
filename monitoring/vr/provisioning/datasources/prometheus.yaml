@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: PokerLab VR
+    uid: pokerlab-vr-prom
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:19091
+    isDefault: true
+    editable: false

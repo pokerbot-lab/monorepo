@@ -37,3 +37,10 @@ CREATE TABLE IF NOT EXISTS pokerlab_generations (
     result jsonb NOT NULL,
     PRIMARY KEY (run_id, iteration)
 );
+
+CREATE TABLE IF NOT EXISTS pokerlab_vr_iteration_plans (
+    run_id text NOT NULL REFERENCES pokerlab_runs(id),
+    iteration integer NOT NULL CHECK (iteration > 0),
+    plan jsonb NOT NULL,
+    PRIMARY KEY (run_id, iteration)
+);

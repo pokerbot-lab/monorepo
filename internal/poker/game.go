@@ -51,20 +51,33 @@ type State struct {
 }
 
 func New(r Rules, seed uint64) State {
-	var stacks [Seats]int
-	for i := range stacks {
+	return newAt(r, seed, startingStacks(r), 0)
+}
+
+func startingStacks(r Rules) (stacks [Seats]int) {
+	for i := range r.PlayersAtStart() {
 		stacks[i] = r.StartingStack
 	}
-	return newAt(r, seed, stacks, 0)
+	return stacks
 }
 
 // NewHeadsUp initializes a separate HU benchmark, not a tournament reset.
 func NewHeadsUp(r Rules, seed uint64, stack int, level int) State {
-	return newAt(r, seed, [Seats]int{stack, r.StartingStack*Seats - stack, 0}, level*r.LevelSeconds)
+	return newAtHand(r, seed, [Seats]int{stack, r.TotalChips() - stack, 0}, level*r.LevelSeconds, level*r.LevelHands)
 }
 
 func newAt(r Rules, seed uint64, stacks [Seats]int, clock int) State {
-	s := State{seed: seed, rules: r, Actor: -1, Clock: clock}
+	return newAtHand(r, seed, stacks, clock, 0)
+}
+
+func newAtHand(r Rules, seed uint64, stacks [Seats]int, clock, played int) State {
+	s := newAtHandStart(r, seed, stacks, clock, played)
+	s.advance((s.BB + 1) % Seats)
+	return s
+}
+
+func newAtHandStart(r Rules, seed uint64, stacks [Seats]int, clock, played int) State {
+	s := State{seed: seed, rules: r, Actor: -1, Clock: clock, Hand: played}
 	for i, n := range stacks {
 		s.Players[i].Stack = n
 		if n == 0 {
@@ -72,7 +85,6 @@ func newAt(r Rules, seed uint64, stacks [Seats]int, clock int) State {
 		}
 	}
 	s.beginHand(int(Seed(seed, 2) % Seats))
-	s.advance((s.BB + 1) % Seats)
 	return s
 }
 
@@ -242,7 +254,7 @@ func (s *State) beginHand(button int) {
 	s.Hand++
 	s.Street, s.history = 0, nil
 	s.HandStart = s.Clock
-	s.Level = min(s.Clock/s.rules.LevelSeconds, len(s.rules.Levels)-1)
+	s.Level = s.rules.levelAt(s.Hand, s.Clock)
 	s.Button = s.nextLive(button)
 	if s.Active() == 2 {
 		s.SB = s.Button

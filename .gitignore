@@ -8,3 +8,9 @@ __pycache__/
 /.env
 /.env.*
 !/.env.example
+/pokerlab-vr
+/scratch*/
+/reports*/
+/playground-vr/
+/coordinator.env
+/storage.env

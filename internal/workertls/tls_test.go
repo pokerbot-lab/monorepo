@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/wire"
+	"pokerlab/internal/vrwire"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -53,18 +53,10 @@ func TestAddress(t *testing.T) {
 }
 
 type handlers struct {
-	wire.UnimplementedNeuralServer
+	vrwire.UnimplementedWorkerServer
 }
 
-func (handlers) Connect(s wire.Neural_ConnectServer) error { return s.Send(&wire.Request{Id: 1}) }
-
-type traversalHandler struct {
-	wire.UnimplementedTraverserServer
-}
-
-func (traversalHandler) Connect(s wire.Traverser_ConnectServer) error {
-	return s.Send(&wire.TraverseCommand{})
-}
+func (handlers) Connect(s vrwire.Worker_ConnectServer) error { return s.Send(&vrwire.Request{Id: 1}) }
 
 func TestMTLSRoleAndEndpointVerification(t *testing.T) {
 	var serial int64
@@ -134,8 +126,7 @@ func TestMTLSRoleAndEndpointVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer(security...)
-	wire.RegisterNeuralServer(srv, handlers{})
-	wire.RegisterTraverserServer(srv, traversalHandler{})
+	vrwire.RegisterWorkerServer(srv, handlers{})
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Stop(); ln.Close() })
 	addr := ln.Addr().String()
@@ -150,9 +141,9 @@ func TestMTLSRoleAndEndpointVerification(t *testing.T) {
 		return c
 	}
 	neural := creds(neuralFiles)
-	traverser := creds(files(cert(ca, caKey, clientAuth, traverseRole)))
+	traverser := creds(files(cert(ca, caKey, clientAuth, "urn:pokerlab:worker:traverser")))
 	noRole := creds(files(cert(ca, caKey, clientAuth)))
-	bothRoles := creds(files(cert(ca, caKey, clientAuth, neuralRole, traverseRole)))
+	bothRoles := creds(files(cert(ca, caKey, clientAuth, neuralRole, "urn:pokerlab:worker:traverser")))
 	noUsage := creds(files(cert(ca, caKey, nil, neuralRole)))
 	foreign := creds(files(cert(otherCA, otherKey, clientAuth, neuralRole)))
 	pair, roots, err := neuralFiles.load()
@@ -162,25 +153,22 @@ func TestMTLSRoleAndEndpointVerification(t *testing.T) {
 	untrusted := x509.NewCertPool()
 	untrusted.AddCert(otherCA)
 	for _, test := range []struct {
-		name      string
-		creds     credentials.TransportCredentials
-		traverser bool
-		want      codes.Code
+		name  string
+		creds credentials.TransportCredentials
+		want  codes.Code
 	}{
-		{"neural accepted", neural, false, codes.OK},
-		{"traverser accepted", traverser, true, codes.OK},
-		{"traverser cannot impersonate neural", traverser, false, codes.PermissionDenied},
-		{"neural cannot impersonate traverser", neural, true, codes.PermissionDenied},
-		{"common name alone is not a role", noRole, false, codes.PermissionDenied},
-		{"ambiguous role rejected", bothRoles, false, codes.PermissionDenied},
-		{"clientAuth usage required", noUsage, false, codes.PermissionDenied},
-		{"foreign client issuer", foreign, false, codes.Unavailable},
-		{"plaintext is rejected", insecure.NewCredentials(), false, codes.Unavailable},
-		{"client certificate required", credentials.NewTLS(&tls.Config{RootCAs: roots}), false, codes.Unavailable},
+		{"neural accepted", neural, codes.OK},
+		{"traverser cannot impersonate neural", traverser, codes.PermissionDenied},
+		{"common name alone is not a role", noRole, codes.PermissionDenied},
+		{"ambiguous role rejected", bothRoles, codes.PermissionDenied},
+		{"clientAuth usage required", noUsage, codes.PermissionDenied},
+		{"foreign client issuer", foreign, codes.Unavailable},
+		{"plaintext is rejected", insecure.NewCredentials(), codes.Unavailable},
+		{"client certificate required", credentials.NewTLS(&tls.Config{RootCAs: roots}), codes.Unavailable},
 		{"wrong server name", credentials.NewTLS(&tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair},
-			ServerName: "wrong.example"}), false, codes.Unavailable},
+			ServerName: "wrong.example"}), codes.Unavailable},
 		{"untrusted API issuer", credentials.NewTLS(&tls.Config{RootCAs: untrusted, Certificates: []tls.Certificate{pair}}),
-			false, codes.Unavailable},
+			codes.Unavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(test.creds), grpc.WithNoProxy())
@@ -190,18 +178,9 @@ func TestMTLSRoleAndEndpointVerification(t *testing.T) {
 			defer conn.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			if test.traverser {
-				var s wire.Traverser_ConnectClient
-				s, err = wire.NewTraverserClient(conn).Connect(ctx)
-				if err == nil {
-					_, err = s.Recv()
-				}
-			} else {
-				var s wire.Neural_ConnectClient
-				s, err = wire.NewNeuralClient(conn).Connect(ctx)
-				if err == nil {
-					_, err = s.Recv()
-				}
+			s, err := vrwire.NewWorkerClient(conn).Connect(ctx)
+			if err == nil {
+				_, err = s.Recv()
 			}
 			if got := status.Code(err); got != test.want {
 				t.Fatalf("got %s; want %s: %v", got, test.want, err)

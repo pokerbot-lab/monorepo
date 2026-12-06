@@ -1,82 +1,42 @@
-# PokerLab
+# VR-Deep PDCFR+ · Spin & Gold 3-Max ×4
 
-Офлайн-тренажёр для **Spin & Gold 3‑Max ×4**. Не подключается к покерному клиенту и не играет на деньги.
+Офлайн-тренер для трёхместного покера. Лига обучает три независимые стратегии (`A1`, `A2`, `A3`) и один общий критик `Q`. Игровой снимок агента — пара сетей `R/r` из одной **подтверждённой** итерации. Для игры не нужны ни `Q`, ни разведка, ни усреднённая сеть `Π`.
 
-Единственный режим `pokerlab run` — **Chip EV (A)**: пять постоянных линий, в каждой две сети (`Advantage`, `Policy`). Траверс останавливается после расчёта целевой раздачи; оценка героя — его стек / 1500. Каждая `Policy` дистиллирует только свою свежую `Advantage`. Арена не влияет на обучение. См. [протокол](SUMMARY.md) и [следующие задачи](ROADMAP.md).
+**Действующий прогон:** `vr-spin3x4-league-v17-20261204`, seed `20261201`. Номер прогона остаётся **v17**; **18** — ревизия плана с обновлённым обучением `r`, а не новый прогон. Базовый снимок — `vr-spin3x4-fresh-v14-20261203` I122. После локальной итерации `I` получается политика `σ(122 + I + 1)`.
 
-## Запуск
+| Компонент | Назначение |
+|---|---|
+| `cmd/pokerlab-vr`, `internal/vrrun` | Go-координатор, восстановление, экспорт и независимая арена |
+| `internal/poker`, `internal/vr`, [`config/spin3x4-vr.json`](config/spin3x4-vr.json) | Правила с точными часами блайндов, турниры, сбор траекторий и цели |
+| `neural_agent/vr` | PyTorch-воркер: инференс, обучение и CPU-проверка |
+| [`compose.vr-storage.yaml`](compose.vr-storage.yaml) | PostgreSQL: журнал итераций и планов; MinIO: веса, AdamW, шарды и replay |
+| [`compose.vr-monitoring.yaml`](compose.vr-monitoring.yaml) | Prometheus и Grafana текущей лиги |
 
-Нужны Go 1.25+, Python 3.13, PyTorch, PostgreSQL и MinIO. Локальный пример с CPU-воркером:
+### Сборка и проверка
 
-```sh
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python 'torch==2.15.0' --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv/bin/python -r requirements.txt
-go build -o bin/pokerlab ./cmd/pokerlab
+Из корня репозитория, Go 1.25+ и Python с совместимым PyTorch:
 
-docker compose -f compose.postgres.yaml -f compose.minio.yaml up -d --wait
-export POKERLAB_POSTGRES_DSN='postgres://pokerlab:pokerlab-local@127.0.0.1:55432/pokerlab?sslmode=disable'
-export POKERLAB_S3_ENDPOINT=http://127.0.0.1:59000
-export POKERLAB_S3_ACCESS_KEY=pokerlab
-export POKERLAB_S3_SECRET_KEY=pokerlab-minio-local
-
-bin/pokerlab run --device cpu --iterations 1 --roots 64 --strategy-roots 96 \
-  --width 32 --blocks 1 --steps 8 --optimizer-checkpoint-every 4 --monitor-sample-roots 0
+```bash
+mkdir -p bin
+go build -o bin/pokerlab-vr ./cmd/pokerlab-vr
+python3 -m venv .venv
+# Для CPU; для CUDA установите соответствующую сборку PyTorch.
+.venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install -r requirements.txt
+go test ./...
+CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s neural_agent -t .
 ```
 
-Для полного прогона используйте `bin/pokerlab run --device cuda --python .venv-cuda/bin/python --seed <новый-seed>`. Не задавайте `--steps`, если нужен штатный график 6144/12288. `bin/pokerlab run -h` перечисляет настройки бюджета, наблюдения и транспорта.
+`bin/pokerlab-vr recipe` печатает исходный профиль v17 без подключения к хранилищу. Применённый план конкретной итерации хранится в PostgreSQL. Для точного продолжения используйте то же окружение, что при создании чекпойнта. На действующем узле это Python 3.13 и `torch 2.15.0+cu132`; инструкция установки CPU выше — для локальной проверки, а не замены этого окружения.
 
-По умолчанию `run` запускает отдельный Go-траверсер и Python-воркер. Можно использовать `--traverser inline` для проверки или `--traverser attach` с отдельной командой `pokerlab traverser`. Незащищённый gRPC доступен только на loopback; внешним воркерам нужен mTLS. Воркеры получают подписанные ссылки, без учётных данных хранилища.
+### Текущий статус
 
-PostgreSQL хранит план, закоммиченные поколения и SHA-квитанции; MinIO — payload. `pokerlab run --resume run-…` восстанавливает закреплённый рецепт и AdamW внутри прерванного фита. Старые прогоны не мигрируют при `--resume`.
-
-### Продолжение A/G8
-
-```sh
-bin/pokerlab run --continue-chip-run run-2746769504 --continue-chip-generation 8 \
-  --device cuda --python .venv-cuda/bin/python --dataset-mib 4096 --prepare-only
-# Из вывода --prepare-only возьмите новый run ID. Когда GPU свободен:
-bin/pokerlab run --resume "$NEW_RUN_ID" --api-restarts 8
+```bash
+curl -fsS http://127.0.0.1:8806/status | python3 -c \
+  'import json,sys; s=json.load(sys.stdin); print(s["run"], "committed:", s["committed"], "iteration:", s["iteration"], s["phase"])'
 ```
 
-По умолчанию продолжение обучает одно поколение (здесь G9); `--iterations` задаёт абсолютное последнее поколение. Подготовка копирует только SHA-проверенные веса пяти пар и свежие regret-шарды источника. `--prepare-only` не запускает воркера. Старые optimizer snapshots, Strategy-данные и учителя не импортируются. G9 получает новые seed по своему абсолютному номеру, сохраняет двухпоколенное окно regret (`G8 + G9`) и использует полное число шагов на голову.
+[Тренер](http://127.0.0.1:8806/) · [Арена](http://127.0.0.1:8804/) · [Grafana](http://127.0.0.1:3001/). Это локальные адреса узла обучения. `committed` — номер готового снимка для экспорта. `iteration` во время сбора или фита ещё не является игровым снимком.
 
-## Оценка
-
-Для независимой арены сохраните заранее известный manifest соперника и его SHA:
-
-```sh
-bin/pokerlab run --device cuda --python .venv-cuda/bin/python --seed 3518492812 \
-  --matched-arena-rival-manifest /path/to/manifest.json \
-  --matched-arena-rival-sha256 "$RIVAL_SHA256" --matched-arena-rival-iteration 2
-```
-
-Арена сохраняет победителей каждой ротации на 1024 seed-блоках G2/G4/G8. 3‑Max — основной результат, HU отдельно. Доля побед внутри одновременно обучающейся когорты не измеряет общий прогресс.
-
-Аудит реальных весов A/G8 на 14 известных риверах:
-
-```sh
-bin/pokerlab audit-decisions --run run-2746769504 --generation 8 > decisions.json
-python -m scripts.decision_audit_report decisions.json > decisions.md
-```
-
-Для A/G9 используйте `--run "$NEW_RUN_ID" --generation 9 --baseline-run run-2746769504 --baseline-generation 8`. Парная внешняя оценка между поколениями: `audit-cohort-holdout --candidate "$NEW_RUN_ID" --iteration 9 --control run-2746769504 --control-iteration 8` с отдельным `--seed` и закреплённым независимым соперником (`-h`).
-
-Аудит читает фиксированные контрольные точки и выводит вероятности действий, цену ошибки и массу на уверенно худших действиях. Эталон использует одинаковые скрытые миры для всех действий и заданный сценарий доигрывания check/call; это диагностика, не GTO.
-
-Панель: [127.0.0.1:8787](http://127.0.0.1:8787/), `/api/v1/live`, `/api/v1/stream`, `/metrics`. Наблюдение архивного прогона: `pokerlab monitor --manifest /path/to/manifest.json`. Prometheus и Grafana запускаются через `compose.monitoring.yaml`. Это мониторинг, не источник решений обучения.
-
-## Проверки
-
-```sh
-go test -race ./...
-go vet ./...
-.venv/bin/python -m unittest discover -s . -p 'test_*.py'
-.venv/bin/python -m scripts.matched_hand_smoke --binary bin/pokerlab \
-  --device cpu --python .venv/bin/python --width 32 --blocks 1 --steps 8 \
-  --roots 64 --strategy-roots 96
-```
-
-Канарейка создаёт отдельный прогон на четыре поколения. Проверяет восстановление AdamW в G2, окно regret replay и единственного учителя, 30 живых весов G2–G4, сохранённые SHA и отсутствие третьей головы.
-
-Прежняя реализация и история экспериментов сохранены в коммите `52ca4f3`. Архивы прогонов в PostgreSQL, MinIO и локальных `runs/` не входят в Git.
+* **[Эксплуатация](docs/operations.md)** — подготовка хранилища, новый запуск от v14, возобновление существующей v17 и проверка рестарта в изоляции.
+* **[Рецепт и оценка](docs/vr-selfplay.md)** — что именно обучается, экспорт A1/A2, турнирная арена и независимая проверка `R/r`.

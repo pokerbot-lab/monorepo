@@ -7,7 +7,7 @@ import (
 )
 
 func TestExpiredBlindClockDistinguishesLegalTournamentContinuations(t *testing.T) {
-	r, err := LoadRules("../../config/spin3x4.json")
+	r, err := LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
 	}

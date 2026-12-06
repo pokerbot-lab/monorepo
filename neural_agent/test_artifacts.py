@@ -10,13 +10,14 @@ from unittest.mock import patch
 from . import artifacts
 from .artifacts import ArtifactCache, upload
 from .cancellation import JobCancelled
-from .proto.lab_pb2 import ArtifactLink
+from .vr.vr_pb2 import Link
 
 
 class TestArtifacts(unittest.TestCase):
     def setUp(self):
         self.requests = []
         self.uploaded = None
+        self.puts = []
         parent = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -38,7 +39,13 @@ class TestArtifacts(unittest.TestCase):
 
             def do_PUT(self):
                 parent.uploaded = self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(200)
+                parent.puts.append((self.path, parent.uploaded))
+                if self.path == "/transient" and len(parent.puts) == 1:
+                    self.send_response(503)
+                elif self.path == "/full":
+                    self.send_response(507)
+                else:
+                    self.send_response(200)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -50,8 +57,8 @@ class TestArtifacts(unittest.TestCase):
         self.base = f"http://127.0.0.1:{server.server_port}"
 
     def link(self, body, path=None):
-        return ArtifactLink(url=self.base + "/" + (path or body.decode()),
-                            size=len(body), sha256=hashlib.sha256(body).hexdigest())
+        return Link(url=self.base + "/" + (path or body.decode()),
+                    size=len(body), sha256=hashlib.sha256(body).hexdigest())
 
     def test_cache_fills_only_with_verified_bytes_and_evicts(self):
         with TemporaryDirectory() as d:
@@ -101,6 +108,17 @@ class TestArtifacts(unittest.TestCase):
             self.assertEqual(cache.used, 0)
             with cache.fetch(link) as p:
                 self.assertEqual(p.read_bytes(), b"abcd")
+
+    def test_transient_upload_retries_from_byte_zero(self):
+        with TemporaryDirectory() as d:
+            p = Path(d, "artifact")
+            p.write_bytes(b"entire sealed artifact")
+            with patch.object(artifacts.time, "sleep"):
+                upload(p, self.base + "/transient", attempts=3)
+            self.assertEqual(self.puts, [("/transient", p.read_bytes())] * 2)
+            with self.assertRaisesRegex(artifacts.ArtifactTransferError, "HTTP 507"):
+                upload(p, self.base + "/full", attempts=3)
+            self.assertEqual(self.puts[2:], [("/full", p.read_bytes())])
 
 
 if __name__ == "__main__":
