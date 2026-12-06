@@ -93,11 +93,13 @@ type CriticSample struct {
 }
 
 type Episode struct {
-	Advantage []AdvantageSample
-	Strategy  []StrategySample
-	Critic    []CriticSample
-	Payoff    [poker.Seats]float64
-	Aborted   bool // Set only by collection, with no training rows or payoff.
+	ExactTerminal  int
+	ExactOpenShove int
+	Advantage      []AdvantageSample
+	Strategy       []StrategySample
+	Critic         []CriticSample
+	Payoff         [poker.Seats]float64
+	Aborted        bool // Set only by collection, with no training rows or payoff.
 }
 
 type step struct {
@@ -106,6 +108,7 @@ type step struct {
 	critic        poker.BaselineView
 	q             Values
 	sigma, xi     Distribution
+	exact         *Values
 }
 
 // SampleEpisode explores one trajectory with epsilon mixing only when the
@@ -113,11 +116,11 @@ type step struct {
 func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
 	epsilon float64, policy Policy, baseline Baseline,
 ) (Episode, error) {
-	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0)
+	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0, false, false)
 }
 
 func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
-	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64,
+	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64, exactTerminal, exactOpenShove bool,
 ) (Episode, error) {
 	if iteration < 1 || maxDecisions < 1 || !finite(epsilon) || epsilon <= 0 || epsilon > 1 ||
 		!finite(importanceCap) || (importanceCap != 0 && importanceCap < 1) ||
@@ -175,6 +178,19 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 			}
 		}
 		s.action = sample(s.xi, rng.Float64())
+		if exactTerminal && s.actor == start.Traverser && start.Boundary.Active() == 2 && state.Street == 3 && legal == 3 && state.ToCall() > 0 {
+			s.exact, err = exactRiverValues(state, start, rules.TotalChips(), grid)
+			if err != nil {
+				return Episode{}, err
+			}
+		}
+		if exactOpenShove && s.actor == start.Traverser && legal == 3 && start.Boundary.Active() == 2 {
+			if delta, ok := state.OpenShoveDelta(); ok {
+				// Relative to folding: subtracting a common payoff has no
+				// effect on the centered target. Never replace the TD backup.
+				s.exact = &Values{0, delta / float64(rules.TotalChips())}
+			}
+		}
 		state, err = state.NextInHand(grid[s.action])
 		if err != nil {
 			return Episode{}, err
@@ -201,7 +217,15 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 			// Cap the sampled correction only in the supervised label shared
 			// by R/r. The original state value still backs up to the parent.
 			labelMean := mean
-			if importanceCap > 0 && s.xi[s.action] < 1/importanceCap {
+			if s.exact != nil {
+				q = *s.exact
+				labelMean = q[0]*s.sigma[0] + q[1]*s.sigma[1]
+				if s.observation.Globals[0] == 0 {
+					out.ExactOpenShove++
+				} else {
+					out.ExactTerminal++
+				}
+			} else if importanceCap > 0 && s.xi[s.action] < 1/importanceCap {
 				q, labelMean, err = correctedValues(s.q, s.sigma, s.xi, mask, s.action, child, importanceCap)
 				if err != nil {
 					return Episode{}, err
@@ -239,6 +263,25 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 		return Episode{}, err
 	}
 	return out, nil
+}
+
+func exactRiverValues(state poker.State, start Start, total int, grid [poker.ActionCount]poker.Action) (*Values, error) {
+	var values Values
+	for a := range 2 {
+		leaf, err := state.NextInHand(grid[a])
+		if err != nil {
+			return nil, err
+		}
+		if !leaf.Terminal() {
+			return nil, nil
+		}
+		v, err := handPayoff(leaf, start.Boundary, total)
+		if err != nil {
+			return nil, err
+		}
+		values[a] = v[start.Traverser]
+	}
+	return &values, nil
 }
 
 func handPayoff(leaf poker.State, b poker.HandBoundary, total int) (out [poker.Seats]float64, err error) {

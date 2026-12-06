@@ -132,13 +132,13 @@ func readSealedLearner(ctx context.Context, dsn, bucket, run string, iteration, 
 		if err := validateLearnerAuditFit(g, role, agent); err != nil {
 			return nil, err
 		}
-		a, spec := g.Weights[learnerHead(agent, role)], budget(g.Config.Recipe, role)
+		a := g.Weights[learnerHead(agent, role)]
 		file, err := objects.VerifiedDownload(ctx, a)
 		if err != nil {
 			return nil, err
 		}
 		pair.job.AdvantageHeads = append(pair.job.AdvantageHeads, &vrwire.Weights{
-			Role: role, Iteration: int32(g.Iteration), Shape: head(spec), File: vrlink(file),
+			Role: role, Iteration: int32(g.Iteration), Shape: g.Config.learnerShape(role), File: vrlink(file),
 		})
 	}
 	return pair, nil
@@ -154,10 +154,11 @@ func checkAuditEpochs(g *Generation, agent int) error {
 	cumulative, instant := g.Fits[learnerHead(agent, "R")], g.Fits[learnerHead(agent, "r")]
 	a, b := cumulative.GetAdvantageEpochSha256(), instant.GetAdvantageEpochSha256()
 	e := g.Config.AdvantageEpochs
-	if len(a) != e.R || len(b) != e.Instant || len(a) < len(b) {
+	if len(a) != e.R || len(b) != e.Instant {
 		return fmt.Errorf("missing learner epochs")
 	}
-	if !slices.Equal(a[:len(b)], b) {
+	shared := min(len(a), len(b))
+	if !slices.Equal(a[:shared], b[:shared]) {
 		return fmt.Errorf("mismatched learner epochs")
 	}
 	if len(cumulative.GetAdvantageEpochPrefixSha256()) != 0 || len(instant.GetAdvantageEpochPrefixSha256()) != 0 {

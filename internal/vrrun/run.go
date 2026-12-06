@@ -55,6 +55,9 @@ type Runtime struct {
 	Scratch                 string
 	Monitor                 *Monitor
 	LeagueInstantFrom       int
+	LeagueCumulativeFrom    int
+	LeagueFeatureFrom       int
+	LeagueOpenShoveFrom     int
 	Parent                  string
 	ParentIteration         int
 }
@@ -73,6 +76,7 @@ type Generation struct {
 	Fits          map[string]*vrwire.Result  `json:"fits"`
 	Policy        *ledger.Artifact           `json:"policy,omitempty"`
 	PiReplay      *piReplay                  `json:"pi_replay,omitempty"`
+	Migrated      map[string]ledger.Artifact `json:"migrated,omitempty"`
 }
 
 var runIDPattern = regexp.MustCompile(`^vr-[a-zA-Z0-9][a-zA-Z0-9_.-]{0,87}$`)
@@ -97,12 +101,15 @@ func head(b vr.HeadBudget) *vrwire.Head {
 		MinParameters: int32(b.MinParameters), MaxParameters: int32(b.MaxParameters)}
 }
 
-// A sealed v17 descriptor may change only at the explicit instant-head boundary.
+// Only an exact, sequential league revision can cross a frozen boundary.
 func (p Plan) validate(previous Plan) error {
 	if p == previous {
 		return nil
 	}
-	if previous.Version == leagueClippedVersion && p == previous.withRetunedInstant() {
+	if previous.Version == leagueClippedVersion && p == previous.withRetunedInstant() ||
+		previous.Version == leagueInstantVersion && p == previous.withRetunedCumulative() ||
+		previous.Version == leagueCumulativeVersion && p == previous.withHandFeatures() ||
+		previous.Version == leagueFeatureVersion && p == previous.withOpenShove() {
 		return p.validateAdvantageEpochs()
 	}
 	return fmt.Errorf("unsupported change to the frozen VR plan")
@@ -123,6 +130,15 @@ func descriptor(rules poker.Rules, plan Plan) (string, error) {
 // Run starts or resumes an explicitly named independent training run.
 // Dependency receipts always come from this run's committed checkpoints.
 func Run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, rules poker.Rules, seed uint64, rt Runtime) error {
+	if rt.LeagueOpenShoveFrom != 0 && (!resume || rt.LeagueOpenShoveFrom < 2 || rt.LeagueOpenShoveFrom <= rt.LeagueFeatureFrom) {
+		return fmt.Errorf("--league-open-shove-from requires --resume and an unfrozen revision-20 boundary")
+	}
+	if rt.LeagueFeatureFrom != 0 && (!resume || rt.LeagueFeatureFrom < 2 || rt.LeagueFeatureFrom <= rt.LeagueCumulativeFrom) {
+		return fmt.Errorf("--league-features-from requires --resume and an unfrozen revision-19 boundary")
+	}
+	if rt.LeagueCumulativeFrom != 0 && (!resume || rt.LeagueCumulativeFrom < 2 || rt.LeagueCumulativeFrom <= rt.LeagueInstantFrom) {
+		return fmt.Errorf("--league-cumulative-from requires --resume and an unfrozen boundary after the r revision")
+	}
 	if rt.LeagueInstantFrom != 0 && (!resume || rt.LeagueInstantFrom < 2) {
 		return fmt.Errorf("--league-r-retune-from requires --resume and a boundary >= 2")
 	}
@@ -267,7 +283,16 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if err := json.Unmarshal(rawPlan, &persisted); err != nil {
 			return err
 		}
-		if rt.LeagueInstantFrom > 0 && (t >= rt.LeagueInstantFrom) != (persisted.Version == leagueInstantVersion) {
+		if rt.LeagueOpenShoveFrom > 0 && (t >= rt.LeagueOpenShoveFrom) != (persisted.Version == leagueOpenShoveVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the open-shove boundary I%d", t, rt.LeagueOpenShoveFrom)
+		}
+		if rt.LeagueFeatureFrom > 0 && (t >= rt.LeagueFeatureFrom) != (persisted.Version >= leagueFeatureVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the feature boundary I%d", t, rt.LeagueFeatureFrom)
+		}
+		if rt.LeagueCumulativeFrom > 0 && (t >= rt.LeagueCumulativeFrom) != (persisted.Version >= leagueCumulativeVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the cumulative revision boundary I%d", t, rt.LeagueCumulativeFrom)
+		}
+		if rt.LeagueInstantFrom > 0 && (t >= rt.LeagueInstantFrom) != (persisted.Version >= leagueInstantVersion) {
 			return fmt.Errorf("frozen plan at I%d does not match the r-fit revision boundary I%d", t, rt.LeagueInstantFrom)
 		}
 		if persisted != current {
@@ -275,7 +300,13 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 				return err
 			}
 			current = persisted
-			if current.Version == leagueInstantVersion {
+			if current.Version == leagueOpenShoveVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d exact_open_shove", id, t, current.Version)
+			} else if current.Version == leagueFeatureVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d hand_features_v1 exact_terminal fresh_pi_epoch", id, t, current.Version)
+			} else if current.Version == leagueCumulativeVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d cumulative_epochs=%d cumulative_lr=%g", id, t, current.Version, current.AdvantageEpochs.R, current.Optimizer.rate("R"))
+			} else if current.Version == leagueInstantVersion {
 				log.Printf("vr %s iteration=%d config_revision=%d r_epochs=%d r_weight_decay=%g",
 					id, t, current.Version, current.AdvantageEpochs.Instant, current.Optimizer.InstantDecay)
 			} else if current.League.AttemptsPerLearner > 0 {
@@ -322,7 +353,7 @@ func pin(t, final int) bool { return t == 1 || t == 10 || t == 50 || t%100 == 0 
 // of buffers/weights protect in-flight retries and read-only evaluations.
 func (s store) retain(ctx context.Context, generations []Generation, final int) error {
 	last := len(generations) - 1
-	if last >= 2 {
+	if last >= 2 && len(generations[last-1].Migrated) == 0 {
 		old := generations[last-2]
 		if err := s.objects.RemoveArtifact(ctx, old.Schedule.Name); err != nil {
 			return err
@@ -333,7 +364,7 @@ func (s store) retain(ctx context.Context, generations []Generation, final int) 
 			}
 		}
 	}
-	if last >= 3 {
+	if last >= 3 && len(generations[last-2].Migrated) == 0 {
 		unlock, err := s.db.LockVRReplay(ctx)
 		if err != nil {
 			return err
@@ -431,10 +462,27 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	if p.Version == leagueInstantVersion && !w.adamwDecayTransition {
 		return g, fmt.Errorf("this VR revision requires AdamW decay transition support")
 	}
+	if p.Version == leagueCumulativeVersion && !w.learningRateTransition {
+		return g, fmt.Errorf("this VR revision requires AdamW learning-rate transition support")
+	}
 	rt.Monitor.begin(t, p.Version)
 	rt.Monitor.league(p)
 	rt.Monitor.phase("freezing collection weights")
 	prefix := fmt.Sprintf("vr-i%05d", t)
+	if p.Version >= leagueFeatureVersion {
+		if !w.handFeatures {
+			return g, fmt.Errorf("revision 20 requires hand feature and Pi epoch support")
+		}
+		if prev.Config.Version == leagueCumulativeVersion {
+			rt.Monitor.phase("migrating actor weights and AdamW")
+			var err error
+			g.Migrated, err = s.migrateActors(ctx, w, p, prev, version, prefix)
+			if err != nil {
+				return g, err
+			}
+			prev = g.migrationInputs(prev)
+		}
+	}
 	r := p.Recipe
 	frozen := make(map[string]*vrwire.Weights)
 	league := p.League.Offset != 0
@@ -491,6 +539,8 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		c.League, c.Critic = leagueInference(collectCtx, w, rt.InferenceBatch, rt.Workers, r.Alpha)
 		c.Exploration, c.Archives = p.League.Exploration, len(p.League.Opponents)
 		c.AdvantageISCap = p.League.AdvantageISCap
+		c.ExactTerminal = p.Version >= leagueFeatureVersion
+		c.ExactOpenShove = p.Version == leagueOpenShoveVersion
 	}
 	var starts []vr.ScheduledStart
 	rt.Monitor.phase("public starts")

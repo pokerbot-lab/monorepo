@@ -33,19 +33,21 @@ type ReplayProgress struct {
 }
 
 type Status struct {
-	Run       string                    `json:"run"`
-	Phase     string                    `json:"phase"`
-	Failure   string                    `json:"failure,omitempty"`
-	Iteration int                       `json:"iteration"`
-	Config    int                       `json:"config_version"`
-	Committed int                       `json:"committed"`
-	Total     int                       `json:"total"`
-	Shard     vr.ShardReceipt           `json:"hand_rows"`
-	QSeen     int64                     `json:"q_seen"`
-	PiSeen    int64                     `json:"pi_seen"`
-	Replay    map[string]ReplayProgress `json:"replay"`
-	Heads     map[string]HeadProgress   `json:"heads"`
-	League    *LeagueStatus             `json:"league,omitempty"`
+	Run         string                    `json:"run"`
+	Phase       string                    `json:"phase"`
+	Failure     string                    `json:"failure,omitempty"`
+	Iteration   int                       `json:"iteration"`
+	Config      int                       `json:"config_version"`
+	Committed   int                       `json:"committed"`
+	Total       int                       `json:"total"`
+	Shard       vr.ShardReceipt           `json:"hand_rows"`
+	QSeen       int64                     `json:"q_seen"`
+	PiSeen      int64                     `json:"pi_seen"`
+	PiEpoch     int                       `json:"pi_epoch,omitempty"`
+	PiEpochSeen int64                     `json:"pi_epoch_seen,omitempty"`
+	Replay      map[string]ReplayProgress `json:"replay"`
+	Heads       map[string]HeadProgress   `json:"heads"`
+	League      *LeagueStatus             `json:"league,omitempty"`
 }
 
 type LeagueStatus struct {
@@ -57,6 +59,8 @@ type LeagueStatus struct {
 	AdvantageISCap     float64    `json:"advantage_is_cap,omitempty"`
 	RTargetCap         float64    `json:"r_target_cap,omitempty"`
 	InstantWeightDecay float64    `json:"instant_weight_decay,omitempty"`
+	CumulativeLR       float64    `json:"cumulative_lr"`
+	InstantLR          float64    `json:"instant_lr"`
 }
 
 type Monitor struct {
@@ -103,7 +107,7 @@ func (m *Monitor) league(plan Plan) {
 			p.League = &LeagueStatus{Parent: l.OriginRun, SourceIteration: l.Offset, Exploration: l.Exploration,
 				AttemptsPerLearner: l.AttemptsPerLearner, AdvantagePasses: [2]int{e.R, e.Instant},
 				AdvantageISCap: l.AdvantageISCap, RTargetCap: l.RTargetCap,
-				InstantWeightDecay: plan.Optimizer.forRole("r").Decay}
+				InstantWeightDecay: plan.Optimizer.forRole("r").Decay, CumulativeLR: plan.Optimizer.rate("R"), InstantLR: plan.Optimizer.rate("r")}
 			p.Config = plan.Version
 		})
 	}
@@ -121,6 +125,8 @@ func (m *Monitor) shard(row vr.ShardReceipt) {
 		for i := range row.LearnerAttempts {
 			p.Shard.LearnerAttempts[i] += row.LearnerAttempts[i]
 			p.Shard.LearnerAdvantage[i] += row.LearnerAdvantage[i]
+			p.Shard.ExactTerminal[i] += row.ExactTerminal[i]
+			p.Shard.ExactOpenShove[i] += row.ExactOpenShove[i]
 		}
 		p.Shard.ArchiveAttempts += row.ArchiveAttempts
 	})
@@ -145,6 +151,9 @@ func replayProgress(p *Status, g Generation) {
 	r := g.Config.Recipe
 	p.Replay["Q"] = ReplayProgress{min(g.QSeen, int64(r.QCapacity)), int64(r.QCapacity)}
 	p.Replay["Pi"] = ReplayProgress{g.PiReplay.rows(g.PiSeen, r.PiCapacity), int64(r.PiCapacity)}
+	if g.PiReplay != nil && g.PiReplay.FeatureEpoch > 0 {
+		p.PiEpoch, p.PiEpochSeen = g.PiReplay.FeatureEpoch, g.PiSeen-g.PiReplay.LifetimeAtReset
+	}
 
 }
 

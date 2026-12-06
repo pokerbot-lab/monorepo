@@ -32,7 +32,7 @@ INFERENCE_WIDTH = 32
 
 
 def _head(shape):
-    return Head(shape.width, shape.blocks, shape.ffn, shape.min_parameters, shape.max_parameters, shape.lineup)
+    return Head(shape.width, shape.blocks, shape.ffn, shape.min_parameters, shape.max_parameters, shape.lineup, shape.hand_features)
 
 
 def _key(role, agent):
@@ -211,6 +211,16 @@ class Worker:
             return pb.Result(sha256=self._upload(path, job.upload),
                              q_seen=buffers.q.seen)
 
+    def migrate_head(self, job):
+        from .migration import migrate_actor
+        w = job.source
+        with self.cache.fetch(w.file, cancel=self.cancel) as source, self._artifact("migrated.pt") as dest:
+            opt = job.adamw
+            n = migrate_actor(source, dest, w.role, w.iteration, _head(w.shape), _head(job.destination),
+                              job.adam_steps, job.learning_rate, AdamWSettings(
+                                  opt.beta1, opt.beta2, opt.epsilon, opt.decay, opt.max_norm))
+            return pb.Result(sha256=self._upload(dest, job.upload), parameters=n, adam_steps=job.adam_steps)
+
     def prepare_pi(self, job):
         if not job.compact and job.previous or job.compact and not job.previous:
             raise ValueError("invalid VR Π compaction dependencies")
@@ -225,12 +235,12 @@ class Worker:
                     for link in job.previous:
                         with self.cache.fetch(link, cancel=self.cancel) as old:
                             yield old
-                rows = load_recent(parts(), cap, prior, t - 1, self.cancel, size=min(cap, seen))
+                rows = load_recent(parts(), cap, prior, t - 1, self.cancel, size=min(cap, seen), epoch=job.feature_epoch)
                 for slot, row in changes.items():
                     rows.put(slot, row)
-                write_part(path, rows, range(len(rows)), t, cap, 0, seen, True, self.cancel, league=job.league)
+                write_part(path, rows, range(len(rows)), t, cap, 0, seen, True, self.cancel, league=job.league, epoch=job.feature_epoch)
             else:
-                write_part(path, changes, sorted(changes), t, cap, prior, seen, False, self.cancel, league=job.league)
+                write_part(path, changes, sorted(changes), t, cap, prior, seen, False, self.cancel, league=job.league, epoch=job.feature_epoch)
             return pb.Result(sha256=self._upload(path, job.upload), pi_seen=seen)
 
     def fit(self, job, on_checkpoint, on_step):
@@ -246,7 +256,7 @@ class Worker:
                      carry_adam=job.carry_adam, adamw=adamw, carried_steps=job.carried_steps,
                      advantage_epochs=job.advantage_epochs, league_offset=job.league_offset,
                      advantage_tail_fifths=job.advantage_tail_fifths, r_target_cap=job.r_target_cap,
-                     prior_adamw_decay=job.prior_adamw_decay)
+                     prior_adamw_decay=job.prior_adamw_decay, prior_learning_rate=job.prior_learning_rate)
         spec.validate()
         self.models.clear()  # Collection weights are not active during fits.
         self.iteration = 0
@@ -339,7 +349,8 @@ def connect(channel, device, root, audit_only=False):
                         supports_reference_fit=not audit_only, supports_partitioned_pi=not audit_only,
                         supports_one_pass=not audit_only, supports_advantage_epochs=not audit_only,
                         supports_league=not audit_only, supports_advantage_tail=not audit_only,
-                        supports_r_target_cap=not audit_only, supports_adamw_decay_transition=not audit_only))
+                        supports_r_target_cap=not audit_only, supports_adamw_decay_transition=not audit_only,
+                        supports_learning_rate_transition=not audit_only, supports_hand_features=not audit_only))
     stream_rpc = channel.stream_stream(METHOD, request_serializer=pb.Event.SerializeToString,
                                        response_deserializer=pb.Request.FromString)
     call = stream_rpc(iter(events.get, None))
@@ -353,7 +364,7 @@ def connect(channel, device, root, audit_only=False):
                     raise ValueError("unexpected VR request")
                 try:
                     kind = req.WhichOneof("job")
-                    allowed = ("audit_load", "infer") if audit_only else ("freeze", "infer", "prepare", "prepare_pi", "fit")
+                    allowed = ("audit_load", "infer") if audit_only else ("freeze", "infer", "prepare", "prepare_pi", "fit", "migrate_head")
                     if kind not in allowed:
                         raise ValueError("incorrect command for this VR worker mode")
                     if kind == "fit":

@@ -16,6 +16,7 @@ message Head {
   int32 min_parameters = 4;
   int32 max_parameters = 5;
   bool lineup = 6; // Shared league critic only.
+  bool hand_features = 7; // Actor-visible made hand and board texture v1.
 }
 
 message Weights {
@@ -76,6 +77,16 @@ message PreparePi {
   repeated Link previous = 8; // Only supplied when compacting the delta chain.
   bool compact = 9;
   bool league = 10;
+  int32 feature_epoch = 11; // First collection in the isolated v2 reservoir.
+}
+
+message MigrateHead {
+  Weights source = 1;
+  Head destination = 2;
+  string upload = 3;
+  int64 adam_steps = 4;
+  AdamW adamw = 5;
+  double learning_rate = 6;
 }
 
 message AdamW {
@@ -122,6 +133,7 @@ message Fit {
   int32 advantage_tail_fifths = 32; // Add this fraction of one freshly shuffled epoch.
   double r_target_cap = 33; // Symmetric cap on the final cumulative R label; zero disables it.
   double prior_adamw_decay = 34; // Verify and replace this decay on an explicit r fit transition only.
+  double prior_learning_rate = 35; // Verify predecessor group and replace only its LR at the cumulative transition.
 }
 
 message Release {
@@ -188,6 +200,7 @@ message Request {
     int32 ack = 7;
     AuditLoad audit_load = 8;
     PreparePi prepare_pi = 9;
+    MigrateHead migrate_head = 10;
   }
 }
 
@@ -212,6 +225,8 @@ message Event {
   bool supports_advantage_tail = 16;
   bool supports_r_target_cap = 17;
   bool supports_adamw_decay_transition = 18;
+  bool supports_learning_rate_transition = 19;
+  bool supports_hand_features = 20;
 }
 
 service Worker { rpc Connect(stream Event) returns (stream Request); }

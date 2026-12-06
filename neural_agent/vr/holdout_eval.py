@@ -92,7 +92,8 @@ def pilot_fit(job, before, pilot, cache, rows, attempts, device):
                 steps * 8, batch, pilot["learning_rate"], job["alpha"], job["gamma"],
                 microbatch=batch, carry_adam=True,
                 adamw=AdamWSettings(**pilot["adamw"]), carried_steps=pilot["carried_steps"],
-                advantage_epochs=8, league_offset=job["offset"], r_target_cap=pilot.get("r_target_cap", 0.))
+                advantage_epochs=8, league_offset=job["offset"], r_target_cap=pilot.get("r_target_cap", 0.),
+                prior_learning_rate=pilot.get("prior_learning_rate", 0.))
     with cache.fetch(pb.Link(**before["file"])) as path:
         fit = Fit(spec, device, train, {"R": initial}, load_adamw(path, spec))
     episodes = np.asarray([i for i, _, _ in rows])
@@ -129,6 +130,8 @@ def evaluate(job, cache, device):
         head = {k: {w["role"]: w for w in item[k]} for k in ("before", "after")}
         episodes = np.asarray([i for i, _, _ in rows])
         a = {k: item[k] for k in ("attempts", "forced", "aborted")}
+        a["exact_terminal"] = item.get("exact_terminal", 0)
+        a["exact_open_shove"] = item.get("exact_open_shove", 0)
         a.update(agent=agent, rows=len(rows), acting=int(len(np.unique(episodes))))
         for role in ("R", "r"):
             initial, fitted = (weight(cache, head[k][role], device) for k in ("before", "after"))

@@ -48,6 +48,8 @@ class WorkerProtocolTest(unittest.TestCase):
             "ready", "supports_logical_batch", "supports_reference_fit", "supports_partitioned_pi",
             "supports_one_pass", "supports_advantage_epochs", "supports_league",
             "supports_advantage_tail", "supports_r_target_cap", "supports_adamw_decay_transition",
+            "supports_learning_rate_transition",
+            "supports_hand_features",
         })
         self.assertEqual(frozen.WhichOneof("event"), "result")
         self.assertEqual(list(infer.predictions.rows[0].slots), [0.] * 6)

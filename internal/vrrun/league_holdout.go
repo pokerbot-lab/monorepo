@@ -36,22 +36,25 @@ type holdoutRow struct {
 }
 
 type learnerHoldout struct {
-	Attempts int               `json:"attempts"`
-	Forced   int               `json:"forced"`
-	Aborted  int               `json:"aborted"`
-	Rows     []holdoutRow      `json:"rows"`
-	Before   []*vrwire.Weights `json:"before"`
-	After    []*vrwire.Weights `json:"after"`
+	ExactTerminal  int               `json:"exact_terminal,omitempty"`
+	ExactOpenShove int               `json:"exact_open_shove,omitempty"`
+	Attempts       int               `json:"attempts"`
+	Forced         int               `json:"forced"`
+	Aborted        int               `json:"aborted"`
+	Rows           []holdoutRow      `json:"rows"`
+	Before         []*vrwire.Weights `json:"before"`
+	After          []*vrwire.Weights `json:"after"`
 }
 
 type holdoutPilot struct {
-	Agent        int             `json:"agent"`
-	Seed         uint64          `json:"seed"`
-	CarriedSteps int32           `json:"carried_steps"`
-	LearningRate float64         `json:"learning_rate"`
-	RTargetCap   float64         `json:"r_target_cap,omitempty"`
-	AdamW        *vrwire.AdamW   `json:"adamw"`
-	Shards       []*vrwire.Shard `json:"shards"`
+	Agent             int             `json:"agent"`
+	Seed              uint64          `json:"seed"`
+	CarriedSteps      int32           `json:"carried_steps"`
+	LearningRate      float64         `json:"learning_rate"`
+	PriorLearningRate float64         `json:"prior_learning_rate,omitempty"`
+	RTargetCap        float64         `json:"r_target_cap,omitempty"`
+	AdamW             *vrwire.AdamW   `json:"adamw"`
+	Shards            []*vrwire.Shard `json:"shards"`
 }
 
 type leagueHoldoutJob struct {
@@ -173,7 +176,7 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 
 	log.Printf("vr holdout I%d: collecting %d independent attempts per learner", g.Iteration, opt.Attempts)
 	err = withHoldoutWorker(ctx, opt, func(ctx context.Context, w *Worker) error {
-		refs := p.League.collectionRefs(p, prev, g.Iteration)
+		refs := p.League.collectionRefs(p, g.migrationInputs(prev), g.Iteration)
 		weights, _, err := s.openLeagueRefs(ctx, refs)
 		if err != nil {
 			return err
@@ -183,7 +186,7 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			return err
 		}
 		c := vr.Collection{Seed: poker.Seed(opt.Seed, 62102, p.Seed), Iteration: g.Iteration, Workers: opt.Roots,
-			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration}
+			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration, ExactTerminal: p.Version >= leagueFeatureVersion, ExactOpenShove: p.Version == leagueOpenShoveVersion}
 		// In v17, use the same frozen behavior but score both fits against
 		// independent, uncapped advantages, not the clipped fit objective.
 		c.League, c.Critic = leagueInference(ctx, w, min(opt.Roots, 128), opt.Roots, p.Recipe.Alpha)
@@ -192,6 +195,8 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			a := &job.Learners[start.Roster[start.Traverser]-1]
 			id := a.Attempts
 			a.Attempts++
+			a.ExactTerminal += ep.ExactTerminal
+			a.ExactOpenShove += ep.ExactOpenShove
 			if ep.Aborted {
 				a.Aborted++
 			} else if len(ep.Critic) == 0 {
@@ -238,8 +243,12 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 				if err := validateLearnerAuditFit(snap, role, agent); err != nil {
 					return err
 				}
-				refs = append(refs, leagueModelRef{snap.Weights[learnerHead(agent, role)], role, agent,
-					snap.Iteration, leagueShape(budget(snap.Config.Recipe, role), false)})
+				name := learnerHead(agent, role)
+				a, shape := snap.Weights[name], snap.Config.learnerShape(role)
+				if snap == &prev && len(g.Migrated) > 0 {
+					a, shape = g.Migrated[name], p.learnerShape(role)
+				}
+				refs = append(refs, leagueModelRef{a, role, agent, snap.Iteration, shape})
 			}
 			networks, _, err := s.openLeagueRefs(ctx, refs)
 			if err != nil {
@@ -263,7 +272,10 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 		}
 		job.Pilot = &holdoutPilot{Agent: agent, Seed: poker.Seed(p.Seed, 15101, uint64(agent)),
 			CarriedSteps: prev.Fits[learnerHead(agent, "R")].GetAdamSteps(),
-			LearningRate: p.Optimizer.LearningRate, RTargetCap: p.League.RTargetCap, AdamW: p.Optimizer.forRole("R"), Shards: links}
+			LearningRate: p.Optimizer.rate("R"), RTargetCap: p.League.RTargetCap, AdamW: p.Optimizer.forRole("R"), Shards: links}
+		if prev.Config.Optimizer.rate("R") != job.Pilot.LearningRate {
+			job.Pilot.PriorLearningRate = prev.Config.Optimizer.rate("R")
+		}
 	}
 	payload, err := json.Marshal(job)
 	if err != nil {

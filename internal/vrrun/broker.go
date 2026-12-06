@@ -32,17 +32,19 @@ func NewAuditBroker() *Broker {
 }
 
 type Worker struct {
-	jobs                 chan job
-	done                 <-chan struct{}
-	next                 atomic.Uint64
-	logicalBatch         bool
-	referenceFit         bool
-	partitionedPi        bool
-	onePass              bool
-	advantageEpochs      bool
-	league               bool
-	rTargetCap           bool
-	adamwDecayTransition bool
+	jobs                   chan job
+	done                   <-chan struct{}
+	next                   atomic.Uint64
+	logicalBatch           bool
+	referenceFit           bool
+	partitionedPi          bool
+	onePass                bool
+	advantageEpochs        bool
+	league                 bool
+	rTargetCap             bool
+	adamwDecayTransition   bool
+	learningRateTransition bool
+	handFeatures           bool
 }
 
 type job struct {
@@ -92,6 +94,8 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 	}()
 	var logicalBatch, referenceFit, partitionedPi, onePass, advantageEpochs, league, rTargetCap bool
 	var adamwDecayTransition bool
+	var learningRateTransition bool
+	var handFeatures bool
 	select {
 	case a := <-in:
 		if a.err != nil {
@@ -108,6 +112,8 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 		league = a.event.GetSupportsLeague()
 		rTargetCap = a.event.GetSupportsRTargetCap()
 		adamwDecayTransition = a.event.GetSupportsAdamwDecayTransition()
+		learningRateTransition = a.event.GetSupportsLearningRateTransition()
+		handFeatures = a.event.GetSupportsHandFeatures()
 	case <-done:
 		return stream.Context().Err()
 	}
@@ -121,7 +127,7 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 	w := &Worker{jobs: make(chan job), done: session.Done(), logicalBatch: logicalBatch,
 		referenceFit: referenceFit, partitionedPi: partitionedPi,
 		onePass: onePass, advantageEpochs: advantageEpochs, league: league,
-		rTargetCap: rTargetCap, adamwDecayTransition: adamwDecayTransition}
+		rTargetCap: rTargetCap, adamwDecayTransition: adamwDecayTransition, learningRateTransition: learningRateTransition, handFeatures: handFeatures}
 	b.current = w
 	close(b.change)
 	b.change = make(chan struct{})

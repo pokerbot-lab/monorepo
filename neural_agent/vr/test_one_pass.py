@@ -135,6 +135,33 @@ class TestOnePass(unittest.TestCase):
         for a, b in zip(fit.model.state_dict().values(), resumed.model.state_dict().values()):
             torch.testing.assert_close(a, b, rtol=0, atol=0)
 
+    def test_cumulative_lr_transition_and_partial_restart(self):
+        baseline = replace(spec("R", 2, 24), league_offset=122, advantage_epochs=8)
+        first = Fit(baseline, CPU, [Advantage(x, TARGET, 1) for x in observations(3)], frozen())
+        first.run(lambda _: None, lambda *_: None)
+        old = first.optimizer.state_dict()
+        parent = {"R": first.model.eval().requires_grad_(False)}
+        rows = [Advantage(x, TARGET, 2) for x in observations(3)]
+        cfg = replace(baseline, iteration=2, carry_adam=True, carried_steps=first.adam_steps(),
+                      advantage_epochs=6, learning_rate=7.5e-5, prior_learning_rate=3e-4)
+        with self.assertRaisesRegex(ValueError, "incompatible VR AdamW"):
+            Fit(replace(cfg, prior_learning_rate=0.), CPU, rows, parent, old)
+        fit = Fit(cfg, CPU, rows, parent, old)
+        self.assertEqual((fit.optimizer.param_groups[0]["lr"], old["param_groups"][0]["lr"]), (7.5e-5, 3e-4))
+        for key in ("step", "exp_avg", "exp_avg_sq"):
+            torch.testing.assert_close(fit.optimizer.state[fit.model.head[-1].bias][key],
+                                       first.optimizer.state[first.model.head[-1].bias][key], rtol=0, atol=0)
+        restored = Fit(cfg, CPU, rows, parent, old)
+        fit.advance()
+        ck = io.BytesIO()
+        fit.checkpoint(ck)
+        ck.seek(0)
+        restored.restore(ck, 1)
+        self.assertEqual(restored.optimizer.param_groups[0]["lr"], 7.5e-5)
+        for _ in range(1, fit.steps):
+            self.assertEqual(fit.advance(), restored.advance())
+        self.assertEqual(restored.adam_steps(), cfg.carried_steps + 12)
+
     def test_complete_advantage_epochs_keep_tails_and_share_the_first_three(self):
         rows = [Advantage(x, TARGET, 1) for x in observations(7)]
         R = plan_advantage_epochs(rows, 3, 8, 24, 17, SHA)

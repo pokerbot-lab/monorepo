@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -16,12 +17,16 @@ import (
 )
 
 const (
-	leagueClippedVersion   = 17
-	leagueInstantVersion   = 18
-	leagueCriticParameters = 729857
-	leagueImportanceCap    = 5.0
-	leagueRTargetCap       = 8.0
-	leagueInstantDecay     = 1e-4
+	leagueClippedVersion    = 17
+	leagueInstantVersion    = 18
+	leagueCumulativeVersion = 19
+	leagueFeatureVersion    = 20
+	leagueOpenShoveVersion  = 21
+	leagueCumulativeLR      = 7.5e-5
+	leagueCriticParameters  = 729857
+	leagueImportanceCap     = 5.0
+	leagueRTargetCap        = 8.0
+	leagueInstantDecay      = 1e-4
 )
 
 type leagueOpponent struct {
@@ -45,7 +50,7 @@ type LeaguePlan struct {
 var leagueBaseRoles = [...]string{"R", "r", "Q"}
 
 func leagueProfile(version int) bool {
-	return version == leagueClippedVersion || version == leagueInstantVersion
+	return version >= leagueClippedVersion && version <= leagueOpenShoveVersion
 }
 
 func clippedEpochs() AdvantageEpochs { return AdvantageEpochs{R: 8, Instant: 4} }
@@ -67,8 +72,35 @@ func (p Plan) withRetunedInstant() Plan {
 	return p
 }
 
+func (p Plan) withRetunedCumulative() Plan {
+	p.Version, p.AdvantageEpochs.R, p.Optimizer.CumulativeLR = leagueCumulativeVersion, 6, leagueCumulativeLR
+	return p
+}
+
 func proposedIterationPlan(rt Runtime, previous Plan, iteration int) ([]byte, error) {
-	if rt.LeagueInstantFrom > 0 && iteration >= rt.LeagueInstantFrom && previous.Version != leagueInstantVersion {
+	if rt.LeagueOpenShoveFrom > 0 && iteration >= rt.LeagueOpenShoveFrom && previous.Version < leagueOpenShoveVersion {
+		if previous.Version != leagueFeatureVersion || iteration != rt.LeagueOpenShoveFrom {
+			return nil, fmt.Errorf("open-shove labels require an unfrozen revision-20 boundary at I%d", rt.LeagueOpenShoveFrom)
+		}
+		return json.Marshal(previous.withOpenShove())
+	}
+	if rt.LeagueFeatureFrom > 0 && iteration >= rt.LeagueFeatureFrom && previous.Version < leagueFeatureVersion {
+		if previous.Version != leagueCumulativeVersion || iteration != rt.LeagueFeatureFrom {
+			return nil, fmt.Errorf("hand features require an unfrozen revision-19 boundary at I%d", rt.LeagueFeatureFrom)
+		}
+		return json.Marshal(previous.withHandFeatures())
+	}
+	if rt.LeagueCumulativeFrom > 0 && iteration >= rt.LeagueCumulativeFrom && previous.Version < leagueCumulativeVersion {
+		if previous.Version != leagueInstantVersion || iteration != rt.LeagueCumulativeFrom {
+			return nil, fmt.Errorf("cumulative revision requires an unfrozen revision-18 boundary at I%d", rt.LeagueCumulativeFrom)
+		}
+		next := previous.withRetunedCumulative()
+		if err := next.validate(previous); err != nil {
+			return nil, err
+		}
+		return json.Marshal(next)
+	}
+	if rt.LeagueInstantFrom > 0 && iteration >= rt.LeagueInstantFrom && previous.Version < leagueInstantVersion {
 		if previous.Version != leagueClippedVersion || iteration != rt.LeagueInstantFrom {
 			return nil, fmt.Errorf("r-fit revision requires an unfrozen v17 league boundary at I%d", rt.LeagueInstantFrom)
 		}
@@ -85,6 +117,28 @@ func leagueShape(b vr.HeadBudget, lineup bool) *vrwire.Head {
 	m := head(b)
 	m.Lineup = lineup
 	return m
+}
+
+const handFeatureCount = 34
+
+func (p Plan) withOpenShove() Plan {
+	p.Version = leagueOpenShoveVersion
+	return p
+}
+
+func (p Plan) withHandFeatures() Plan {
+	p.Version = leagueFeatureVersion
+	for _, b := range []*vr.HeadBudget{&p.Recipe.R, &p.Recipe.Instant, &p.Recipe.Pi} {
+		b.MinParameters += handFeatureCount * b.Width
+		b.MaxParameters += handFeatureCount * b.Width
+	}
+	return p
+}
+
+func (p Plan) learnerShape(role string) *vrwire.Head {
+	h := leagueShape(budget(p.Recipe, role), role == "Q")
+	h.HandFeatures = p.Version >= leagueFeatureVersion && role != "Q"
+	return h
 }
 
 func learnerHead(agent int, role string) string {
@@ -219,7 +273,7 @@ type leagueModelRef struct {
 }
 
 func (l LeaguePlan) predecessor(p Plan, prev Generation, t, agent int, role string) leagueModelRef {
-	ref := leagueModelRef{prev.Weights[learnerHead(agent, role)], role, agent, t - 1, leagueShape(budget(p.Recipe, role), role == "Q")}
+	ref := leagueModelRef{prev.Weights[learnerHead(agent, role)], role, agent, t - 1, p.learnerShape(role)}
 	if t == 1 {
 		ref.iteration = l.Offset
 		ref.a = l.Parent[slices.Index(leagueBaseRoles[:], role)]
@@ -240,7 +294,12 @@ func (l LeaguePlan) archiveRefs(p Plan) (refs []leagueModelRef) {
 		for i, role := range leagueBaseRoles[:2] {
 			a := ref.Weights[i]
 			a.Name = opponentName(j+4, role)
-			refs = append(refs, leagueModelRef{a, role, j + 4, ref.Iteration, leagueShape(budget(p.Recipe, role), false)})
+			h := leagueShape(budget(p.Recipe, role), false)
+			if p.Version >= leagueFeatureVersion {
+				h.MinParameters -= handFeatureCount * h.Width
+				h.MaxParameters -= handFeatureCount * h.Width
+			}
+			refs = append(refs, leagueModelRef{a, role, j + 4, ref.Iteration, h})
 		}
 	}
 	return refs
@@ -270,6 +329,52 @@ func (s store) openLeagueRefs(ctx context.Context, refs []leagueModelRef) ([]*vr
 	return models, deps, nil
 }
 
+// Keep the original generation immutable. Only actor weight dependencies
+// change; its replay counts, receipts and iteration clocks remain the parent's.
+func (g Generation) migrationInputs(prev Generation) Generation {
+	if len(g.Migrated) > 0 {
+		prev.Weights = maps.Clone(prev.Weights)
+		maps.Copy(prev.Weights, g.Migrated)
+	}
+	return prev
+}
+
+func (s store) migrateActors(ctx context.Context, w *Worker, p Plan, prev Generation, version, prefix string) (map[string]ledger.Artifact, error) {
+	out := make(map[string]ledger.Artifact)
+	for agent := 1; agent <= 3; agent++ {
+		for _, role := range leagueBaseRoles[:2] {
+			name := learnerHead(agent, role)
+			parent := prev.Weights[name]
+			prior := prev.Fits[name]
+			steps := prior.GetAdamSteps()
+			if steps < 1 || prior.GetSha256() != parent.Digest {
+				return nil, fmt.Errorf("invalid migration parent %s", name)
+			}
+			dst := p.learnerShape(role)
+			task, err := s.workerTask(ctx, w, prefix+"-migrate-"+name, "pt", inputPlan{version, prev.Iteration + 1, "feature-migration/" + name, []ledger.Artifact{parent}, 0, int(steps)}, 0, 0,
+				func(io stages) (*vrwire.Request, error) {
+					link, err := s.download(ctx, parent)
+					if err != nil {
+						return nil, err
+					}
+					job := &vrwire.MigrateHead{Source: &vrwire.Weights{Role: role, Agent: int32(agent), Iteration: int32(prev.Iteration), Shape: prev.Config.learnerShape(role), File: link},
+						Destination: dst, Upload: io.output, AdamSteps: int64(steps), Adamw: p.Optimizer.forRole(role), LearningRate: p.Optimizer.rate(role)}
+					return &vrwire.Request{Job: &vrwire.Request_MigrateHead{MigrateHead: job}}, nil
+				}, nil, func(r *vrwire.Result) error {
+					if r.AdamSteps != steps || r.Parameters != prior.Parameters+int64(handFeatureCount*dst.Width) {
+						return fmt.Errorf("incorrect migration receipt for %s", name)
+					}
+					return nil
+				})
+			if err != nil {
+				return nil, err
+			}
+			out[name] = task.Artifact
+		}
+	}
+	return out, nil
+}
+
 func (s store) fitLeague(ctx context.Context, w *Worker, rt Runtime, g, prev *Generation, prefix string,
 	raw []ledger.Artifact, fresh [3]int64,
 ) error {
@@ -296,7 +401,7 @@ func (s store) fitLeague(ctx context.Context, w *Worker, rt Runtime, g, prev *Ge
 				deps = append(deps, g.Buffers)
 				for a := 1; a <= 3; a++ {
 					for _, mode := range leagueBaseRoles[:2] {
-						refs = append(refs, leagueModelRef{g.Weights[learnerHead(a, mode)], mode, a, t, leagueShape(budget(p.Recipe, mode), false)})
+						refs = append(refs, leagueModelRef{g.Weights[learnerHead(a, mode)], mode, a, t, p.learnerShape(mode)})
 					}
 				}
 				refs = append(refs, p.League.archiveRefs(p)...)
@@ -329,9 +434,9 @@ func (s store) fitLeague(ctx context.Context, w *Worker, rt Runtime, g, prev *Ge
 				inputPlan{g.PlanSHA, t, "league/" + name, deps, 0, steps}, steps, p.OptimizerCheckpointEvery,
 				func(io stages) (*vrwire.Request, error) {
 					req := &vrwire.Fit{Plan: io.plan, Output: &vrwire.Weights{Role: role, Agent: int32(owner), Iteration: int32(t),
-						Shape: leagueShape(b, role == "Q")}, LeagueOffset: int32(p.League.Offset), OnePass: true, ReferenceFit: true,
+						Shape: p.learnerShape(role)}, LeagueOffset: int32(p.League.Offset), OnePass: true, ReferenceFit: true,
 						Seed: poker.Seed(p.Seed, 15101, uint64(owner)), Steps: int32(b.Steps), Batch: int32(batch), Microbatch: int32(p.MicroBatch),
-						LearningRate: p.Optimizer.LearningRate, Adamw: p.Optimizer.forRole(role), CarryAdam: t > 1, CarriedSteps: carried,
+						LearningRate: p.Optimizer.rate(role), Adamw: p.Optimizer.forRole(role), CarryAdam: t > 1, CarriedSteps: carried,
 						Alpha: p.Recipe.Alpha, Gamma: p.Recipe.Gamma, QCapacity: int32(p.Recipe.QCapacity), PiCapacity: noPiCapacity,
 						Upload: io.output, CheckpointEvery: int32(p.OptimizerCheckpointEvery), CheckpointUpload: io.optimizer,
 						ResumeStep: io.step, ResumeCheckpoint: io.resume, AdvantageEpochs: int32(epochs),
@@ -341,6 +446,9 @@ func (s store) fitLeague(ctx context.Context, w *Worker, rt Runtime, g, prev *Ge
 					}
 					if role == "r" && p.Version == leagueInstantVersion && prev.Config.Version == leagueClippedVersion {
 						req.PriorAdamwDecay = prev.Config.Optimizer.forRole(role).Decay
+					}
+					if role == "R" && p.Version == leagueCumulativeVersion && prev.Config.Version == leagueInstantVersion {
+						req.PriorLearningRate = prev.Config.Optimizer.rate(role)
 					}
 					var err error
 					if role == "Q" {

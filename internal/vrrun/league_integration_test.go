@@ -25,13 +25,17 @@ import (
 
 type cutAtAck struct {
 	grpc.ServerStream
-	drop *atomic.Bool
-	step int32
+	drop     *atomic.Bool
+	step     int32
+	retuning bool
 }
 
-func (s cutAtAck) SendMsg(msg any) error {
+func (s *cutAtAck) SendMsg(msg any) error {
 	req := msg.(*vrwire.Request)
-	if req.GetAck() == s.step && s.drop.CompareAndSwap(true, false) {
+	if f := req.GetFit(); f != nil {
+		s.retuning = f.Output.GetShape().GetHandFeatures()
+	}
+	if s.retuning && req.GetAck() == s.step && s.drop.CompareAndSwap(true, false) {
 		// ACK is sent only after the actual MinIO copy and PostgreSQL write.
 		return errors.New("integration: cut after durable checkpoint")
 	}
@@ -88,6 +92,9 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 		rt := rt
 		if plan.Version == leagueClippedVersion {
 			rt.LeagueInstantFrom = 2 // Also exercise the r decay transition with signed inputs.
+			rt.LeagueCumulativeFrom = 3
+			rt.LeagueFeatureFrom = 4
+			rt.LeagueOpenShoveFrom = 5
 		}
 		b := NewBroker()
 		var armed atomic.Bool
@@ -97,7 +104,7 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		server := grpc.NewServer(grpc.StreamInterceptor(func(a any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-			return handler(a, cutAtAck{stream, &armed, 2})
+			return handler(a, &cutAtAck{ServerStream: stream, drop: &armed, step: 2})
 		}))
 		defer server.Stop()
 		defer ln.Close()
@@ -144,6 +151,9 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 		}
 		if cut {
 			rt.LeagueInstantFrom = 0
+			rt.LeagueCumulativeFrom = 0
+			rt.LeagueFeatureFrom = 0
+			rt.LeagueOpenShoveFrom = 0
 			// This route must work using only the descriptor and copied
 			// dependencies, not the original CLI parent arguments.
 			if err := Run(ctx, b, dsn, bucket, id, true, rules, plan.Seed, rt); err != nil {
@@ -164,11 +174,12 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			{2, [2]ledger.Artifact{source[1].Weights["R"], source[1].Weights["r"]}}},
 	}
 	profile := plan.clippedLeague()
+	profile.Recipe.Iterations = 5
 	id := base + "-v17-cut"
 	a := fixture(id, profile, true)
 	b := fixture(base+"-v17-continuous", profile, false)
-	if a[0].Fits["A1-R"].GetResumed() != 2 {
-		t.Fatalf("checkpoint not restored: %+v", a[0].Fits["A1-R"])
+	if a[3].Fits["A1-R"].GetResumed() != 2 {
+		t.Fatalf("checkpoint not restored: %+v", a[3].Fits["A1-R"])
 	}
 	for j, g := range a {
 		if len(g.Weights) != 7 || g.Policy != nil || g.Fits["Pi"] != nil || g.PiSeen == 0 || g.AdvantageSeen != 0 {
@@ -182,8 +193,23 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 		}
 		quota := plan.Recipe.Episodes
 		want := profile
-		if profile.Version == leagueClippedVersion && j == 1 {
+		if j >= 1 {
 			want = want.withRetunedInstant()
+		}
+		if j >= 2 {
+			want = want.withRetunedCumulative()
+		}
+		if j >= 3 {
+			want = want.withHandFeatures()
+			if g.PiReplay.FeatureEpoch != 4 || g.PiReplay.LifetimeAtReset != a[2].PiSeen || len(g.PiReplay.Parts) != j-2 || len(g.Migrated) == 6 != (j == 3) {
+				t.Fatalf("wrong feature migration / Pi epoch at I%d", j+1)
+			}
+			if g.PiReplay.Parts[len(g.PiReplay.Parts)-1].Digest != b[j].PiReplay.Parts[len(b[j].PiReplay.Parts)-1].Digest {
+				t.Fatal("feature replay diverged after restart")
+			}
+		}
+		if j >= 4 {
+			want = want.withOpenShove()
 		}
 		if g.Config != want || attempts != [3]int{quota, quota, quota} {
 			t.Fatalf("unsealed per-learner budget at I%d: %v", g.Iteration, attempts)
@@ -217,15 +243,15 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 	stop, _ := spawn(ln.Addr().String(), true)
 	defer stop()
 	for agent := 1; agent <= 3; agent++ {
-		r, err := AuditHeads(ctx, audit, dsn, bucket, HeadAuditOptions{Run: id, Iteration: 2, Agent: agent, Seed: 77, Blocks: 4, Workers: 8})
-		if err != nil || r.Agent != agent || r.PolicyIteration != 5 || len(r.Formats) != 3 || r.CumulativeSHA != a[1].Weights[learnerHead(agent, "R")].Digest {
+		r, err := AuditHeads(ctx, audit, dsn, bucket, HeadAuditOptions{Run: id, Iteration: 4, Agent: agent, Seed: 77, Blocks: 4, Workers: 8})
+		if err != nil || r.Agent != agent || r.PolicyIteration != 7 || len(r.Formats) != 3 || r.CumulativeSHA != a[3].Weights[learnerHead(agent, "R")].Digest {
 			t.Fatalf("wrong independent league report for A%d: %+v / %v", agent, r, err)
 		}
 	}
 	t.Chdir("../..") // As with the CLI, the private Python modules are loaded from the runtime root.
 	var body bytes.Buffer
 	if err := LeagueHoldout(ctx, dsn, bucket, LeagueHoldoutOptions{
-		Run: id, Python: python, Scratch: rt.Scratch, Iteration: 1, Attempts: 24,
+		Run: id, Python: python, Scratch: rt.Scratch, Iteration: 4, Attempts: 24,
 		Roots: 16, Threads: 1, PilotShardStride: 6, Seed: 19,
 	}, &body); err != nil {
 		t.Fatal(err)
@@ -243,15 +269,15 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			Instant  holdoutWeights `json:"r"`
 		}
 	}
-	if err := json.Unmarshal(body.Bytes(), &holdout); err != nil || holdout.Clock != 3 ||
+	if err := json.Unmarshal(body.Bytes(), &holdout); err != nil || holdout.Clock != 6 ||
 		holdout.Targets != "unclipped" || len(holdout.Learners) != 3 {
-		t.Fatalf("invalid first-generation v17 holdout: %v / %s", err, body.String())
+		t.Fatalf("invalid revision-19 holdout: %v / %s", err, body.String())
 	}
 	for i, m := range holdout.Learners {
 		if m.Attempts != 24 ||
-			m.R.Before != source[1].Weights["R"].Digest || m.R.After != a[0].Weights[learnerHead(i+1, "R")].Digest ||
-			m.Instant.Before != source[1].Weights["r"].Digest || m.Instant.After != a[0].Weights[learnerHead(i+1, "r")].Digest {
-			t.Fatalf("first-generation holdout did not use imported and fitted weights: %+v", m)
+			m.R.Before != a[3].Migrated[learnerHead(i+1, "R")].Digest || m.R.After != a[3].Weights[learnerHead(i+1, "R")].Digest ||
+			m.Instant.Before != a[3].Migrated[learnerHead(i+1, "r")].Digest || m.Instant.After != a[3].Weights[learnerHead(i+1, "r")].Digest {
+			t.Fatalf("holdout did not use previous and fitted weights: %+v", m)
 		}
 	}
 }

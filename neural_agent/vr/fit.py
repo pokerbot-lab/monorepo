@@ -30,11 +30,14 @@ class Head:
     min_parameters: int
     max_parameters: int
     lineup: bool = False
+    hand_features: bool = False
 
     def descriptor(self):
         data = asdict(self)
         if not self.lineup:
             del data["lineup"]
+        if not self.hand_features:
+            del data["hand_features"]
         return data
 
     def build(self, role, device):
@@ -84,6 +87,7 @@ class Spec:
     advantage_tail_fifths: int = 0
     r_target_cap: float = 0.
     prior_adamw_decay: float = 0.
+    prior_learning_rate: float = 0.
 
     def validate(self):
         if (self.role not in ("R", "r", "Q") or self.iteration < 1
@@ -102,6 +106,9 @@ class Spec:
                 or self.prior_adamw_decay and (
                     self.role != "r" or not self.league_offset or not self.advantage_epochs
                     or not self.carry_adam or self.prior_adamw_decay == self.adamw.decay)
+                or not math.isfinite(self.prior_learning_rate) or self.prior_learning_rate < 0
+                or self.prior_learning_rate and (self.role != "R" or not self.league_offset
+                    or not self.carry_adam or self.prior_learning_rate == self.learning_rate)
                 or self.league_offset < 0
                 or self.architecture.lineup != bool(self.league_offset and self.role == "Q")
                 or not all(math.isfinite(x) and x > 0 for x in (self.learning_rate, self.alpha, self.gamma))):
@@ -111,7 +118,7 @@ class Spec:
         data = asdict(self)
         data["architecture"] = self.architecture.descriptor()
         for field in ("carry_adam", "carried_steps", "advantage_epochs", "league_offset",
-                      "advantage_tail_fifths", "r_target_cap", "prior_adamw_decay"):
+                      "advantage_tail_fifths", "r_target_cap", "prior_adamw_decay", "prior_learning_rate"):
             if not data[field]:
                 del data[field]
         return data
@@ -170,12 +177,12 @@ def load_adamw(path, spec):
     return state["adamw"]
 
 
-def validate_adamw(optimizer, spec, steps, *, prior_decay=0.):
+def validate_adamw(optimizer, spec, steps, *, prior_decay=0., prior_lr=0.):
     group, = optimizer.param_groups
     expected = spec.adamw.args()
     if prior_decay:
         expected["weight_decay"] = prior_decay
-    if (group.get("lr") != spec.learning_rate
+    if (group.get("lr") != (prior_lr or spec.learning_rate)
             or any(group.get(k) != v for k, v in expected.items())
             or group.get("amsgrad") or group.get("maximize") or not group.get("decoupled_weight_decay")):
         raise ValueError("incompatible VR AdamW settings")
@@ -231,6 +238,9 @@ class Fit:
                 # Keep the actual moments and step from the predecessor.
                 validate_adamw(self.optimizer, spec, spec.carried_steps, prior_decay=spec.prior_adamw_decay)
                 self.optimizer.param_groups[0]["weight_decay"] = spec.adamw.decay
+            if spec.prior_learning_rate:
+                validate_adamw(self.optimizer, spec, spec.carried_steps, prior_lr=spec.prior_learning_rate)
+                self.optimizer.param_groups[0]["lr"] = spec.learning_rate
         validate_adamw(self.optimizer, spec, spec.carried_steps)
         self.target_q = (deepcopy(self.model).eval().requires_grad_(False)
                          if spec.role == "Q" else None)

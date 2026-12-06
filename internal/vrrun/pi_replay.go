@@ -21,6 +21,8 @@ type piReplay struct {
 	HistoryPiCapacity int               `json:"history_pi_capacity"`
 	HistorySeen       int64             `json:"history_seen"`
 	Parts             []ledger.Artifact `json:"parts"`
+	FeatureEpoch      int               `json:"feature_epoch,omitempty"`
+	LifetimeAtReset   int64             `json:"lifetime_at_reset,omitempty"`
 }
 
 func (p *piReplay) historyRows() int64 {
@@ -42,12 +44,14 @@ func (p *piReplay) rows(seen int64, capacity int) int64 {
 		return min(seen, int64(capacity))
 	}
 	history := p.historyRows()
-	return history + min(seen-p.HistorySeen, int64(capacity)-history)
+	return history + min(seen-p.LifetimeAtReset-p.HistorySeen, int64(capacity)-history)
 }
 
 func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, raw []ledger.Artifact, prefix string) (*piReplay, error) {
 	var replay piReplay
-	if prev.PiReplay != nil {
+	if g.Config.Version == leagueFeatureVersion && prev.Config.Version == leagueCumulativeVersion {
+		replay.FeatureEpoch, replay.LifetimeAtReset = g.Iteration, prev.PiSeen
+	} else if prev.PiReplay != nil {
 		replay = *prev.PiReplay
 	} else if prev.PiSeen != 0 {
 		replay.History, replay.HistoryIteration, replay.HistorySeen = prev.Buffers, prev.Iteration, prev.PiSeen
@@ -55,7 +59,10 @@ func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, ra
 	}
 	t, p := g.Iteration, g.Config
 	capacity := p.Recipe.PiCapacity - int(replay.historyRows())
-	prior, seen := prev.PiSeen-replay.HistorySeen, g.PiSeen-replay.HistorySeen
+	if (replay.FeatureEpoch > 0) != (p.Version >= leagueFeatureVersion) {
+		return nil, fmt.Errorf("incompatible Pi replay epoch")
+	}
+	prior, seen := prev.PiSeen-replay.HistorySeen-replay.LifetimeAtReset, g.PiSeen-replay.HistorySeen-replay.LifetimeAtReset
 	if capacity < 1 || prior < 0 || seen < prior {
 		return nil, fmt.Errorf("invalid split Π reservoir capacity or count")
 	}
@@ -83,7 +90,7 @@ func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, ra
 			}
 			job := &vrwire.PreparePi{Iteration: int32(t), Seed: p.Seed, Capacity: int32(capacity),
 				PreviousSeen: prior, Episodes: int32(p.Recipe.Episodes), Shards: shards,
-				Upload: io.output, Compact: compact, League: p.League.Offset != 0}
+				Upload: io.output, Compact: compact, League: p.League.Offset != 0, FeatureEpoch: int32(replay.FeatureEpoch)}
 			if compact {
 				for _, old := range replay.Parts {
 					link, err := s.download(ctx, old)

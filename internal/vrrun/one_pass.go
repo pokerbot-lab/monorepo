@@ -35,6 +35,14 @@ type AdamWPlan struct {
 	LearningRate, Beta1, Beta2, InstantBeta2 float64
 	Epsilon, AdvantageDecay, QDecay, MaxNorm float64
 	InstantDecay                             float64 `json:",omitempty"` // Zero shares the cumulative head's decay, as in old plans.
+	CumulativeLR                             float64 `json:",omitempty"`
+}
+
+func (p AdamWPlan) rate(role string) float64 {
+	if role == "R" && p.CumulativeLR != 0 {
+		return p.CumulativeLR
+	}
+	return p.LearningRate
 }
 
 func (p AdamWPlan) forRole(role string) *vrwire.AdamW {
@@ -81,7 +89,7 @@ func (p Plan) validateAdvantageEpochs() error {
 		return fmt.Errorf("invalid fresh Advantage epoch profile")
 	}
 	if p.Version == freshEpochVersion {
-		if p.League != (LeaguePlan{}) || e != (AdvantageEpochs{R: 8, Instant: 3}) || p.Optimizer.InstantDecay != 0 {
+		if p.League != (LeaguePlan{}) || e != (AdvantageEpochs{R: 8, Instant: 3}) || p.Optimizer.InstantDecay != 0 || p.Optimizer.CumulativeLR != 0 {
 			return fmt.Errorf("invalid v14 parent profile")
 		}
 		return nil
@@ -95,10 +103,14 @@ func (p Plan) validateAdvantageEpochs() error {
 		return fmt.Errorf("invalid v%d per-learner league budget", p.Version)
 	}
 	want, decay := clippedEpochs(), 0.0
-	if p.Version == leagueInstantVersion {
+	if p.Version >= leagueInstantVersion {
 		want.Instant, decay = 8, leagueInstantDecay
 	}
-	if e != want || p.Optimizer.InstantDecay != decay || p.League.Exploration != clippedExploration() ||
+	lr := 0.
+	if p.Version >= leagueCumulativeVersion {
+		want.R, lr = 6, leagueCumulativeLR
+	}
+	if e != want || p.Optimizer.CumulativeLR != lr || p.Optimizer.InstantDecay != decay || p.League.Exploration != clippedExploration() ||
 		p.League.AdvantageISCap != leagueImportanceCap || p.League.RTargetCap != leagueRTargetCap {
 		return fmt.Errorf("invalid clipped league profile v%d", p.Version)
 	}

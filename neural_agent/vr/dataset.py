@@ -15,6 +15,7 @@ class Strategy:
     target: tuple
     iteration: int
     teacher: int = 0
+    hand_features: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)

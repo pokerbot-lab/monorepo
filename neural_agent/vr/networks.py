@@ -4,6 +4,7 @@ from typing import Optional
 import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
+from .hand_features import HandFeatures, FEATURES
 
 
 class TableEncoder(nn.Module):
@@ -116,6 +117,32 @@ class DecisionHead(ActionHead):
         return self.values(cards, g, events, padding, legal, actor)
 
 
+class FeatureDecisionHead(ActionHead):
+    def __init__(self, width, blocks, ffn):
+        super().__init__(width, blocks, ffn)
+        self.features = HandFeatures()
+        self.feature_projection = nn.Linear(FEATURES, width, bias=False)
+        nn.init.zeros_(self.feature_projection.weight)
+
+    def forward(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
+                padding: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
+        return self.feature_logits(cards, g, events, padding, legal, self.features(cards))
+
+    def feature_logits(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
+                       padding: torch.Tensor, legal: torch.Tensor, features: torch.Tensor) -> torch.Tensor:
+        actor = torch.zeros(g.size(0), dtype=torch.long, device=g.device)
+        context = self.feature_projection(features.float())
+        x = self.encoder(cards, g, events, padding, legal, actor, context)
+        return self.head(x).squeeze(-1).float().masked_fill(~legal, 0)
+
+
+class FeaturePolicyHead(FeatureDecisionHead):
+    def forward(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
+                padding: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
+        logits = self.feature_logits(cards, g, events, padding, legal, self.features(cards))
+        return logits.masked_fill(~legal, -torch.inf).softmax(-1)
+
+
 class CriticHead(ActionHead):
     """Q accepts the beneficiary's view and the explicit relative actor."""
 
@@ -141,12 +168,15 @@ class LeagueCriticHead(ActionHead):
         return self.head(x).squeeze(-1).float().masked_fill(~legal, 0)
 
 
-def build_head(role, width, blocks, ffn, min_parameters, max_parameters, lineup=False):
-    if role not in ("R", "r", "Q") or width < 32 or width % 32 or min(blocks, ffn, min_parameters) <= 0:
+def build_head(role, width, blocks, ffn, min_parameters, max_parameters, lineup=False, hand_features=False):
+    if role not in ("R", "r", "Q", "Pi") or width < 32 or width % 32 or min(blocks, ffn, min_parameters) <= 0:
         raise ValueError("invalid VR model role or dimensions")
     if lineup and role != "Q":
         raise ValueError("only the critic may see policy identities")
-    net = (LeagueCriticHead if lineup else CriticHead if role == "Q" else DecisionHead)(width, blocks, ffn)
+    if hand_features and role == "Q" or role == "Pi" and not hand_features:
+        raise ValueError("invalid actor feature contract")
+    net = (FeaturePolicyHead if role == "Pi" else FeatureDecisionHead if hand_features else
+           LeagueCriticHead if lineup else CriticHead if role == "Q" else DecisionHead)(width, blocks, ffn)
     count = sum(p.numel() for p in net.parameters())
     if not min_parameters <= count <= max_parameters:
         raise ValueError(f"{role} has {count} parameters; expected [{min_parameters}, {max_parameters}]")
