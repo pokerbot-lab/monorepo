@@ -18,7 +18,7 @@ fi
 # Intentionally fail rather than reuse or overwrite an existing PKI.
 mkdir -- "$out"
 cd -- "$out"
-mkdir ca api neural traverser
+mkdir ca api neural
 openssl req -new -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
     -days 365 -sha256 -subj '/CN=PokerLab worker CA' \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
@@ -43,5 +43,4 @@ EOF
 
 issue api serverAuth "$san"
 issue neural clientAuth 'URI:urn:pokerlab:worker:neural'
-issue traverser clientAuth 'URI:urn:pokerlab:worker:traverser'
 echo "Issued 90-day certificates. Keep ca/key.pem offline; deploy only each role's directory."

@@ -86,19 +86,6 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) Own(ctx context.Context, id string) error {
-	return s.own(ctx, id, "pokerlab/run/"+id)
-}
-
-// OwnVRPolicy coordinates retries of one manual publication independently
-// of the training writer. Its caller may only write manual task receipts.
-func (s *Store) OwnVRPolicy(ctx context.Context, id string, iteration int) error {
-	if iteration < 1 {
-		return fmt.Errorf("invalid VR policy iteration")
-	}
-	return s.own(ctx, id, fmt.Sprintf("pokerlab/vr-policy/%s/%d", id, iteration))
-}
-
-func (s *Store) own(ctx context.Context, id, lock string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -107,7 +94,7 @@ func (s *Store) own(ctx context.Context, id, lock string) error {
 		return fmt.Errorf("ledger requires an unowned run ID")
 	}
 	var acquired bool
-	err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))", lock).Scan(&acquired)
+	err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))", "pokerlab/run/"+id).Scan(&acquired)
 	if err != nil {
 		return err
 	}
@@ -116,11 +103,6 @@ func (s *Store) own(ctx context.Context, id, lock string) error {
 	}
 	s.runID = id
 	return nil
-}
-
-func (s *Store) NotifyVRPolicy(ctx context.Context, key string) error {
-	return s.exec(ctx, `SELECT pg_notify('pokerlab_vr_archive', $1::text)
-		WHERE EXISTS (SELECT 1 FROM pokerlab_tasks WHERE run_id=$1 AND task_key=$2 AND state='complete')`, s.runID, key)
 }
 
 // LockVRReplay serializes copying policy replay for a release with deletion
@@ -153,112 +135,6 @@ func (s *Store) Create(ctx context.Context, run Run) error {
 		run.ID, run.Version, run.Directory, run.Options, run.Rules)
 }
 
-// CreateContinuation starts at a committed source iteration without
-// importing its history or optimizer tasks. The destination payloads have
-// already passed SHA checks. Recheck all source receipts atomically.
-func (s *Store) CreateContinuation(ctx context.Context, run Run, source string, pins []Artifact, allowCommitted bool, students ...Artifact) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if run.ID == "" || run.ID != s.runID || run.ID == source || source == "" || run.Iteration < 1 || len(pins) == 0 {
-		return fmt.Errorf("invalid continuation ledger commit")
-	}
-	data, err := json.Marshal(pins)
-	if err != nil {
-		return err
-	}
-	converted, err := json.Marshal(students)
-	if err != nil {
-		return err
-	}
-	for _, a := range students {
-		if a.Name == "" || len(a.Digest) != 64 || a.Bytes <= 0 {
-			return fmt.Errorf("invalid converted checkpoint receipt")
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_runs (id, version, directory, options, rules, state, iteration)
-			SELECT $1,$2,$3,$4::jsonb,$5::jsonb,'running',$6::int
-			FROM pokerlab_runs src WHERE src.id=$7 AND src.iteration=$6::int
-			AND (src.state='complete' OR ($8::boolean AND src.state IN ('running', 'failed')))
-			AND EXISTS (SELECT 1 FROM pokerlab_generations g WHERE g.run_id=src.id AND g.iteration=src.iteration)
-			FOR SHARE OF src`,
-			run.ID, run.Version, run.Directory, run.Options, run.Rules, run.Iteration, source, allowCommitted)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("source run no longer has the requested committed boundary at generation %d", run.Iteration)
-		}
-		tag, err = tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt, artifact, digest, bytes, result)
-			SELECT $1,'parent/' || t.artifact,t.kind,t.digest,'complete',1,t.artifact,t.digest,t.bytes,'{}'::jsonb
-			FROM pokerlab_tasks t JOIN jsonb_to_recordset($3::jsonb) AS p("Name" text,"Digest" text,"Bytes" bigint)
-			ON t.artifact=p."Name" AND t.digest=p."Digest" AND t.bytes=p."Bytes"
-			WHERE t.run_id=$2 AND t.state='complete'`, run.ID, source, data)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != int64(len(pins)) {
-			return fmt.Errorf("source artifact receipts changed before continuation commit")
-		}
-		if len(students) != 0 {
-			tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt, artifact, digest, bytes, result)
-				SELECT $1,'transfer/' || p."Name",'train',p."Digest",'complete',1,p."Name",p."Digest",p."Bytes",'{}'::jsonb
-				FROM jsonb_to_recordset($2::jsonb) AS p("Name" text,"Digest" text,"Bytes" bigint)`, run.ID, converted)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() != int64(len(students)) {
-				return fmt.Errorf("not all converted checkpoints reached the ledger")
-			}
-		}
-		return nil
-	})
-}
-
-// CreateFork publishes the run, copied artifact receipts, and complete
-// prefix in one transaction. The caller holds the source run lock on a
-// second connection and has verified the destination bytes.
-func (s *Store) CreateFork(ctx context.Context, run Run, source string, names []string, history [][]byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if run.ID == "" || run.ID != s.runID || run.ID == source || len(names) == 0 || len(history) == 0 {
-		return fmt.Errorf("invalid frozen prefix ledger commit")
-	}
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO pokerlab_runs (id, version, directory, options, rules, state, iteration)
-			SELECT $1, $2, $3, $4::jsonb, $5::jsonb, 'running', $6::int
-			FROM pokerlab_runs WHERE id=$7 AND state='complete' AND iteration >= $6::int`,
-			run.ID, run.Version, run.Directory, run.Options, run.Rules, len(history), source)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("source run no longer has the committed prefix")
-		}
-		tag, err = tx.Exec(ctx, `INSERT INTO pokerlab_tasks (run_id, task_key, kind, plan_hash, state, attempt,
-				artifact, digest, bytes, result)
-			SELECT $1, 'prefix/' || artifact, kind, digest, 'complete', 1, artifact, digest, bytes, '{}'::jsonb
-			FROM pokerlab_tasks WHERE run_id=$2 AND state='complete' AND artifact=ANY($3::text[])`, run.ID, source, names)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != int64(len(names)) {
-			return fmt.Errorf("committed source artifact set changed")
-		}
-		for i, generation := range history {
-			if _, err := tx.Exec(ctx, `INSERT INTO pokerlab_generations (run_id, iteration, result)
-				VALUES ($1, $2, $3::jsonb)`, run.ID, i+1, generation); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 func (s *Store) Load(ctx context.Context) (Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -277,31 +153,6 @@ func (s *Store) Load(ctx context.Context) (Run, error) {
 func (s *Store) SetState(ctx context.Context, state, message string) error {
 	return s.exec(ctx, `UPDATE pokerlab_runs SET state=$2, error=$3, updated_at=now() WHERE id=$1`,
 		s.runID, state, message)
-}
-
-// RegretPlanHashes reads all attempted cohort regret tasks, including any
-// interrupted ones, before a resumed API admits a single new shard.
-func (s *Store) RegretPlanHashes(ctx context.Context, generation int) (map[string]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-	rows, err := s.conn.Query(ctx, `SELECT task_key, plan_hash FROM pokerlab_tasks
-		WHERE run_id=$1 AND kind='traverse' AND task_key LIKE $2`, s.runID,
-		fmt.Sprintf("p%04d-learner-__-regret-%04d-%%", generation, generation))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[string]string)
-	for rows.Next() {
-		var key, hash string
-		if err := rows.Scan(&key, &hash); err != nil {
-			return nil, err
-		}
-		out[key] = hash
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) Begin(ctx context.Context, key, kind, planHash string) (Task, error) {
@@ -358,23 +209,6 @@ func (s *Store) Fail(ctx context.Context, t Task, message string) error {
 		s.runID, t.Key, t.Attempt, message)
 }
 
-func (s *Store) Artifacts(ctx context.Context) ([]Artifact, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
-	defer cancel()
-	rows, err := s.conn.Query(ctx, `SELECT artifact, digest, bytes
-		FROM pokerlab_tasks WHERE run_id=$1 AND state='complete' ORDER BY task_key`, s.runID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Artifact, error) {
-		var a Artifact
-		err := row.Scan(&a.Name, &a.Digest, &a.Bytes)
-		return a, err
-	})
-}
-
 func (s *Store) Generations(ctx context.Context) ([][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -407,11 +241,6 @@ func (s *Store) Publish(ctx context.Context, iteration int, result []byte) error
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO pokerlab_generations (run_id, iteration, result)
 			VALUES ($1, $2, $3::jsonb)`, s.runID, iteration, result)
-		if err == nil && len(s.runID) > 3 && s.runID[:3] == "vr-" {
-			// A notification is delivered only after this transaction commits.
-			_, err = tx.Exec(ctx, `SELECT pg_notify('pokerlab_vr_archive', $1::text)
-				WHERE $2::jsonb->'policy' IS NOT NULL`, s.runID, result)
-		}
 		return err
 	})
 }

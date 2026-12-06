@@ -34,7 +34,7 @@ func TestHeadArenaIdentifiesItsRunAndNeverShowsReportsFromAnotherRun(t *testing.
 	if got := reports(); len(got) != 0 {
 		t.Fatalf("new run has reports before its first audit: %v", got)
 	}
-	report := HeadAuditReport{Protocol: HeadAuditProtocol, Run: "vr-league-v16", Iteration: 17,
+	report := HeadAuditReport{Protocol: HeadAuditProtocol, Run: "vr-league-other", Iteration: 17,
 		Formats: make([]HeadFormat, 3)}
 	if err := saveAudit(filepath.Join(dir, run+"-i00017-foreign.json"), report); err != nil {
 		t.Fatal(err)
@@ -49,18 +49,23 @@ func TestHeadArenaIdentifiesItsRunAndNeverShowsReportsFromAnotherRun(t *testing.
 }
 
 func TestHeadArenaValidatesDynamicFitFromCommittedRows(t *testing.T) {
-	p := OnePassProduction(17)
+	p := freshEpochParent(17)
 	sha := strings.Repeat("a", 64)
-	g := Generation{Iteration: 2, Config: p, AdvantageSeen: 55_000,
+	g := Generation{Iteration: 2, Config: p,
 		Shards:  []sealedShard{{Receipt: vr.ShardReceipt{Advantage: 12_000}}, {Receipt: vr.ShardReceipt{Advantage: 13_000}}},
 		Weights: map[string]ledger.Artifact{"R": {Digest: sha}, "r": {Digest: sha}},
 		Fits:    map[string]*vrwire.Result{}}
-	for role, rows := range map[string]int64{"R": 55_000, "r": 25_000} {
+	for role, rows := range map[string]int64{"R": 25_000, "r": 25_000} {
 		spec := budget(p.Recipe, role)
-		steps, sampled := onePassSize(rows, p.AdvBatch, spec.Steps)
+		epochs := p.AdvantageEpochs.forRole(role)
+		steps, sampled := epochs*13, int64(epochs)*rows // ceil(25,000/2048) batches per epoch
+		var order []string
+		for range epochs {
+			order = append(order, sha)
+		}
 		fit := &vrwire.Result{Sha256: sha, Steps: int32(steps), Sampled: sampled,
 			Parameters: int64(spec.MinParameters), Eligible: rows, Examples: rows, Seen: rows,
-			Batch: int32(p.AdvBatch), Microbatch: int32(p.MicroBatch), AdamSteps: int32(steps + 15), SelectionSha256: sha}
+			Batch: int32(p.AdvBatch), Microbatch: int32(p.MicroBatch), AdamSteps: int32(steps + 15), SelectionSha256: sha, AdvantageEpochSha256: order}
 		g.Fits[role] = fit
 		if err := validateHeadAuditFit(&g, role); err != nil {
 			t.Fatalf("valid dynamic %s fit rejected: %v", role, err)
@@ -76,17 +81,7 @@ func TestHeadArenaValidatesDynamicFitFromCommittedRows(t *testing.T) {
 		}
 		fit.Sha256 = sha
 	}
-	// The same dynamic counts are not a complete fit under a legacy plan.
-	g.Config = ScaledTrainingProduction(p.Seed)
-	fit := g.Fits["R"]
-	fit.Parameters = int64(g.Config.Recipe.R.MinParameters)
-	if err := validateHeadAuditFit(&g, "R"); err == nil {
-		t.Fatal("accepted a dynamic fit under the legacy plan")
-	}
-	fit.Steps = int32(g.Config.Recipe.R.Steps)
-	if err := validateHeadAuditFit(&g, "R"); err != nil {
-		t.Fatalf("legacy fit rejected: %v", err)
-	}
+
 }
 
 func TestPairedHeadArenaUsesIdenticalBlocks(t *testing.T) {

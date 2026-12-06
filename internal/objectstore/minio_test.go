@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"pokerlab/internal/ledger"
-	"pokerlab/internal/wire"
 
 	"github.com/minio/minio-go/v7"
 )
@@ -73,28 +71,17 @@ func TestMinIOSignedDataAndImmutableCheckpoint(t *testing.T) {
 	}
 	s.Register(a)
 	var staged bytes.Buffer
-	if err := s.StreamRegistered(ctx, s.Ref(a.Name), &staged); err != nil || staged.String() != "rows" {
-		t.Fatalf("read-only copy did not deliver the committed Strategy bytes: %v", err)
+	if err := s.StreamVerified(ctx, a, &staged); err != nil || staged.String() != "rows" {
+		t.Fatalf("verified read did not deliver the committed bytes: %v", err)
 	}
-	if err := s.StreamRegistered(ctx, "s3://foreign/weights.pt", &staged); err == nil {
-		t.Fatal("allowed an unregistered reference to be copied")
+	if _, err := s.Download(ctx, "s3://foreign/weights.pt"); err == nil {
+		t.Fatal("issued GET for a foreign reference")
 	}
-	stage, err := s.Stage(ctx, "weights.pt")
+	stage, err := s.StageFor(ctx, "weights.pt", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.CleanupStage(ctx, stage)
-	index, err := s.Index(ctx, stage, []string{s.Ref(a.Name)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sample wire.ArtifactLink
-	indexBytes := send(http.MethodGet, index.Url, "")
-	if index.Sha256 != sha(string(indexBytes)) ||
-		json.Unmarshal(indexBytes, &sample) != nil || string(send(http.MethodGet, sample.Url, "")) != "rows" {
-		t.Fatal("signed dataset index did not resolve to correct bytes")
-	}
-
 	send(http.MethodPut, stage.PutURL, "weights")
 	model, err := s.CommitUpload(ctx, stage, "weights.pt", sha("weights"))
 	if err != nil {
@@ -111,22 +98,22 @@ func TestMinIOSignedDataAndImmutableCheckpoint(t *testing.T) {
 	}
 	bad := model
 	bad.Digest = sha("changed")
-	if err := s.Verify(ctx, bad); err == nil || s.Name("s3://foreign/weights.pt") != "" {
+	if err := s.Verify(ctx, bad); err == nil {
 		t.Fatal("accepted invalid committed metadata")
 	}
-	fork, err := Open(ctx, fmt.Sprintf("minio-fork-test-%d", time.Now().UnixNano()), Bucket(), false)
+	league, err := Open(ctx, fmt.Sprintf("minio-league-test-%d", time.Now().UnixNano()), Bucket(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fork.RemoveArtifact(context.WithoutCancel(ctx), a.Name)
-	defer fork.RemoveArtifact(context.WithoutCancel(ctx), model.Name)
-	if err := fork.CopyVerified(ctx, s, a); err != nil || fork.Ref(a.Name) == s.Ref(a.Name) {
-		t.Fatalf("failed to clone into a separate namespace: %v", err)
+	const parent = "league-parent-R.pt"
+	defer league.RemoveArtifact(context.WithoutCancel(ctx), parent)
+	if err := league.CopyVerifiedAs(ctx, s, model, parent); err != nil {
+		t.Fatal(err)
 	}
-	if err := fork.CopyVerified(ctx, s, a); err == nil {
-		t.Fatal("overwrote a copied artifact")
+	if err := league.CopyVerifiedAs(ctx, s, model, parent); err != nil {
+		t.Fatalf("retry of sealed warm start: %v", err)
 	}
-	if err := fork.CopyVerified(ctx, s, bad); err == nil {
-		t.Fatal("copied checkpoint did not detect a bad digest")
+	if err := league.CopyVerifiedAs(ctx, s, bad, parent); err == nil {
+		t.Fatal("warm-start retry accepted a different digest")
 	}
 }

@@ -69,32 +69,24 @@ func validateLearnerAuditFit(g *Generation, role string, agent int) error {
 		fit.GetParameters() < int64(spec.MinParameters) || fit.GetParameters() > int64(spec.MaxParameters) {
 		return fmt.Errorf("generation %d has no sealed %s fit", g.Iteration, role)
 	}
-	if !p.OnePass {
-		if fit.GetSteps() != int32(spec.Steps) {
-			return fmt.Errorf("generation %d has an incomplete %s fit", g.Iteration, role)
-		}
-		return nil
+	if err := p.validateAdvantageEpochs(); err != nil {
+		return err
 	}
-
-	// One-pass budgets are ceilings. Reconstruct the actual input size from
-	// the committed receipts, without needing earlier models or raw shards.
-	rows := min(g.AdvantageSeen, int64(p.AdvantageCapacity))
+	// Reconstruct each learner's eligible rows from the sealed shard receipts.
 	epochs := p.AdvantageEpochs.forRole(role)
-	if role == "r" || epochs > 0 {
-		rows = 0
-		for _, shard := range g.Shards {
-			if agent == 0 {
-				rows += int64(shard.Receipt.Advantage)
-			} else {
-				rows += int64(shard.Receipt.LearnerAdvantage[agent-1])
-			}
+	var rows int64
+	for _, shard := range g.Shards {
+		if agent == 0 {
+			rows += int64(shard.Receipt.Advantage)
+		} else {
+			rows += int64(shard.Receipt.LearnerAdvantage[agent-1])
 		}
 	}
 	carried := int64(fit.GetAdamSteps()) - int64(fit.GetSteps())
 	if p.AdvBatch < 1 || p.MicroBatch != p.AdvBatch || carried < 0 || g.Iteration == 1 && carried != 0 {
 		return fmt.Errorf("generation %d has invalid %s fit settings", g.Iteration, role)
 	}
-	if err := checkEpochFit(fit, spec, p.AdvBatch, rows, rows, rows, carried, epochs, p.AdvantageEpochs.TailFifths, false); err != nil {
+	if err := checkAdaptiveFit(fit, spec, p.AdvBatch, rows, rows, rows, carried, epochs, false); err != nil {
 		return fmt.Errorf("generation %d %s: %w", g.Iteration, role, err)
 	}
 	return nil
@@ -104,10 +96,6 @@ type sealedHeadPair struct {
 	g     Generation
 	rules poker.Rules
 	job   vrwire.AuditLoad
-}
-
-func readSealedHeads(ctx context.Context, dsn, bucket, run string, iteration int) (*sealedHeadPair, error) {
-	return readSealedLearner(ctx, dsn, bucket, run, iteration, 0)
 }
 
 func readSealedLearner(ctx context.Context, dsn, bucket, run string, iteration, agent int) (*sealedHeadPair, error) {
@@ -169,17 +157,10 @@ func checkAuditEpochs(g *Generation, agent int) error {
 	if len(a) != e.R || len(b) != e.Instant || len(a) < len(b) {
 		return fmt.Errorf("missing learner epochs")
 	}
-	for i := range b {
-		if a[i] != b[i] {
-			return fmt.Errorf("mismatched learner epochs")
-		}
+	if !slices.Equal(a[:len(b)], b) {
+		return fmt.Errorf("mismatched learner epochs")
 	}
-	a, b = cumulative.GetAdvantageEpochPrefixSha256(), instant.GetAdvantageEpochPrefixSha256()
-	if epochTailRows(cumulative.GetEligible(), e.TailFifths) > 0 {
-		if len(a) != e.R+1 || len(b) != e.Instant+1 || len(a) < len(b) || !slices.Equal(a[:len(b)], b) {
-			return fmt.Errorf("learner %d fitted a different fractional Advantage prefix", agent)
-		}
-	} else if len(a) != 0 || len(b) != 0 {
+	if len(cumulative.GetAdvantageEpochPrefixSha256()) != 0 || len(instant.GetAdvantageEpochPrefixSha256()) != 0 {
 		return fmt.Errorf("unexpected fractional Advantage prefix")
 	}
 	return nil
@@ -203,12 +184,10 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 	if ref.Run == "" {
 		ref.Run = "fixed-grid-v1"
 	} else {
-		var model auditModel
-		ref, model, _, err = snapshot(ctx, dsn, bucket, ref, false)
+		ref, job.Reference, err = referenceArchive(ctx, dsn, bucket, ref)
 		if err != nil {
 			return out, err
 		}
-		job.Reference = model.archive
 	}
 	w, err := b.Wait(ctx)
 	if err != nil {

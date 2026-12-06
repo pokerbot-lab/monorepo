@@ -103,7 +103,7 @@ func CompareBundles(ctx context.Context, opt BundleArenaOptions) (report BundleA
 		if !runIDPattern.MatchString(m.Run) || m.Iteration < 1 || m.Agent < 0 || m.Agent > 3 ||
 			m.Observation != poker.ExactClockObservationVersion || m.Output != playgroundOutput ||
 			!shaRE.MatchString(m.PlanSHA) || !shaRE.MatchString(m.CumulativeSHA) || !shaRE.MatchString(m.InstantSHA) ||
-			m.Rules.LevelHands != 0 || vr.Spin4x().ValidateTrainingRules(m.Rules) != nil || seen[seal.SHA256] {
+			m.Rules.LevelHands != 0 || LeagueProduction(0).Recipe.ValidateTrainingRules(m.Rules) != nil || seen[seal.SHA256] {
 			return report, fmt.Errorf("invalid or duplicate VR export in %s", path)
 		}
 		if err := verifyPlaygroundExport(path, m.Run, m.Iteration, m.Agent, seal.Model); err != nil {

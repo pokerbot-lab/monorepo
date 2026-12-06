@@ -31,7 +31,6 @@ select { font: inherit; }
   <button id="overview" role="tab">Итерации</button>
   <button id="fits" role="tab">Обучение</button>
   <button id="replay" role="tab">Реплей</button>
-  <button id="snapshots" role="tab">Снимки и оценка</button>
   <button id="diagnostics" role="tab">Диагностика</button>
 </nav>
 <section role="tabpanel" id="panel" aria-live="polite"></section>
@@ -56,11 +55,11 @@ select { font: inherit; }
   <p id="probe-warning"></p>
   <div id="probe-results"></div>
 </section>
-<p><a href="/metrics">Prometheus</a> · <a id="grafana" href="http://127.0.0.1:3001/d/pokerlab-vr">Grafana</a> · <a href="http://127.0.0.1:8800/">Арена</a></p>
+<p><a href="/metrics">Prometheus</a> · <a href="http://127.0.0.1:3001/d/pokerlab-vr-league">Grafana</a> · <a href="http://127.0.0.1:8804/">Арена R/r</a></p>
 <script>
 const $ = id => document.getElementById(id);
-let status, reports = [], probes = [], probeError = false, probeFetched = 0;
-const tabs = ["overview", "fits", "replay", "snapshots", "diagnostics"];
+let status, probes = [], probeError = false, probeFetched = 0;
+const tabs = ["overview", "fits", "replay", "diagnostics"];
 const num = x => Number(x ?? 0).toLocaleString("ru-RU");
 const pct = x => (100 * x).toFixed(2) + "%";
 function table(rows) {
@@ -174,7 +173,6 @@ function render() {
   if (!status) return;
   $("subtitle").textContent = status.run + " · " + num(status.committed) + " / " + num(status.total) + " подтверждено";
   $("notice").textContent = status.failure || "";
-  $("grafana").href = "http://127.0.0.1:3001/d/" + (status.league ? "pokerlab-vr-league" : "pokerlab-vr");
   if (tab === "diagnostics") { renderProbe(); return; }
   $("panel").replaceChildren();
   const h = status.hand_rows;
@@ -192,8 +190,7 @@ function render() {
             ` попыток · ${num(h.learner_advantage?.[i])} строк R/r`])] : [])]);
   if (tab === "fits") table(Object.entries(status.heads).map(([k,v]) =>
       [k === "Pi" ? "Π" : k === "Q" && status.league ? "Q (общий)" : k, num(v.step) + " / " + num(v.steps) +
-        (v.epochs ? " · проход " + num(v.epoch) + " / " + num(v.epochs) +
-          (v.tail_epoch_fifths ? " (последний " + pct(v.tail_epoch_fifths / 5) + ")" : "") : "") +
+        (v.epochs ? " · проход " + num(v.epoch) + " / " + num(v.epochs) : "") +
        (v.batch ? " · батч " + num(v.batch) : "") + (v.microbatch ? " · микробатч " + num(v.microbatch) : "") +
        " · loss " + v.loss.toPrecision(5) + (status.config_version >= 13 && v.step ?
         " · ∥g∥ " + v.grad_norm.toPrecision(4) + " · клип " + pct(v.clipped / v.step) : "")]));
@@ -202,16 +199,7 @@ function render() {
       ["Всего принял буфер Π", num(status.pi_seen)],
       ...Object.entries(status.replay || {}).map(([k,v]) =>
         ["Заполнение " + (k === "Pi" ? "Π" : k), num(v.rows) + " / " + num(v.capacity)])]);
-  if (tab === "snapshots") {
-    const rows = Object.entries(status.archives).reverse().map(([n,sha]) => ["Π " + n, sha]);
-    for (const audit of reports) for (const f of audit.formats) {
-      rows.push(["Π " + audit.candidate.iteration + " · " + f.format,
-        pct(f.win_rate) + " (" + pct(f.block_ci95[0]) + " – " + pct(f.block_ci95[1]) + ") · "
-        + num(f.tournaments) + " турниров · против " + audit.reference.run
-        + (audit.reference.iteration ? " / " + audit.reference.iteration : "")]);
-    }
-    table(rows.length ? rows : [["Снимки", "Ещё нет опубликованных архивов"]]);
-  }
+
 }
 async function updateProbe() {
   if (Date.now() - probeFetched < 15000) return;
@@ -236,10 +224,9 @@ async function update() {
     if (!result.ok) throw new Error();
     const next = await result.json();
     if (status && status.run !== next.run) {
-      reports = []; probes = []; probeFetched = 0; probeError = false;
+      probes = []; probeFetched = 0; probeError = false;
     }
     status = next;
-    if (location.hash === "#snapshots") reports = await (await fetch("/evaluations")).json();
     render();
     if (location.hash === "#diagnostics") await updateProbe();
   } catch { $("notice").textContent = "Нет связи с VR admin"; }

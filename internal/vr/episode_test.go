@@ -14,7 +14,7 @@ import (
 
 func testRules(t *testing.T) poker.Rules {
 	t.Helper()
-	r, err := poker.LoadRules("../../config/spin3x4.json")
+	r, err := poker.LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
 	}

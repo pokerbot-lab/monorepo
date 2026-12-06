@@ -1,16 +1,13 @@
 import io
 from dataclasses import replace
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 import torch
 
-from .buffers import Advantage, Buffers, load_buffers, save_buffers
-from .dataset import Strategy, Transition
+from .buffers import Advantage, Buffers
+from .dataset import Transition
 from .fit import AdamWSettings, Fit, Head, Spec, configure_device, load_adamw, load_head, save_head
-from .pi_replay import PolicyRows, RecentRows
 from .replay import plan_advantage_epochs, plan_one_pass
 from .test_vr import sample_observation
 
@@ -23,10 +20,9 @@ SHA = "e" * 64
 
 
 def spec(role, batch=2, limit=3, shape=SMALL):
-    optimizer = (None if role == "Pi" else
-                 AdamWSettings(.9, .99 if role == "r" else .999, 1e-8, 1e-4 if role == "Q" else 1e-5, 1.))
-    return Spec(role, 1, SHA, shape, 17, limit, batch, .001 if optimizer is None else 3e-4,
-                microbatch=batch, cold_start=role == "Pi", reference_fit=True, one_pass=True, adamw=optimizer)
+    optimizer = AdamWSettings(.9, .99 if role == "r" else .999, 1e-8, 1e-4 if role == "Q" else 1e-5, 1.)
+    return Spec(role, 1, SHA, shape, 17, limit, batch, 3e-4, microbatch=batch,
+                advantage_epochs=int(role != "Q"), adamw=optimizer)
 
 
 def observations(count, events=0):
@@ -37,7 +33,7 @@ def observations(count, events=0):
 
 
 def critic_replay(raw, live=False):
-    replay = Buffers.empty(len(raw), 1, fifo_q=True)
+    replay = Buffers.empty(len(raw), 1)
     replay.q.rows = [Transition(x, 0, 1, 0. if live else .2, x if live else b"", x if live else b"", 0)
                      for x in raw]
     replay.q.seen = len(raw)
@@ -48,13 +44,6 @@ def frozen(device=CPU, shape=SMALL):
     return {role: shape.build(role, device)[0].eval().requires_grad_(False) for role in ("R", "r")}
 
 
-def pi_replay(raw):
-    rows = RecentRows(len(raw))
-    for i, x in enumerate(raw):
-        rows.put(i, Strategy(x, STRATEGY, 1))
-    return PolicyRows([], rows, 0, len(raw))
-
-
 class TestOnePass(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,29 +51,12 @@ class TestOnePass(unittest.TestCase):
 
     def test_selection_cap_tail_and_determinism(self):
         for n, cap, length in ((0, 2, 0), (1, 2, 1), (7, 2, 4), (7, 4, 7)):
-            order, sizes, sha = plan_one_pass(n, 2, cap, 17, SHA)
+            order, sha = plan_one_pass(n, 2, cap, 17, SHA)
             self.assertEqual(len(order), length)
             self.assertEqual(len(set(order)), length)
-            self.assertEqual((order, sizes, sha), plan_one_pass(n, 2, cap, 17, SHA))
-        order, _, _ = plan_one_pass(100, 8, 2, 17, SHA)
+            self.assertEqual((order, sha), plan_one_pass(n, 2, cap, 17, SHA))
+        order, _ = plan_one_pass(100, 8, 2, 17, SHA)
         self.assertNotEqual(order, plan_one_pass(100, 8, 2, 18, SHA)[0])
-
-    def test_fifo_wrap_keeps_ages_and_modes(self):
-        raw = list(observations(5))
-        with TemporaryDirectory() as root:
-            path = Path(root) / "replay.parquet"
-            replay = Buffers.empty(2, 1, fifo_q=True, advantage_capacity=3)
-            for t, part in enumerate((raw[:2], raw[2:]), 1):
-                q = critic_replay(part)
-                replay.update(t, 3, (((x, TARGET), transition) for x, transition in zip(part, q.q.rows)), q_only=True)
-                save_buffers(path, replay)
-                replay = load_buffers(path, t, (2, 1), ("q", "advantage"), advantage_capacity=3)
-            self.assertEqual(replay.advantage.seen, 5)
-            self.assertEqual(replay.advantage.rows, [Advantage(x, TARGET, 2) for x in (raw[3], raw[4], raw[2])])
-            self.assertEqual(replay.q.seen, 5)
-            self.assertEqual({q.q for q in replay.q.rows}, set(raw[-2:]))
-            with self.assertRaises(ValueError):
-                load_buffers(path, 2, (2, 1))
 
     def test_adamw_carries_every_head_and_resumes_tail_exactly(self):
         raw = list(observations(5))
@@ -100,7 +72,7 @@ class TestOnePass(unittest.TestCase):
                 archive.seek(0)
                 parent[role] = load_head(archive, role, 1, SMALL, CPU)
                 carried = replace(first.spec, iteration=2, carry_adam=True, carried_steps=3)
-                if role == "r":
+                if role != "Q":
                     with self.assertRaisesRegex(ValueError, "this collection"):
                         archive.seek(0)
                         Fit(carried, CPU, inputs, parent, load_adamw(archive, carried))
@@ -132,17 +104,6 @@ class TestOnePass(unittest.TestCase):
                 if role == "Q":
                     for a, b in zip(fit.target_q.parameters(), resumed.target_q.parameters()):
                         torch.testing.assert_close(a, b, rtol=0, atol=0)
-
-    def test_old_advantage_is_not_added_again(self):
-        x = next(observations(1))
-        first = Fit(spec("R"), CPU, [], {})
-        self.assertEqual(first.steps, 0)
-        previous = first.model.eval().requires_grad_(False)
-        opt = first.optimizer.state_dict()
-        second = replace(first.spec, iteration=2, carry_adam=True)
-        fit = Fit(second, CPU, [Advantage(x, TARGET, 1), Advantage(x, TARGET, 2)], {"R": previous}, opt)
-        self.assertAlmostEqual(fit._advantage([Advantage(x, TARGET, 1)], None).item(), 0.)
-        self.assertGreater(fit._advantage([Advantage(x, TARGET, 2)], None).item(), 0.)
 
     def test_league_r_decay_transition_keeps_moments_and_resumes_exactly(self):
         first_spec = replace(spec("r", 2, 24), league_offset=122, advantage_epochs=4)
@@ -240,7 +201,7 @@ class TestOnePass(unittest.TestCase):
         fit = Fit(capped, CPU, rows, {"R": teacher})
         d = 1 / (1 + 122**-2.3)
         want = (12 - (12*d-5))**2 + (12+8)**2 + (12-8)**2 + (12-(12*d-12))**2
-        self.assertAlmostEqual(fit._advantage(rows, None).item(), want, places=3)
+        self.assertAlmostEqual(fit._advantage(rows).item(), want, places=3)
         self.assertNotIn("r_target_cap", raw.checkpoint_spec())
         self.assertEqual(capped.checkpoint_spec()["r_target_cap"], 8.)
         fit.advance()
@@ -277,7 +238,7 @@ class TestOnePass(unittest.TestCase):
         # At iteration 2 d=1/2. Student .25 and teacher contribution .125;
         # a negative fresh advantage is not clamped after addition.
         first_loss = sum((.25 - (.125 + TARGET[a]))**2 for a in (0, 1, 2, 5))
-        self.assertAlmostEqual(fit._advantage(rows, None).item(), first_loss, places=6)
+        self.assertAlmostEqual(fit._advantage(rows).item(), first_loss, places=6)
         for _ in range(4):  # First batch of the second epoch, before its tail.
             fit.advance()
         path = io.BytesIO()
@@ -294,29 +255,18 @@ class TestOnePass(unittest.TestCase):
         for a, b in zip(parent["R"].parameters(), init):
             torch.testing.assert_close(a, b, rtol=0, atol=0)
 
-    def test_pi_selects_each_observation_at_most_once(self):
-        raw = list(observations(5))
-        fit = Fit(spec("Pi"), CPU, pi_replay(raw + raw[:3]), {})
-        self.assertEqual((fit.examples, fit.eligible, fit.sampled, fit.steps), (8, 5, 5, 3))
-        self.assertEqual({fit.rows[i].observation for i in fit.order}, set(raw))
-        self.assertEqual(sum(fit.sizes), 8)
-        fit.run(lambda _: None, lambda *_: None)
-        self.assertEqual(fit.adam_steps(), 3)
-
-
 @unittest.skipUnless(os.getenv("POKERLAB_VR_GPU_BATCH_CHECK") == "1", "requires exclusive CUDA access")
 class TestProductionBatch(unittest.TestCase):
     def test_full_batch_long_history(self):
         device = configure_device("cuda", 1)
         raw = list(observations(2048, 127))
         main = Head(128, 3, 512, 679809, 679809)
-        dims = {"R": main, "r": Head(96, 2, 384, 275137, 275137), "Q": main,
-                "Pi": Head(192, 4, 768, 1956097, 1956097)}
+        dims = {"R": main, "r": Head(96, 2, 384, 275137, 275137), "Q": main}
         for role, shape in dims.items():
             with self.subTest(role=role):
                 torch.cuda.empty_cache()
                 torch.cuda.reset_peak_memory_stats()
-                inputs = (pi_replay(raw) if role == "Pi" else critic_replay(raw, live=True) if role == "Q"
+                inputs = (critic_replay(raw, live=True) if role == "Q"
                           else [Advantage(x, TARGET, 2 if role == "R" else 1) for x in raw])
                 s = spec(role, 2048, 1, shape)
                 if role in ("R", "r"):

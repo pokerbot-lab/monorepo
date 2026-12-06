@@ -24,20 +24,6 @@ type Recipe struct {
 	QCapacity, PiCapacity                 int
 }
 
-// Spin4x is the production budget, not a pilot configuration. The final
-// parameter counts must be verified by the worker before training.
-func Spin4x() Recipe {
-	return Recipe{
-		Iterations: 10000, Episodes: 10000, ProtectedStarts: 500,
-		Epsilon: .6, Alpha: 2.3, Gamma: 2, PayoutBuyIns: [poker.Seats]int{4, 0, 0},
-		R:         HeadBudget{750, 192, 5, 1024, 2000000, 5000000},
-		Instant:   HeadBudget{750, 128, 4, 768, 1000000, 2000000},
-		Q:         HeadBudget{1000, 192, 5, 1024, 2000000, 5000000},
-		Pi:        HeadBudget{5000, 192, 4, 768, 1000000, 3000000},
-		QCapacity: 1000000, PiCapacity: 1000000,
-	}
-}
-
 func (r Recipe) ValidateTrainingRules(rules poker.Rules) error {
 	if err := rules.Validate(); err != nil {
 		return err

@@ -13,55 +13,26 @@ import (
 	"pokerlab/internal/vr"
 )
 
-func sharedLeagueBudgetFixture() Plan {
-	p := FreshEpochProduction(20261201)
-	p.Version, p.League.Offset = leagueVersion, 122
-	p.League.OriginRun, p.League.Exploration = "vr-v14", [3]float64{.1, .3, .5}
+func leagueBudgetFixture() Plan {
+	p := LeagueProduction(20261201)
+	p.League.OriginRun, p.League.Offset = "vr-v14", 122
 	return p
 }
 
-func TestLeagueRebaseFreezesEqualExplorationAndFractionalEpochs(t *testing.T) {
-	p := sharedLeagueBudgetFixture().rebaseLeague()
-	if p.Version != leagueRebaseVersion || p.League.Offset != 122 ||
-		p.League.Exploration != ([3]float64{.4, .4, .4}) ||
-		p.Recipe.Episodes != 240_000 || p.Recipe.ProtectedStarts != 12_000 ||
-		p.League.AttemptsPerLearner != 80_000 || p.validateAdvantageEpochs() != nil {
-		t.Fatalf("incorrect v16 contract: %+v", p)
-	}
-	for _, v := range []struct {
-		head string
-		rows int64
-		step int
-	}{{"R", 899910, 442}, {"r", 337466, 166}} {
-		got, rows, err := adaptiveEpochFitSize(140611, 2048, budget(p.Recipe, v.head).Steps,
-			p.AdvantageEpochs.forRole(v.head), p.AdvantageEpochs.TailFifths)
-		if err != nil || got != v.step || rows != v.rows {
-			t.Errorf("%s fractional fit: %d steps / %d rows: %v", v.head, got, rows, err)
-		}
-	}
-	prev := sharedLeagueBudgetFixture()
-	if p.validate(prev) == nil || prev.validate(p) == nil {
-		t.Fatal("v16 must not rewrite a frozen v15 run")
-	}
-}
-
 func TestClippedLeagueFreezesCapsExplorationAndWholeEpochs(t *testing.T) {
-	old := sharedLeagueBudgetFixture().rebaseLeague()
-	p := sharedLeagueBudgetFixture().clippedLeague()
-	want := old
-	want.Version, want.League.Exploration = 17, [3]float64{.1, .1, .1}
-	want.AdvantageEpochs = AdvantageEpochs{R: 8, Instant: 4}
-	want.League.AdvantageISCap, want.League.RTargetCap = 5, 8
-	if p != want || p.validateAdvantageEpochs() != nil {
-		t.Fatalf("v17 changed more than its contract: %+v", p)
+	p := leagueBudgetFixture()
+	if p.Version != 17 || p.League.Exploration != ([3]float64{.1, .1, .1}) || p.League.AdvantageISCap != 5 || p.League.RTargetCap != 8 ||
+		p.AdvantageEpochs != (AdvantageEpochs{R: 8, Instant: 4}) || p.League.AttemptsPerLearner != 80_000 || p.Recipe.Episodes != 240_000 ||
+		p.Recipe.ProtectedStarts != 12_000 || p.validateAdvantageEpochs() != nil {
+		t.Fatalf("incorrect v17 contract: %+v", p)
 	}
 	for _, v := range []struct {
 		head string
 		rows int64
 		step int
 	}{{"R", 1124888, 552}, {"r", 562444, 276}} {
-		got, rows, err := adaptiveEpochFitSize(140611, 2048, budget(p.Recipe, v.head).Steps,
-			p.AdvantageEpochs.forRole(v.head), p.AdvantageEpochs.TailFifths)
+		got, rows, err := adaptiveFitSize(140611, 2048, budget(p.Recipe, v.head).Steps,
+			p.AdvantageEpochs.forRole(v.head))
 		if err != nil || got != v.step || rows != v.rows {
 			t.Errorf("%s full fit: %d steps / %d rows: %v", v.head, got, rows, err)
 		}
@@ -72,20 +43,14 @@ func TestClippedLeagueFreezesCapsExplorationAndWholeEpochs(t *testing.T) {
 		func(q *Plan) { q.League.RTargetCap = 5 },
 		func(q *Plan) { q.AdvantageEpochs.Instant = 3 },
 		func(q *Plan) { q.AdvantageEpochs = AdvantageEpochs{} },
-		func(q *Plan) { q.Version = leagueRebaseVersion },
+		func(q *Plan) { q.Version-- },
+		func(q *Plan) { q.AdvantageEpochs.TailFifths = 1 },
 	} {
 		q := p
 		change(&q)
 		if q.validateAdvantageEpochs() == nil || q.validate(p) == nil {
 			t.Fatalf("accepted a different v17 plan: %+v", q)
 		}
-	}
-	if p.validate(old) == nil || old.validate(p) == nil {
-		t.Fatal("v17 must not rewrite a frozen v16 run")
-	}
-	raw, err := json.Marshal(old)
-	if err != nil || bytes.Contains(raw, []byte(`"AdvantageISCap"`)) || bytes.Contains(raw, []byte(`"RTargetCap"`)) {
-		t.Fatalf("legacy descriptors must not serialize disabled caps: %v", err)
 	}
 	w := &Worker{logicalBatch: true, referenceFit: true, partitionedPi: true, onePass: true, advantageEpochs: true, league: true}
 	if _, err := (store{}).withWorker(t.Context(), w, poker.Rules{}, p, "", Runtime{}, 1, Generation{}); err == nil ||
@@ -95,8 +60,8 @@ func TestClippedLeagueFreezesCapsExplorationAndWholeEpochs(t *testing.T) {
 }
 
 func TestRetunedInstantChangesOnlyTheRequestedUnfrozenBoundary(t *testing.T) {
-	base := sharedLeagueBudgetFixture().clippedLeague()
-	rt := Runtime{League: true, LeagueInstantFrom: 18}
+	base := leagueBudgetFixture()
+	rt := Runtime{LeagueInstantFrom: 18}
 	read := func(rt Runtime, previous Plan, iteration int) Plan {
 		t.Helper()
 		out, err := proposedIterationPlan(rt, previous, iteration)
@@ -129,41 +94,7 @@ func TestRetunedInstantChangesOnlyTheRequestedUnfrozenBoundary(t *testing.T) {
 	}
 }
 
-func TestLeagueBudgetPromotionChangesOnlyCollectionQuotas(t *testing.T) {
-	previous := sharedLeagueBudgetFixture()
-	oldJSON, err := json.Marshal(previous)
-	if err != nil || bytes.Contains(oldJSON, []byte(`"AttemptsPerLearner"`)) {
-		t.Fatalf("legacy descriptor serialization changed: %v", err)
-	}
-	rt := Runtime{League: true, LeagueAttempts: 80_000}
-	raw, err := proposedIterationPlan(rt, previous, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := previous
-	next.Recipe.Episodes, next.Recipe.ProtectedStarts, next.League.AttemptsPerLearner = 240_000, 12_000, 80_000
-	var read Plan
-	if err := json.Unmarshal(raw, &read); err != nil || read != next {
-		t.Fatalf("budget revision changed more than the quotas: %+v / %v", read, err)
-	}
-	for _, restart := range []Runtime{rt, {League: true}} {
-		again, err := proposedIterationPlan(restart, next, 3)
-		if err != nil || !bytes.Equal(again, raw) {
-			t.Fatalf("budget did not survive restart: %v", err)
-		}
-	}
-	bad := next
-	bad.Recipe.QCapacity++
-	if bad.validate(previous) == nil || previous.validate(next) == nil {
-		t.Fatal("accepted a different replay capacity or reverted a promoted budget")
-	}
-	rt.LeagueAttempts++
-	if _, err := proposedIterationPlan(rt, previous, 2); err == nil {
-		t.Fatal("unexpected per-learner budget accepted")
-	}
-}
-
-func TestLeagueBudgetPreservesFrozenPlan(t *testing.T) {
+func TestRetunedInstantPreservesFrozenPlan(t *testing.T) {
 	dsn := os.Getenv("POKERLAB_VR_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires private PostgreSQL")
@@ -182,7 +113,7 @@ func TestLeagueBudgetPreservesFrozenPlan(t *testing.T) {
 		}
 		return s
 	}
-	base := sharedLeagueBudgetFixture()
+	base := leagueBudgetFixture()
 	rules, err := poker.LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +139,7 @@ func TestLeagueBudgetPreservesFrozenPlan(t *testing.T) {
 
 	s = open()
 	defer s.Close()
-	rt := Runtime{League: true, LeagueAttempts: 80_000}
+	rt := Runtime{LeagueInstantFrom: 2}
 	propose := func() ([]byte, error) { return proposedIterationPlan(rt, base, 2) }
 	resumed, err := s.VRIterationPlan(ctx, 1, func() ([]byte, error) { return proposedIterationPlan(rt, base, 1) })
 	if err != nil || !bytes.Equal(first, resumed) {
@@ -219,8 +150,8 @@ func TestLeagueBudgetPreservesFrozenPlan(t *testing.T) {
 	}
 	upgraded, err := s.VRIterationPlan(ctx, 2, propose)
 	var next Plan
-	if err != nil || json.Unmarshal(upgraded, &next) != nil || next != base.withPerLearnerBudget() {
-		t.Fatalf("did not promote the first unfrozen plan: %v", err)
+	if err != nil || json.Unmarshal(upgraded, &next) != nil || next != base.withRetunedInstant() {
+		t.Fatalf("did not retune the first unfrozen plan: %v", err)
 	}
 	s.Close()
 
@@ -228,6 +159,6 @@ func TestLeagueBudgetPreservesFrozenPlan(t *testing.T) {
 	defer s.Close()
 	resumed, err = s.VRIterationPlan(ctx, 2, func() ([]byte, error) { return proposedIterationPlan(Runtime{}, base, 2) })
 	if err != nil || !bytes.Equal(resumed, upgraded) {
-		t.Fatalf("promoted plan not retained on a resume without the flag: %v", err)
+		t.Fatalf("retuned plan not retained on a resume without the flag: %v", err)
 	}
 }

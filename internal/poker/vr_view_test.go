@@ -7,7 +7,7 @@ import (
 )
 
 func TestBaselineViewIsPrivateToBeneficiary(t *testing.T) {
-	rules, err := LoadRules("../../config/spin3x4.json")
+	rules, err := LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestBaselineViewIsPrivateToBeneficiary(t *testing.T) {
 }
 
 func TestTournamentHandWalkMatchesOriginalEngine(t *testing.T) {
-	r, err := LoadRules("../../config/spin3x4.json")
+	r, err := LoadRules("../../config/spin3x4-vr.json")
 	if err != nil {
 		t.Fatal(err)
 	}

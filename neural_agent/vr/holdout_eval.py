@@ -90,7 +90,7 @@ def pilot_fit(job, before, pilot, cache, rows, attempts, device):
     plan = hashlib.sha256(f'vr-holdout-pilot-v1:{job["plan_sha256"]}:{job["seed"]}:{pilot["agent"]}'.encode()).hexdigest()
     spec = Spec("R", job["iteration"], plan, Head(**before["shape"]), seed,
                 steps * 8, batch, pilot["learning_rate"], job["alpha"], job["gamma"],
-                microbatch=batch, reference_fit=True, carry_adam=True, one_pass=True,
+                microbatch=batch, carry_adam=True,
                 adamw=AdamWSettings(**pilot["adamw"]), carried_steps=pilot["carried_steps"],
                 advantage_epochs=8, league_offset=job["offset"], r_target_cap=pilot.get("r_target_cap", 0.))
     with cache.fetch(pb.Link(**before["file"])) as path:

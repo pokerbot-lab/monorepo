@@ -13,7 +13,6 @@ class TableEncoder(nn.Module):
         super().__init__()
         self.width = width
         self.recompute_long_attention = False
-        self.recompute_token_chunks = False
         self.card_id = nn.Embedding(53, width, padding_idx=0)
         self.rank = nn.Embedding(14, width, padding_idx=0)
         self.suit = nn.Embedding(5, width, padding_idx=0)
@@ -79,8 +78,6 @@ class TableEncoder(nn.Module):
         mask = torch.cat((first, ~legal, missing, padding), dim=1)
         if torch.jit.is_scripting():
             encoded = self.encoder(tokens, src_key_padding_mask=mask)
-        elif self.recompute_token_chunks and self.training and events.shape[1] > 24:
-            encoded = self._recompute_chunked(tokens, mask)
         elif self.recompute_long_attention and self.training and events.shape[1] > 48:
             # Keep the physical microbatch intact on long histories by
             # recomputing each Transformer block during backward.
@@ -94,28 +91,6 @@ class TableEncoder(nn.Module):
         for layer in self.encoder.layers:
             tokens = checkpoint(layer, tokens, src_key_padding_mask=mask, use_reentrant=False)
         return self.encoder.norm(tokens)
-
-    @torch.jit.unused
-    def _recompute_chunked(self, tokens, mask):
-        # Attention still sees the entire sequence and batch. The position-wise
-        # FFN is independent across tokens, so recompute its intermediates a
-        # sequence slice at a time without splitting rows or accumulating steps.
-        def attention(layer, x, padding):
-            y = layer.norm1(x)
-            y = layer.self_attn(y, y, y, key_padding_mask=padding, need_weights=False)[0]
-            return x + layer.dropout1(y)
-
-        def feed_forward(layer, x):
-            y = layer.linear1(layer.norm2(x))
-            y = layer.linear2(layer.dropout(layer.activation(y)))
-            return x + layer.dropout2(y)
-
-        for layer in self.encoder.layers:
-            tokens = checkpoint(attention, layer, tokens, mask, use_reentrant=False)
-            tokens = torch.cat([checkpoint(feed_forward, layer, part, use_reentrant=False)
-                                for part in tokens.split(16, dim=1)], dim=1)
-        return self.encoder.norm(tokens)
-
 
 class ActionHead(nn.Module):
     def __init__(self, width, blocks, ffn):
@@ -133,7 +108,7 @@ class ActionHead(nn.Module):
 
 
 class DecisionHead(ActionHead):
-    """R, r and Π only accept the actor's public-plus-own-cards view."""
+    """R and r only accept the actor's public-plus-own-cards view."""
 
     def forward(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
                 padding: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
@@ -166,21 +141,8 @@ class LeagueCriticHead(ActionHead):
         return self.head(x).squeeze(-1).float().masked_fill(~legal, 0)
 
 
-class ReleasePolicy(nn.Module):
-    """Standalone actor-only graph. No Q, R, r or simulator input."""
-
-    def __init__(self, pi_net):
-        super().__init__()
-        self.pi_net = pi_net
-
-    def forward(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
-                padding: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
-        logits = self.pi_net(cards, g, events, padding, legal)
-        return logits.masked_fill(~legal, -torch.inf).softmax(dim=-1)
-
-
 def build_head(role, width, blocks, ffn, min_parameters, max_parameters, lineup=False):
-    if role not in ("R", "r", "Q", "Pi") or width < 32 or width % 32 or min(blocks, ffn, min_parameters) <= 0:
+    if role not in ("R", "r", "Q") or width < 32 or width % 32 or min(blocks, ffn, min_parameters) <= 0:
         raise ValueError("invalid VR model role or dimensions")
     if lineup and role != "Q":
         raise ValueError("only the critic may see policy identities")

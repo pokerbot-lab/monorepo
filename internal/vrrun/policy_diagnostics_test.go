@@ -95,7 +95,7 @@ func TestAdminReadsMatchingPolicyProbeReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := NewMonitor(run, 10000, "")
+	m := NewMonitor(run, 10000)
 	m.LoadPolicyReportsFrom(dir)
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/policy-diagnostics", nil))
@@ -111,15 +111,17 @@ func TestAdminReadsMatchingPolicyProbeReports(t *testing.T) {
 
 func TestAdminReadsAllLeagueLearners(t *testing.T) {
 	dir := t.TempDir()
-	run, sha := "vr-league-probe-test", strings.Repeat("a",64)
-	for agent:=1; agent<=3; agent++ {
-		path := learnerPolicyReportPath(dir,run,1,agent)
-		report := policyProbeReport{Protocol:policyProbeProtocol,Run:run,Iteration:1,PolicyIteration:124,Agent:agent,
-			BankSHA:sha,CumulativeSHA:sha,InstantSHA:sha,Groups:make([]policyProbeGroup,12)}
-		if err:=saveAudit(path,report);err!=nil { t.Fatal(err) }
+	run, sha := "vr-league-probe-test", strings.Repeat("a", 64)
+	for agent := 1; agent <= 3; agent++ {
+		path := learnerPolicyReportPath(dir, run, 1, agent)
+		report := policyProbeReport{Protocol: policyProbeProtocol, Run: run, Iteration: 1, PolicyIteration: 124, Agent: agent,
+			BankSHA: sha, CumulativeSHA: sha, InstantSHA: sha, Groups: make([]policyProbeGroup, 12)}
+		if err := saveAudit(path, report); err != nil {
+			t.Fatal(err)
+		}
 	}
-	out := readPolicyReports(dir,run)
-	if len(out)!=3 || out[0].Agent!=3 || out[1].Agent!=2 || out[2].Agent!=1 || out[2].PolicyIteration!=124 {
-		t.Fatalf("incorrect independent league diagnostics: %v",out)
+	out := readPolicyReports(dir, run)
+	if len(out) != 3 || out[0].Agent != 3 || out[1].Agent != 2 || out[2].Agent != 1 || out[2].PolicyIteration != 124 {
+		t.Fatalf("incorrect independent league diagnostics: %v", out)
 	}
 }

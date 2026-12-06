@@ -1,13 +1,9 @@
 package vrrun
 
 import (
-	"archive/tar"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/vrwire"
@@ -115,81 +111,4 @@ func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, ra
 		replay.Parts = append(append([]ledger.Artifact(nil), replay.Parts...), task.Artifact)
 	}
 	return &replay, nil
-}
-
-type piBundle struct {
-	Format            string `json:"format"`
-	Iteration         int    `json:"iteration"`
-	Capacity          int    `json:"capacity"`
-	HistoryIteration  int    `json:"history_iteration"`
-	HistoryQCapacity  int    `json:"history_q_capacity"`
-	HistoryPiCapacity int    `json:"history_pi_capacity"`
-	HistorySeen       int64  `json:"history_seen"`
-	RecentSeen        int64  `json:"recent_seen"`
-}
-
-// Only an explicit manual fit builds a single portable bundle. Its copy is
-// durable across rotation even if publication is interrupted after pinning.
-func (s store) bundlePi(ctx context.Context, f *os.File, g Generation) (any, string, int64, error) {
-	p := g.PiReplay
-	manifest := piBundle{"pokerlab-vr-pi-bundle-v1", g.Iteration, g.Config.Recipe.PiCapacity,
-		p.HistoryIteration, p.HistoryQCapacity, p.HistoryPiCapacity, p.HistorySeen, g.PiSeen - p.HistorySeen}
-	body, err := json.Marshal(manifest)
-	if err != nil {
-		return nil, "", 0, err
-	}
-	hash := sha256.New()
-	tw := tar.NewWriter(io.MultiWriter(f, hash))
-	header := func(name string, size int64) error {
-		return tw.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: size})
-	}
-	copyObject := func(name string, a ledger.Artifact) error {
-		if err := header(name, a.Bytes); err != nil {
-			return err
-		}
-		return s.objects.StreamVerified(ctx, a, tw)
-	}
-	if err := header("manifest.json", int64(len(body))); err != nil {
-		return nil, "", 0, err
-	}
-	if _, err := tw.Write(body); err != nil {
-		return nil, "", 0, err
-	}
-	if p.HistorySeen > 0 {
-		if err := copyObject("history.parquet", p.History); err != nil {
-			return nil, "", 0, err
-		}
-	}
-	for i, a := range p.Parts {
-		if err := copyObject(fmt.Sprintf("recent-%04d.parquet", i), a); err != nil {
-			return nil, "", 0, err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return nil, "", 0, err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return nil, "", 0, err
-	}
-	return manifest, fmt.Sprintf("%x", hash.Sum(nil)), info.Size(), nil
-}
-
-func (s store) pinPolicyReplay(ctx context.Context, key string, g Generation) (ledger.Task, error) {
-	unlock, err := s.db.LockVRReplay(ctx)
-	if err != nil {
-		return ledger.Task{}, err
-	}
-	defer unlock()
-	if g.PiReplay != nil {
-		return s.localTask(ctx, key, "tar", inputPlan{g.PlanSHA, g.Iteration,
-			"manual-pi-v1/replay", g.PiReplay.artifacts(), 0, 0}, func(f *os.File) (any, string, int64, error) {
-			return s.bundlePi(ctx, f, g)
-		})
-	}
-	return s.localTask(ctx, key, "parquet", inputPlan{g.PlanSHA, g.Iteration, "manual-pi-v1/replay",
-		[]ledger.Artifact{g.Buffers}, 0, 0}, func(f *os.File) (any, string, int64, error) {
-		err := s.objects.StreamVerified(ctx, g.Buffers, f)
-		return g.Buffers, g.Buffers.Digest, g.Buffers.Bytes, err
-	})
 }

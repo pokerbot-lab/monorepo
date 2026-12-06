@@ -34,15 +34,9 @@ def predictive_scores(previous, immediate, legal, iteration, alpha):
             + immediate.detach().double()).masked_fill(~legal, 0)
 
 
-def advantage_loss(outputs, target, legal, multiplicity=None, normalizer=None):
-    """Weighted deduplication can preserve the original row-level objective."""
+def advantage_loss(outputs, target, legal):
     masked = (outputs.float() - target.detach().float()).masked_fill(~legal, 0)
-    errors = masked.square().sum(-1)
-    if multiplicity is not None:
-        if normalizer is None or normalizer <= 0:
-            raise ValueError("weighted targets require the fit-wide mean multiplicity")
-        errors = errors * (multiplicity.detach() / normalizer)
-    return errors.mean()
+    return masked.square().sum(-1).mean()
 
 
 def critic_target(rewards, done, next_values, next_policy, next_legal):
@@ -56,14 +50,3 @@ def critic_target(rewards, done, next_values, next_policy, next_legal):
 def critic_loss(values, chosen, target):
     predictions = values.float().gather(1, chosen[:, None]).squeeze(1)
     return (predictions - target.detach().float()).square().mean()
-
-
-def average_policy_loss(logits, labels, legal, source_iteration, iteration, gamma, multiplicity=None):
-    if iteration < 1 or not math.isfinite(gamma) or gamma <= 0:
-        raise ValueError("invalid average-strategy weight")
-    prob = logits.float().masked_fill(~legal, -torch.inf).softmax(-1)
-    target = labels.detach().float()
-    weight = (source_iteration.detach().float() / iteration).pow(gamma)
-    if multiplicity is not None:
-        weight = weight * multiplicity.detach().float()
-    return ((prob - target).square().sum(-1) * weight).mean()

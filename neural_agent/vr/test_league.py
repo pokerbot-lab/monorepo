@@ -10,7 +10,7 @@ from .buffers import load_buffers, save_buffers
 from .dataset import Strategy, Transition
 from .fit import Fit, configure_device, load_adamw, load_head, save_head
 from .observations import collate
-from .pi_replay import PolicyRows, load_recent, write_part
+from .pi_replay import load_recent, write_part
 from .test_one_pass import CPU, SMALL, STRATEGY, critic_replay, observations, spec
 
 
@@ -84,7 +84,7 @@ class TestLeague(unittest.TestCase):
         with TemporaryDirectory() as d:
             q = Path(d,"q.parquet")
             save_buffers(q,replay,league=True)
-            back = load_buffers(q,1,(7,1),("q",),league=True)
+            back = load_buffers(q,1,(7,1),league=True)
             self.assertEqual([x.lineup for x in back.q.rows],[lineup]*7)
             with self.assertRaises(ValueError):
                 load_buffers(q,1,(7,1))
@@ -94,7 +94,3 @@ class TestLeague(unittest.TestCase):
             write_part(p,rows,range(7),1,7,0,7,True,league=True)
             recovered = load_recent((p,),7,7,1)
             self.assertEqual(list(recovered.teacher),list(teachers))
-            policy = PolicyRows([],recovered,0,7)
-            self.assertAlmostEqual(sum(policy.correction(i) for i in range(5)),6.3)
-            self.assertAlmostEqual(sum(policy.correction(i) for i in range(5,7)),.7)
-            self.assertAlmostEqual(sum(policy.correction(i) for i in range(3)),policy.correction(3))

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -22,6 +23,21 @@ import (
 	"google.golang.org/grpc"
 )
 
+type cutAtAck struct {
+	grpc.ServerStream
+	drop *atomic.Bool
+	step int32
+}
+
+func (s cutAtAck) SendMsg(msg any) error {
+	req := msg.(*vrwire.Request)
+	if req.GetAck() == s.step && s.drop.CompareAndSwap(true, false) {
+		// ACK is sent only after the actual MinIO copy and PostgreSQL write.
+		return errors.New("integration: cut after durable checkpoint")
+	}
+	return s.ServerStream.SendMsg(msg)
+}
+
 func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 	dsn, python := os.Getenv("POKERLAB_VR_TEST_DSN"), os.Getenv("POKERLAB_VR_TEST_PYTHON")
 	if dsn == "" || python == "" || !objectstore.Requested() {
@@ -35,7 +51,7 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 	}
 	const bucket = "pokerlab-vr-league-integration"
 	base := fmt.Sprintf("vr-it-league-%d", time.Now().UnixNano())
-	p := FreshEpochProduction(15501)
+	p := freshEpochParent(15501)
 	p.Recipe.Iterations, p.Recipe.Episodes, p.Recipe.ProtectedStarts = 2, 220, 10
 	p.Tournaments, p.ShardSize, p.OptimizerCheckpointEvery = 24, 100, 2
 	p.AdvBatch, p.QBatch, p.PiBatch, p.MicroBatch = 64, 64, 64, 64
@@ -70,9 +86,6 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 	fixture := func(id string, plan Plan, cut bool) []Generation {
 		t.Helper()
 		rt := rt
-		if plan.League.Offset > 0 && plan.League.AttemptsPerLearner == 0 {
-			rt.LeagueAttempts = plan.Recipe.Episodes
-		}
 		if plan.Version == leagueClippedVersion {
 			rt.LeagueInstantFrom = 2 // Also exercise the r decay transition with signed inputs.
 		}
@@ -130,8 +143,6 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			}
 		}
 		if cut {
-			rt.League = true
-			rt.LeagueAttempts = 0
 			rt.LeagueInstantFrom = 0
 			// This route must work using only the descriptor and copied
 			// dependencies, not the original CLI parent arguments.
@@ -143,59 +154,54 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 	}
 	source := fixture(base+"-parent", p, false)
 	plan := p
-	plan.Version = leagueVersion
 	extra := 3*small.Width*small.Width + 7*small.Width
 	plan.Recipe.Q.MinParameters += extra
 	plan.Recipe.Q.MaxParameters += extra
 	plan.League = LeaguePlan{
-		OriginRun: base + "-parent", Offset: 2, Exploration: [3]float64{.1, .3, .5},
+		OriginRun: base + "-parent", Offset: 2,
 		Parent: [3]ledger.Artifact{source[1].Weights["R"], source[1].Weights["r"], source[1].Weights["Q"]},
 		Opponents: [2]leagueOpponent{{1, [2]ledger.Artifact{source[0].Weights["R"], source[0].Weights["r"]}},
 			{2, [2]ledger.Artifact{source[1].Weights["R"], source[1].Weights["r"]}}},
 	}
-	var id string
-	var a []Generation
-	for _, profile := range []Plan{plan, plan.rebaseLeague(), plan.clippedLeague()} {
-		root := fmt.Sprintf("%s-v%d", base, profile.Version)
-		id = root + "-cut"
-		a = fixture(id, profile, true)
-		b := fixture(root+"-continuous", profile, false)
-		if a[0].Fits["A1-R"].GetResumed() != 2 {
-			t.Fatalf("checkpoint not restored: %+v", a[0].Fits["A1-R"])
+	profile := plan.clippedLeague()
+	id := base + "-v17-cut"
+	a := fixture(id, profile, true)
+	b := fixture(base+"-v17-continuous", profile, false)
+	if a[0].Fits["A1-R"].GetResumed() != 2 {
+		t.Fatalf("checkpoint not restored: %+v", a[0].Fits["A1-R"])
+	}
+	for j, g := range a {
+		if len(g.Weights) != 7 || g.Policy != nil || g.Fits["Pi"] != nil || g.PiSeen == 0 || g.AdvantageSeen != 0 {
+			t.Fatalf("unexpected league replay or weights at %d", g.Iteration)
 		}
-		for j, g := range a {
-			if len(g.Weights) != 7 || g.Policy != nil || g.Fits["Pi"] != nil || g.PiSeen == 0 || g.AdvantageSeen != 0 {
-				t.Fatalf("unexpected league replay or weights at %d", g.Iteration)
+		var attempts [3]int
+		for _, shard := range g.Shards {
+			for i, n := range shard.Receipt.LearnerAttempts {
+				attempts[i] += n
 			}
-			var attempts [3]int
-			for _, shard := range g.Shards {
-				for i, n := range shard.Receipt.LearnerAttempts {
-					attempts[i] += n
-				}
+		}
+		quota := plan.Recipe.Episodes
+		want := profile
+		if profile.Version == leagueClippedVersion && j == 1 {
+			want = want.withRetunedInstant()
+		}
+		if g.Config != want || attempts != [3]int{quota, quota, quota} {
+			t.Fatalf("unsealed per-learner budget at I%d: %v", g.Iteration, attempts)
+		}
+		for _, name := range fittedRoles(profile) {
+			if g.Weights[name].Digest != b[j].Weights[name].Digest {
+				t.Errorf("v%d %s differs after restart at I%d", profile.Version, name, g.Iteration)
 			}
-			quota := plan.Recipe.Episodes
-			want := profile.withPerLearnerBudget()
-			if profile.Version == leagueClippedVersion && j == 1 {
-				want = want.withRetunedInstant()
+			prior := int32(0)
+			if j > 0 {
+				prior = a[j-1].Fits[name].GetAdamSteps()
 			}
-			if g.Config != want || attempts != [3]int{quota, quota, quota} {
-				t.Fatalf("unsealed per-learner budget at I%d: %v", g.Iteration, attempts)
+			if fit := g.Fits[name]; fit.GetAdamSteps() != prior+fit.GetSteps() {
+				t.Errorf("v%d %s did not carry exactly its local AdamW clock at I%d", profile.Version, name, g.Iteration)
 			}
-			for _, name := range fittedRoles(profile) {
-				if g.Weights[name].Digest != b[j].Weights[name].Digest {
-					t.Errorf("v%d %s differs after restart at I%d", profile.Version, name, g.Iteration)
-				}
-				prior := int32(0)
-				if j > 0 {
-					prior = a[j-1].Fits[name].GetAdamSteps()
-				}
-				if fit := g.Fits[name]; fit.GetAdamSteps() != prior+fit.GetSteps() {
-					t.Errorf("v%d %s did not carry exactly its local AdamW clock at I%d", profile.Version, name, g.Iteration)
-				}
-			}
-			if g.Weights["A1-R"].Digest == g.Weights["A2-R"].Digest || g.Fits["Q"].AdamSteps < 1 {
-				t.Fatalf("learners did not independently train at I%d", g.Iteration)
-			}
+		}
+		if g.Weights["A1-R"].Digest == g.Weights["A2-R"].Digest || g.Fits["Q"].AdamSteps < 1 {
+			t.Fatalf("learners did not independently train at I%d", g.Iteration)
 		}
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

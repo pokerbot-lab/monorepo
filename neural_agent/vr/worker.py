@@ -18,13 +18,11 @@ from ..artifacts import ArtifactCache, ArtifactTransferError, digest, upload
 from ..cancellation import JobCancelled, ensure_active
 from ..proto.lab_pb2 import Observation
 from . import vr_pb2 as pb
-from .buffers import Advantage, Buffers, Reservoir, Ring, load_buffers, save_buffers
+from .buffers import Advantage, Buffers, load_buffers, save_buffers
 from .dataset import LEAGUE_SHARD, iter_shard, seats
-from .fit import (AdamWSettings, Fit, Head, Q_TARGET_INTERVAL, Spec, configure_device, load_adamw, load_head, load_r_adam,
-                  release_policy, save_head)
+from .fit import AdamWSettings, Fit, Head, Q_TARGET_INTERVAL, Spec, configure_device, load_adamw, load_head, save_head
 from .losses import predictive_scores
-from .pi_replay import delta, load_bundle, load_recent, write_part
-from .networks import ReleasePolicy
+from .pi_replay import delta, load_recent, write_part
 from .observations import collate
 
 
@@ -198,27 +196,20 @@ class Worker:
         if job.iteration < 1 or (job.iteration > 1) != job.HasField("previous"):
             raise ValueError("incorrect previous VR buffer dependency")
         caps = job.q_capacity, job.pi_capacity
-        adv = job.advantage_capacity
-        if adv and (not job.q_only or not job.fifo_q):
-            raise ValueError("advantage replay requires split Π and a FIFO critic")
+        if not job.q_only or not job.fifo_q or job.advantage_capacity:
+            raise ValueError("expected separate FIFO Q and partitioned strategy replay")
         if job.iteration == 1:
-            buffers = Buffers.empty(*caps, advantage_capacity=adv)
+            buffers = Buffers.empty(*caps)
         else:
             with self.cache.fetch(job.previous, cancel=self.cancel) as path:
-                previous = (job.q_capacity, job.previous_pi_capacity) if job.q_only else caps
-                buffers = load_buffers(path, job.iteration - 1, previous,
-                                       ("q", "advantage") if job.q_only else ("q", "pi"), self.cancel,
-                                       advantage_capacity=adv, league=job.league)
-                if job.q_only:
-                    buffers.pi = Reservoir(job.pi_capacity)
-        buffers.set_q_mode(job.fifo_q)
-        buffers.update(job.iteration, job.seed, self._rows(job.shards, job.iteration, job.episodes, job.league),
-                       self.cancel, q_only=job.q_only)
+                previous = (job.q_capacity, job.previous_pi_capacity)
+                buffers = load_buffers(path, job.iteration - 1, previous, self.cancel, league=job.league)
+                buffers.pi_capacity = job.pi_capacity
+        buffers.update(job.iteration, self._rows(job.shards, job.iteration, job.episodes, job.league), self.cancel)
         with self._artifact("buffers.parquet") as path:
             save_buffers(path, buffers, self.cancel, league=job.league)
             return pb.Result(sha256=self._upload(path, job.upload),
-                             q_seen=buffers.q.seen, pi_seen=buffers.pi.seen,
-                             advantage_seen=buffers.advantage.seen if adv else 0)
+                             q_seen=buffers.q.seen)
 
     def prepare_pi(self, job):
         if not job.compact and job.previous or job.compact and not job.previous:
@@ -244,30 +235,21 @@ class Worker:
 
     def fit(self, job, on_checkpoint, on_step):
         w = job.output
+        if (not job.one_pass or not job.reference_fit or job.cold_start or job.advantage_prefix_steps
+                or job.advantage_capacity or job.partitioned_pi):
+            raise ValueError("expected a fresh-epoch R/r or one-pass Q fit")
         opt = job.adamw
         adamw = (AdamWSettings(opt.beta1, opt.beta2, opt.epsilon, opt.decay, opt.max_norm)
                  if job.HasField("adamw") else None)
         spec = Spec(w.role, w.iteration, job.plan, _head(w.shape), job.seed, job.steps, job.batch,
                      job.learning_rate, job.alpha, job.gamma, job.checkpoint_every, job.microbatch,
-                     job.cold_start, job.reference_fit, job.carry_adam, job.advantage_prefix_steps,
-                     job.one_pass, adamw, job.carried_steps, job.advantage_epochs, job.league_offset,
-                     job.advantage_tail_fifths, r_target_cap=job.r_target_cap,
+                     carry_adam=job.carry_adam, adamw=adamw, carried_steps=job.carried_steps,
+                     advantage_epochs=job.advantage_epochs, league_offset=job.league_offset,
+                     advantage_tail_fifths=job.advantage_tail_fifths, r_target_cap=job.r_target_cap,
                      prior_adamw_decay=job.prior_adamw_decay)
         spec.validate()
-        adv_capacity = job.advantage_capacity
-        fresh_advantage = w.role == "r" or w.role == "R" and (not spec.one_pass or spec.advantage_epochs)
-        if (adv_capacity < 0 or adv_capacity and (not spec.one_pass or fresh_advantage or w.role not in ("R", "Q"))
-                or w.role == "R" and not fresh_advantage and not adv_capacity):
-            raise ValueError("incorrect advantage replay descriptor")
         self.models.clear()  # Collection weights are not active during fits.
         self.iteration = 0
-        roles = ({"R": ("R",), "r": (), "Q": ("R", "r", "Q"), "Pi": ("Pi",)}[w.role]
-                 if w.iteration > 1 and not spec.cold_start else ())
-        expected = dict.fromkeys(roles, w.iteration - 1)
-        if spec.carry_adam:
-            expected[w.role] = w.iteration - 1
-        if spec.reference_fit and w.role == "Q":
-            expected.update(R=w.iteration, r=w.iteration)
         clocks = None
         if spec.league_offset:
             if (w.role == "Q" and w.agent or w.role in ("R", "r") and w.agent not in (1, 2, 3)
@@ -275,34 +257,29 @@ class Worker:
                 raise ValueError("invalid league fit identity")
             frozen, clocks = self._league_models(job.frozen, w.iteration, spec.league_offset, w.role, w.agent)
         else:
+            # The signed v14 parent fixture uses untagged heads. Its critic
+            # bootstraps from the newly fitted policy, not the previous pair.
+            expected = {w.role: w.iteration - 1} if spec.carry_adam else {}
+            if w.role == "Q":
+                expected.update(R=w.iteration, r=w.iteration)
             frozen = self._models(job.frozen, expected)
         adam = None
         if spec.carry_adam:
             previous = next(x for x in job.frozen if x.role == w.role)
             with self.cache.fetch(previous.file, cancel=self.cancel) as path:
-                adam = (load_adamw(path, spec) if spec.one_pass
-                        else load_r_adam(path, w.iteration - 1, spec.architecture))
-        if fresh_advantage:
+                adam = load_adamw(path, spec)
+        if w.role != "Q":
             if job.HasField("buffers"):
                 raise ValueError("this head must use only this iteration's raw advantages")
-            inputs = (a for a, transition in self._rows(job.shards, w.iteration, job.episodes, bool(spec.league_offset))
-                      if isinstance(a, tuple) and (not spec.league_offset or (transition.lineup & 7) == w.agent))
-            if spec.one_pass:
-                inputs = [Advantage(*a, w.iteration) for a in inputs]
+            inputs = [Advantage(*a, w.iteration)
+                      for a, transition in self._rows(job.shards, w.iteration, job.episodes, bool(spec.league_offset))
+                      if isinstance(a, tuple) and (not spec.league_offset or (transition.lineup & 7) == w.agent)]
         else:
             if job.shards or job.episodes:
-                raise ValueError("Q/Pi must use the sealed bounded buffer")
+                raise ValueError("Q must use the sealed bounded buffer")
             with self.cache.fetch(job.buffers, cancel=self.cancel) as path:
-                if job.partitioned_pi and w.role == "Pi":
-                    inputs = load_bundle(path, w.iteration, job.pi_capacity, self.cancel)
-                else:
-                    role = "advantage" if w.role == "R" else w.role.lower()
-                    inputs = load_buffers(path, w.iteration, (job.q_capacity, job.pi_capacity),
-                                            (role,), self.cancel, advantage_capacity=adv_capacity, league=bool(spec.league_offset))
-            if w.role == "R":
-                inputs = inputs.advantage.rows
-            if w.role == "Q" and spec.reference_fit != isinstance(inputs.q, Ring):
-                raise ValueError("Q replay mode differs from the frozen fit")
+                inputs = load_buffers(path, w.iteration, (job.q_capacity, job.pi_capacity),
+                                      self.cancel, league=bool(spec.league_offset))
         fit = Fit(spec, self.device, inputs, frozen, adam, self.cancel, policy_clocks=clocks)
         if job.resume_step:
             with self.cache.fetch(job.resume_checkpoint, retain=False, cancel=self.cancel) as path:
@@ -316,51 +293,33 @@ class Worker:
                 on_checkpoint(state.step, self._upload(path, job.checkpoint_upload))
 
         def progress(step, steps, loss):
-            batch = fit.actual_batch if spec.one_pass else fit.batch
-            on_step(step, steps, loss, batch, batch if spec.one_pass else spec.microbatch, fit.grad_norm, fit.clipped)
+            on_step(step, steps, loss, fit.actual_batch, fit.actual_batch, fit.grad_norm, fit.clipped)
 
         fit.run(checkpoint, progress, self.cancel)
         with self._artifact("weights.pt") as path:
             save_head(path, fit.model, spec, fit.optimizer)
             sha = self._upload(path, job.upload)
-        adam_steps = fit.adam_steps() if spec.reference_fit else 0
         return pb.Result(sha256=sha, steps=fit.step, batch=fit.batch, examples=fit.examples,
                          seen=fit.seen, parameters=fit.parameters, loss=fit.loss,
                          selection_sha256=fit.selection, resumed=job.resume_step, microbatch=spec.microbatch,
-                         sampled=fit.sampled if spec.microbatch else 0,
-                         adam_steps=adam_steps, target_syncs=fit.step // Q_TARGET_INTERVAL if fit.target_q is not None else 0,
-                         advantage_prefix_sha256=fit.prefix_selection,
+                         sampled=fit.sampled, adam_steps=fit.adam_steps(),
+                         target_syncs=fit.step // Q_TARGET_INTERVAL if fit.target_q is not None else 0,
                          advantage_epoch_sha256=fit.epoch_plan.epoch_sha256 if fit.epoch_plan is not None else (),
                          advantage_epoch_prefix_sha256=fit.epoch_plan.prefix_sha256 if fit.epoch_plan is not None else (),
-                         eligible=fit.eligible if spec.one_pass else 0, grad_norm=fit.grad_norm, clipped=fit.clipped)
-
-    def release(self, job):
-        model = self._models((job.pi,), ("Pi",), job.pi.iteration)["Pi"]
-        with self._artifact("policy.pt") as path:
-            release_policy(path, model, job.pi.iteration)
-            return pb.Result(sha256=self._upload(path, job.upload))
-
+                         eligible=fit.eligible, grad_norm=fit.grad_norm, clipped=fit.clipped)
 
     def audit_load(self, job):
         self.models.clear()
         self.audit_heads.clear()
         self.iteration = 0
-        if job.advantage_heads:
-            if job.HasField("candidate") or job.HasField("candidate_weights") or len(job.advantage_heads) != 2:
-                raise ValueError("invalid VR audit head set")
-            t = job.advantage_heads[0].iteration
-            if t < 1:
-                raise ValueError("invalid VR audit head iteration")
-            self.audit_heads = self._models(job.advantage_heads, ("R", "r"), t)
-        if job.HasField("candidate_weights"):
-            if job.HasField("candidate") or job.candidate_weights.iteration < 1:
-                raise ValueError("invalid VR candidate weight receipt")
-            model = self._models((job.candidate_weights,), ("Pi",), job.candidate_weights.iteration)["Pi"]
-            self.models["candidate"] = torch.jit.script(ReleasePolicy(model).eval())
-        for role in ("candidate", "reference"):
-            if not job.HasField(role):
-                continue
-            with self.cache.fetch(getattr(job, role), cancel=self.cancel) as path:
+        if job.HasField("candidate") or job.HasField("candidate_weights") or len(job.advantage_heads) != 2:
+            raise ValueError("expected a sealed R/r audit pair")
+        t = job.advantage_heads[0].iteration
+        if t < 1 or job.policy_iteration and job.policy_iteration <= t:
+            raise ValueError("invalid VR audit clock")
+        self.audit_heads = self._models(job.advantage_heads, ("R", "r"), t)
+        if job.HasField("reference"):
+            with self.cache.fetch(job.reference, cancel=self.cancel) as path:
                 extra = {"pokerlab.json": b""}
                 model = torch.jit.load(path, map_location=self.device, _extra_files=extra).eval()
                 manifest = json.loads(extra["pokerlab.json"])
@@ -368,24 +327,19 @@ class Worker:
                         or manifest["observation"] != "obs-v2:grid-v1"
                         or manifest["output"] != "masked-probabilities:f32[B,6]"):
                     raise ValueError("artifact is not a portable VR strategy")
-                self.models[role] = model
-        if "candidate" not in self.models and not self.audit_heads:
-            raise ValueError("audit requires a sealed candidate")
-        if job.policy_iteration and (not self.audit_heads or job.policy_iteration <= t):
-            raise ValueError("invalid league audit clock")
-        self.iteration = (job.policy_iteration or t + 1) if self.audit_heads else 1
+                self.models["reference"] = model
+        self.iteration = job.policy_iteration or t + 1
         return pb.Result()
 
 
 def connect(channel, device, root, audit_only=False):
     events, cancel = SimpleQueue(), Event()
     events.put(pb.Event(ready=PROTOCOL + ("-audit" if audit_only else ""),
-                        supports_logical_batch=not audit_only, supports_cold_start=not audit_only,
+                        supports_logical_batch=not audit_only,
                         supports_reference_fit=not audit_only, supports_partitioned_pi=not audit_only,
-                        supports_advantage_prefix=not audit_only, supports_one_pass=not audit_only,
-                         supports_advantage_epochs=not audit_only, supports_league=not audit_only,
-                         supports_advantage_tail=not audit_only, supports_r_target_cap=not audit_only,
-                         supports_adamw_decay_transition=not audit_only))
+                        supports_one_pass=not audit_only, supports_advantage_epochs=not audit_only,
+                        supports_league=not audit_only, supports_advantage_tail=not audit_only,
+                        supports_r_target_cap=not audit_only, supports_adamw_decay_transition=not audit_only))
     stream_rpc = channel.stream_stream(METHOD, request_serializer=pb.Event.SerializeToString,
                                        response_deserializer=pb.Request.FromString)
     call = stream_rpc(iter(events.get, None))
@@ -399,7 +353,8 @@ def connect(channel, device, root, audit_only=False):
                     raise ValueError("unexpected VR request")
                 try:
                     kind = req.WhichOneof("job")
-                    if (audit_only and kind not in ("audit_load", "infer")) or (not audit_only and kind == "audit_load"):
+                    allowed = ("audit_load", "infer") if audit_only else ("freeze", "infer", "prepare", "prepare_pi", "fit")
+                    if kind not in allowed:
                         raise ValueError("incorrect command for this VR worker mode")
                     if kind == "fit":
                         def checkpoint(step, sha):
@@ -409,10 +364,9 @@ def connect(channel, device, root, audit_only=False):
                                 raise ValueError("mismatched VR checkpoint acknowledgment")
 
                         def progress(step, total, loss, batch, microbatch, grad_norm, clipped):
-                            if req.fit.one_pass or step == 1 or step == total or step % 50 == 0:
-                                events.put(pb.Event(id=req.id, progress=pb.Progress(
-                                    step=step, steps=total, loss=loss, batch=batch, microbatch=microbatch,
-                                    grad_norm=grad_norm, clipped=clipped)))
+                            events.put(pb.Event(id=req.id, progress=pb.Progress(
+                                step=step, steps=total, loss=loss, batch=batch, microbatch=microbatch,
+                                grad_norm=grad_norm, clipped=clipped)))
 
                         result = worker.fit(req.fit, checkpoint, progress)
                     else:

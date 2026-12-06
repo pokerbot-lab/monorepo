@@ -1,16 +1,13 @@
 """Append-only slot deltas for the post-migration Π reservoir."""
 
-from itertools import chain
-import json
 import random
-import tarfile
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..cancellation import ensure_active
-from .buffers import load_buffers, step_seed
+from .buffers import step_seed
 from .dataset import Strategy
 
 
@@ -18,7 +15,6 @@ _FORMAT = b"pokerlab-vr-pi-slots-v1"
 _SCHEMA = pa.schema([("slot", pa.int32()), ("observation", pa.binary()),
                      ("target", pa.list_(pa.float64(), 6)), ("iteration", pa.int32())])
 _LEAGUE_SCHEMA = _SCHEMA.append(pa.field("teacher", pa.int8()))
-_BUNDLE = "pokerlab-vr-pi-bundle-v1"
 
 
 class RecentRows:
@@ -122,76 +118,3 @@ def load_recent(parts, capacity, seen, iteration, cancel=None, *, size=None):
     if last_seen != seen or last_iteration is not None and last_iteration != iteration:
         raise ValueError("incomplete VR Π replay chain")
     return result
-
-
-class PolicyRows:
-    def __init__(self, history, recent, historical_seen, recent_seen):
-        self.history, self.recent = history, recent
-        self.seen = historical_seen + recent_seen
-        size = len(self)
-        self.history_weight = historical_seen * size / (max(1, len(history)) * self.seen)
-        self.recent_weight = recent_seen * size / (max(1, len(recent)) * self.seen)
-        self.teacher_weights = None
-        if np.any(recent.teacher):
-            counts = np.bincount(recent.teacher, minlength=6)
-            if counts[0] or len(history) or not np.any(counts[1:4]):
-                raise ValueError("mixed or missing live league teachers")
-            archive_count = counts[4:].sum()
-            archive_share = min(.1, archive_count / size)
-            self.teacher_weights = np.zeros(6)
-            live = np.count_nonzero(counts[1:4])
-            for i in range(1, 4):
-                if counts[i]:
-                    self.teacher_weights[i] = (1 - archive_share) * size / (live * counts[i])
-            if archive_count:
-                self.teacher_weights[4:] = archive_share * size / archive_count
-
-    def __len__(self):
-        return len(self.history) + len(self.recent)
-
-    def __getitem__(self, i):
-        return self.history[i] if i < len(self.history) else self.recent[i - len(self.history)]
-
-    def observations(self):
-        return chain((row.observation for row in self.history), self.recent.observations)
-
-    def correction(self, i):
-        if self.teacher_weights is not None:
-            return self.teacher_weights[self.recent.teacher[i]]
-        return self.history_weight if i < len(self.history) else self.recent_weight
-
-
-def load_bundle(path, iteration, capacity, cancel=None):
-    options = dict(fileobj=path) if hasattr(path, "read") else dict(name=path)
-    with tarfile.open(mode="r:", **options) as archive:
-        members = archive.getmembers()
-        if not members or members[0].name != "manifest.json" or members[0].size > 65536:
-            raise ValueError("invalid VR Π replay bundle")
-        with archive.extractfile(members[0]) as f:
-            meta = json.load(f)
-        history_seen, recent_seen = meta["history_seen"], meta["recent_seen"]
-        if (meta["format"] != _BUNDLE or meta["iteration"] != iteration or meta["capacity"] != capacity
-                or min(history_seen, recent_seen) < 0 or history_seen + recent_seen == 0):
-            raise ValueError("VR Π replay bundle differs from its fit")
-        offset, history = 1, []
-        if history_seen:
-            if len(members) <= offset or members[offset].name != "history.parquet":
-                raise ValueError("missing historical VR Π reservoir")
-            with archive.extractfile(members[offset]) as f:
-                snapshot = load_buffers(f, meta["history_iteration"],
-                                        (meta["history_q_capacity"], meta["history_pi_capacity"]),
-                                        ("pi",), cancel)
-                history = snapshot.pi.rows
-                if snapshot.pi.seen != history_seen:
-                    raise ValueError("wrong historical VR Π row count")
-            offset += 1
-
-        def pieces():
-            for i, member in enumerate(members[offset:]):
-                if not member.isfile() or member.name != f"recent-{i:04d}.parquet":
-                    raise ValueError("unordered VR Π replay bundle")
-                with archive.extractfile(member) as f:
-                    yield f
-
-        recent = load_recent(pieces(), capacity - len(history), recent_seen, iteration, cancel)
-    return PolicyRows(history, recent, history_seen, recent_seen)

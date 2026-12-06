@@ -13,14 +13,11 @@ import (
 	"pokerlab/internal/vrwire"
 )
 
-const (
-	onePassVersion    = 13
-	freshEpochVersion = 14
-)
+const freshEpochVersion = 14
 
 type AdvantageEpochs struct {
 	R, Instant int
-	TailFifths int `json:",omitempty"` // Fraction of an additional shuffle for both heads.
+	TailFifths int `json:",omitempty"` // Reserved; must be zero in supported descriptors.
 }
 
 func (p AdvantageEpochs) forRole(role string) int {
@@ -53,72 +50,57 @@ func (p AdamWPlan) forRole(role string) *vrwire.AdamW {
 	return &vrwire.AdamW{Beta1: p.Beta1, Beta2: beta2, Epsilon: p.Epsilon, Decay: decay, MaxNorm: p.MaxNorm}
 }
 
-// OnePassProduction is a cold-start root, not a revision of an existing run.
-// The recipe's step budgets are ceilings in this profile.
-func OnePassProduction(seed uint64) Plan {
-	p := ScaledTrainingProduction(seed)
-	p.Version, p.OnePass = onePassVersion, true
-	p.AdvantageCapacity = 1_000_000
-	p.Recipe.Episodes, p.Recipe.ProtectedStarts, p.Recipe.QCapacity = 20_000, 1_000, 3_000_000
-	p.Recipe.R = vr.HeadBudget{Steps: 1268, Width: 128, Blocks: 3, FFN: 512, MinParameters: 679809, MaxParameters: 679809}
-	p.Recipe.Instant = vr.HeadBudget{Steps: 1000, Width: 96, Blocks: 2, FFN: 384, MinParameters: 275137, MaxParameters: 275137}
-	p.Recipe.Q = vr.HeadBudget{Steps: 1560, Width: 128, Blocks: 3, FFN: 512, MinParameters: 679809, MaxParameters: 679809}
-	p.MicroBatch = paperBatchSize
-	p.OptimizerCheckpointEvery = 16
-	p.Optimizer = AdamWPlan{LearningRate: 3e-4, Beta1: .9, Beta2: .999, InstantBeta2: .99, Epsilon: 1e-8,
-		AdvantageDecay: 1e-5, QDecay: 1e-4, MaxNorm: 1}
-	return p
-}
-
-// FreshEpochProduction has its own new run: no replay or optimizer migration.
-func FreshEpochProduction(seed uint64) Plan {
-	p := OnePassProduction(seed)
-	p.Version, p.AdvantageCapacity = freshEpochVersion, 0
-	p.AdvantageEpochs = AdvantageEpochs{R: 8, Instant: 3}
-	p.Recipe.Episodes, p.Recipe.ProtectedStarts, p.Recipe.Epsilon = 80_000, 4_000, .2
-	return p
+// freshEpochParent describes the immutable v14 warm-start source. Keep its
+// serialized form stable: parent and archive generation hashes depend on it.
+func freshEpochParent(seed uint64) Plan {
+	return Plan{
+		Version: freshEpochVersion, Seed: seed, Tournaments: 512, ShardSize: 500, NaturalPool: 20_000, ProtectedPool: 2_000,
+		MaxHands: 8192, MaxSourceActions: 65536, MaxHandDecisions: 128,
+		AdvBatch: paperBatchSize, QBatch: paperBatchSize, PiBatch: paperBatchSize, MicroBatch: paperBatchSize,
+		LearningRate: 1e-3, ManualPi: true, ReferenceFit: true, PartitionedPi: true, OnePass: true,
+		OptimizerCheckpointEvery: 16,
+		Optimizer: AdamWPlan{LearningRate: 3e-4, Beta1: .9, Beta2: .999, InstantBeta2: .99, Epsilon: 1e-8,
+			AdvantageDecay: 1e-5, QDecay: 1e-4, MaxNorm: 1},
+		AdvantageEpochs: AdvantageEpochs{R: 8, Instant: 3},
+		Recipe: vr.Recipe{
+			Iterations: 10_000, Episodes: 80_000, ProtectedStarts: 4_000,
+			Epsilon: .2, Alpha: 2.3, Gamma: 2, PayoutBuyIns: [3]int{4, 0, 0},
+			R:         vr.HeadBudget{Steps: 1268, Width: 128, Blocks: 3, FFN: 512, MinParameters: 679809, MaxParameters: 679809},
+			Instant:   vr.HeadBudget{Steps: 1000, Width: 96, Blocks: 2, FFN: 384, MinParameters: 275137, MaxParameters: 275137},
+			Q:         vr.HeadBudget{Steps: 1560, Width: 128, Blocks: 3, FFN: 512, MinParameters: 679809, MaxParameters: 679809},
+			Pi:        vr.HeadBudget{Steps: 5000, Width: 192, Blocks: 4, FFN: 768, MinParameters: 1000000, MaxParameters: 3000000},
+			QCapacity: 3_000_000, PiCapacity: 10_000_000,
+		},
+	}
 }
 
 func (p Plan) validateAdvantageEpochs() error {
 	e := p.AdvantageEpochs
-	clipped := clippedLeagueProfile(p.Version)
-	if !clipped && (p.League.AdvantageISCap != 0 || p.League.RTargetCap != 0) {
-		return fmt.Errorf("Advantage clipping requires its own v17 league")
-	}
-	if p.Version != leagueInstantVersion && p.Optimizer.InstantDecay != 0 {
-		return fmt.Errorf("separate r decay requires the explicit league revision")
-	}
-	if e == (AdvantageEpochs{}) && p.Version != freshEpochVersion && p.Version != leagueRebaseVersion && !clipped {
-		return nil
-	}
-	if (p.Version != freshEpochVersion && !leagueProfile(p.Version)) || !p.OnePass || !p.ReferenceFit || !p.ManualPi || !p.PartitionedPi ||
-		p.AdvantageCapacity != 0 || p.AdvBatch < 1 || p.MicroBatch != p.AdvBatch ||
-		p.QBatch != p.MicroBatch || p.PiBatch != p.MicroBatch ||
-		e.Instant < 1 || e.R < e.Instant || e.R > 16 {
+	if !p.OnePass || !p.ReferenceFit || !p.ManualPi || !p.PartitionedPi || p.AdvantageCapacity != 0 ||
+		p.AdvBatch < 1 || p.MicroBatch != p.AdvBatch || p.QBatch != p.MicroBatch || p.PiBatch != p.MicroBatch || e.TailFifths != 0 {
 		return fmt.Errorf("invalid fresh Advantage epoch profile")
 	}
-	if p.Version == leagueRebaseVersion || clipped {
-		n := p.League.AttemptsPerLearner
-		if p.League.Offset < 1 ||
-			n < 1 || n > (1<<20)/3 || p.Recipe.Episodes != 3*n ||
-			p.Recipe.ProtectedStarts < 0 || p.Recipe.ProtectedStarts > p.Recipe.Episodes || p.Recipe.ProtectedStarts%3 != 0 {
-			return fmt.Errorf("invalid v%d per-learner league budget", p.Version)
+	if p.Version == freshEpochVersion {
+		if p.League != (LeaguePlan{}) || e != (AdvantageEpochs{R: 8, Instant: 3}) || p.Optimizer.InstantDecay != 0 {
+			return fmt.Errorf("invalid v14 parent profile")
 		}
-		if p.Version == leagueRebaseVersion && (e != rebaseEpochs() || p.League.Exploration != rebaseExploration()) {
-			return fmt.Errorf("invalid v16 league rebase profile")
-		}
-		if clipped {
-			want, decay := clippedEpochs(), 0.0
-			if p.Version == leagueInstantVersion {
-				want.Instant, decay = 8, leagueInstantDecay
-			}
-			if e != want || p.Optimizer.InstantDecay != decay || p.League.Exploration != clippedExploration() ||
-				p.League.AdvantageISCap != leagueImportanceCap || p.League.RTargetCap != leagueRTargetCap {
-				return fmt.Errorf("invalid clipped league profile v%d", p.Version)
-			}
-		}
-	} else if e.TailFifths != 0 {
-		return fmt.Errorf("fractional Advantage epochs require a v16 rebase")
+		return nil
+	}
+	if !leagueProfile(p.Version) {
+		return fmt.Errorf("unsupported VR plan version %d", p.Version)
+	}
+	n := p.League.AttemptsPerLearner
+	if p.League.Offset < 1 || n < 1 || n > (1<<20)/3 || p.Recipe.Episodes != 3*n ||
+		p.Recipe.ProtectedStarts < 0 || p.Recipe.ProtectedStarts > p.Recipe.Episodes || p.Recipe.ProtectedStarts%3 != 0 {
+		return fmt.Errorf("invalid v%d per-learner league budget", p.Version)
+	}
+	want, decay := clippedEpochs(), 0.0
+	if p.Version == leagueInstantVersion {
+		want.Instant, decay = 8, leagueInstantDecay
+	}
+	if e != want || p.Optimizer.InstantDecay != decay || p.League.Exploration != clippedExploration() ||
+		p.League.AdvantageISCap != leagueImportanceCap || p.League.RTargetCap != leagueRTargetCap {
+		return fmt.Errorf("invalid clipped league profile v%d", p.Version)
 	}
 	return nil
 }
@@ -128,58 +110,34 @@ func onePassSize(eligible int64, batch, limit int) (steps int, sampled int64) {
 	return int((sampled + int64(batch) - 1) / int64(batch)), sampled
 }
 
-func adaptiveFitSize(eligible int64, batch, limit, epochs int) (steps int, sampled int64, err error) {
-	return adaptiveEpochFitSize(eligible, batch, limit, epochs, 0)
-}
-
-func epochTailRows(eligible int64, tailFifths int) int64 {
-	return eligible * int64(tailFifths) / 5
-}
-
 func epochBatches(rows int64, batch int) int {
 	return int((rows + int64(batch) - 1) / int64(batch))
 }
 
-func adaptiveEpochFitSize(eligible int64, batch, limit, epochs, tailFifths int) (steps int, sampled int64, err error) {
-	if eligible < 0 || batch < 1 || limit < 1 || epochs < 0 || epochs > 16 ||
-		tailFifths < 0 || tailFifths > 4 || epochs == 0 && tailFifths != 0 {
+// Q uses one bounded pass. Each Advantage head must finish all full epochs.
+func adaptiveFitSize(eligible int64, batch, limit, epochs int) (steps int, sampled int64, err error) {
+	if eligible < 0 || batch < 1 || limit < 1 || epochs < 0 || epochs > 16 {
 		return 0, 0, fmt.Errorf("invalid adaptive VR fit budget")
 	}
 	if epochs == 0 {
 		steps, sampled = onePassSize(eligible, batch, limit)
 		return steps, sampled, nil
 	}
-	tail := epochTailRows(eligible, tailFifths)
-	steps = epochs*epochBatches(eligible, batch) + epochBatches(tail, batch)
+	steps = epochs * epochBatches(eligible, batch)
 	if steps > limit {
-		if tailFifths == 0 {
-			return 0, 0, fmt.Errorf("%d complete Advantage epochs need %d steps, above limit %d", epochs, steps, limit)
-		}
-		return 0, 0, fmt.Errorf("%d+%d/5 Advantage epochs need %d steps, above limit %d", epochs, tailFifths, steps, limit)
+		return 0, 0, fmt.Errorf("%d complete Advantage epochs need %d steps, above limit %d", epochs, steps, limit)
 	}
-	return steps, int64(epochs)*eligible + tail, nil
-}
-
-func checkOnePassFit(res *vrwire.Result, b vr.HeadBudget, batch int, eligible, stored, seen, carried int64, sync bool) error {
-	return checkAdaptiveFit(res, b, batch, eligible, stored, seen, carried, 0, sync)
+	return steps, int64(epochs) * eligible, nil
 }
 
 func checkAdaptiveFit(res *vrwire.Result, b vr.HeadBudget, batch int, eligible, stored, seen, carried int64, epochs int, sync bool) error {
-	return checkEpochFit(res, b, batch, eligible, stored, seen, carried, epochs, 0, sync)
-}
-
-func checkEpochFit(res *vrwire.Result, b vr.HeadBudget, batch int, eligible, stored, seen, carried int64, epochs, tailFifths int, sync bool) error {
-	steps, sampled, err := adaptiveEpochFitSize(eligible, batch, b.Steps, epochs, tailFifths)
+	steps, sampled, err := adaptiveFitSize(eligible, batch, b.Steps, epochs)
 	if err != nil {
 		return err
 	}
 	syncs := 0
 	if sync {
 		syncs = steps / qTargetPeriod
-	}
-	prefixes := 0
-	if epochTailRows(eligible, tailFifths) > 0 {
-		prefixes = epochs + 1
 	}
 	if res == nil || eligible > stored || res.Eligible != eligible || res.Examples != stored ||
 		res.Seen != seen || res.Batch != int32(batch) || res.Microbatch != int32(batch) ||
@@ -190,14 +148,12 @@ func checkEpochFit(res *vrwire.Result, b vr.HeadBudget, batch int, eligible, sto
 		math.IsNaN(res.GradNorm) || math.IsInf(res.GradNorm, 0) || res.GradNorm < 0 ||
 		res.Clipped < 0 || res.Clipped > res.Steps ||
 		!shaRE.MatchString(res.SelectionSha256) || res.AdvantagePrefixSha256 != "" ||
-		len(res.AdvantageEpochSha256) != epochs || len(res.AdvantageEpochPrefixSha256) != prefixes {
+		len(res.AdvantageEpochSha256) != epochs || len(res.AdvantageEpochPrefixSha256) != 0 {
 		return fmt.Errorf("invalid adaptive VR fit receipt")
 	}
-	for _, list := range [][]string{res.AdvantageEpochSha256, res.AdvantageEpochPrefixSha256} {
-		for _, sha := range list {
-			if !shaRE.MatchString(sha) {
-				return fmt.Errorf("invalid Advantage epoch order receipt")
-			}
+	for _, sha := range res.AdvantageEpochSha256 {
+		if !shaRE.MatchString(sha) {
+			return fmt.Errorf("invalid Advantage epoch order receipt")
 		}
 	}
 	return nil
@@ -205,9 +161,6 @@ func checkEpochFit(res *vrwire.Result, b vr.HeadBudget, batch int, eligible, sto
 
 func checkSharedAdvantageEpochs(g *Generation) error {
 	e := g.Config.AdvantageEpochs
-	if e == (AdvantageEpochs{}) {
-		return nil
-	}
 	a, b := g.Fits["R"].GetAdvantageEpochSha256(), g.Fits["r"].GetAdvantageEpochSha256()
 	if len(a) != e.R || len(b) != e.Instant || len(a) < len(b) || !slices.Equal(a[:len(b)], b) {
 		return fmt.Errorf("generation %d R/r fitted different shared Advantage epochs", g.Iteration)
@@ -215,23 +168,19 @@ func checkSharedAdvantageEpochs(g *Generation) error {
 	return nil
 }
 
-func (s store) fitOnePassHeads(ctx context.Context, w *Worker, rt Runtime, g, prev *Generation,
+func (s store) fitParentHeads(ctx context.Context, w *Worker, rt Runtime, g, prev *Generation,
 	prefix string, raw []ledger.Artifact, fresh int64,
 ) error {
 	p, t := g.Config, g.Iteration
 	for _, role := range []string{"R", "r", "Q"} {
 		b := budget(p.Recipe, role)
 		epochs := p.AdvantageEpochs.forRole(role)
-		freshInput := role == "r" || epochs > 0
+		freshInput := role != "Q"
 		batch, stored, seen := p.AdvBatch, fresh, fresh
 		deps := append([]ledger.Artifact(nil), raw...)
 		var frozen []*Generation
 		var frozenRoles []string
 		var carried int64
-		if role == "R" && !freshInput {
-			stored = min(g.AdvantageSeen, int64(p.AdvantageCapacity))
-			seen = stored
-		}
 		if role == "Q" {
 			batch, seen = p.QBatch, g.QSeen
 			stored = min(g.QSeen, int64(p.Recipe.QCapacity))
@@ -267,7 +216,7 @@ func (s store) fitOnePassHeads(ctx context.Context, w *Worker, rt Runtime, g, pr
 					OnePass: true, ReferenceFit: true, Seed: p.Seed, Steps: int32(b.Steps), Batch: int32(batch),
 					Microbatch: int32(p.MicroBatch), LearningRate: p.Optimizer.LearningRate, Adamw: p.Optimizer.forRole(role),
 					CarryAdam: t > 1, CarriedSteps: carried, Alpha: p.Recipe.Alpha, Gamma: p.Recipe.Gamma,
-					QCapacity: int32(p.Recipe.QCapacity), PiCapacity: int32(p.bufferPiCapacity()),
+					QCapacity: int32(p.Recipe.QCapacity), PiCapacity: noPiCapacity,
 					Upload: io.output, CheckpointEvery: int32(p.OptimizerCheckpointEvery), CheckpointUpload: io.optimizer,
 					ResumeStep: io.step, ResumeCheckpoint: io.resume, AdvantageEpochs: int32(epochs)}
 				for i, dep := range frozenRoles {
@@ -282,7 +231,6 @@ func (s store) fitOnePassHeads(ctx context.Context, w *Worker, rt Runtime, g, pr
 					req.Episodes = int32(p.Recipe.Episodes)
 					req.Shards, err = s.signedShards(ctx, g.Shards)
 				} else {
-					req.AdvantageCapacity = int32(p.AdvantageCapacity)
 					req.Buffers, err = s.download(ctx, g.Buffers)
 				}
 				return &vrwire.Request{Job: &vrwire.Request_Fit{Fit: req}}, err

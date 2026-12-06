@@ -10,7 +10,7 @@ from unittest.mock import patch
 from . import artifacts
 from .artifacts import ArtifactCache, upload
 from .cancellation import JobCancelled
-from .proto.lab_pb2 import ArtifactLink
+from .vr.vr_pb2 import Link
 
 
 class TestArtifacts(unittest.TestCase):
@@ -57,8 +57,8 @@ class TestArtifacts(unittest.TestCase):
         self.base = f"http://127.0.0.1:{server.server_port}"
 
     def link(self, body, path=None):
-        return ArtifactLink(url=self.base + "/" + (path or body.decode()),
-                            size=len(body), sha256=hashlib.sha256(body).hexdigest())
+        return Link(url=self.base + "/" + (path or body.decode()),
+                    size=len(body), sha256=hashlib.sha256(body).hexdigest())
 
     def test_cache_fills_only_with_verified_bytes_and_evicts(self):
         with TemporaryDirectory() as d:
