@@ -13,6 +13,11 @@ type Collection struct {
 	Seed                                   uint64
 	Iteration, Workers                     int
 	MaxHands, MaxActions, MaxHandDecisions int
+	League                                 SeatPolicy
+	Critic                                 LeagueBaseline
+	Exploration                            [3]float64
+	Archives                               int
+	AdvantageISCap                         float64 // Optional cap in traverser labels, never in the value backup.
 }
 
 func (c Collection) valid() bool {
@@ -31,6 +36,9 @@ func (c Collection) CollectSources(ctx context.Context, rules poker.Rules, n, na
 	if err != nil {
 		return nil, err
 	}
+	if c.League != nil {
+		return pool, c.collectLeague(ctx, rules, n, pool)
+	}
 	err = ordered(ctx, n, c.Workers, func(ctx context.Context, i int) ([]poker.HandBoundary, error) {
 		seed := poker.Seed(c.Seed, 9012, uint64(c.Iteration), uint64(i))
 		return CollectTournament(ctx, rules, seed, c.MaxHands, c.MaxActions, policy)
@@ -48,6 +56,36 @@ func (c Collection) CollectSources(ctx context.Context, rules poker.Rules, n, na
 	return pool, nil
 }
 
+func (c Collection) collectLeague(ctx context.Context, rules poker.Rules, n int, pool *StartPool) error {
+	if c.Archives < 0 || c.Archives > 2 {
+		return fmt.Errorf("invalid league archive count")
+	}
+	type source struct {
+		hands  []poker.HandBoundary
+		roster Roster
+	}
+	return ordered(ctx, n, c.Workers, func(ctx context.Context, i int) (source, error) {
+		rng := poker.RNG(poker.Seed(c.Seed, 9015, uint64(c.Iteration), uint64(i)))
+		roster := Roster{1, 2, 3}
+		rng.Shuffle(len(roster), func(i, j int) { roster[i], roster[j] = roster[j], roster[i] })
+		if c.Archives != 0 && i%4 == 0 {
+			roster[rng.IntN(poker.Seats)] = uint8(4 + rng.IntN(c.Archives))
+		}
+		seed := poker.Seed(c.Seed, 9012, uint64(c.Iteration), uint64(i))
+		hands, err := collectTournament(ctx, rules, seed, c.MaxHands, c.MaxActions, func(ctx context.Context, s poker.State) (Distribution, error) {
+			return c.League(ctx, roster[s.Actor], s.Observation())
+		})
+		return source{hands, roster}, err
+	}, func(_ int, rows source) error {
+		for _, b := range rows.hands {
+			if err := pool.add(b, rows.roster); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Episodes runs the supplied immutable shard slice, using its absolute
 // offset for the deal/action seed. Output order survives concurrency and
 // shard repartitioning. Callers must stage output and publish only on success.
@@ -59,7 +97,16 @@ func (c Collection) Episodes(ctx context.Context, rules poker.Rules, starts []Sc
 	}
 	return ordered(ctx, len(starts), c.Workers, func(ctx context.Context, i int) (Episode, error) {
 		seed := poker.Seed(c.Seed, 9013, uint64(c.Iteration), uint64(offset)+uint64(i))
-		ep, err := SampleEpisode(ctx, rules, starts[i].Start, seed, c.Iteration, c.MaxHandDecisions, epsilon, policy, baseline)
+		start, eps := starts[i].Start, epsilon
+		if c.League != nil {
+			if !start.validRoster() {
+				return Episode{}, fmt.Errorf("invalid league traverser")
+			}
+			id := start.Roster[start.Traverser]
+			eps = c.Exploration[id-1]
+		}
+		ep, err := sampleEpisode(ctx, rules, start, seed, c.Iteration, c.MaxHandDecisions, eps,
+			policy, baseline, c.League, c.Critic, c.AdvantageISCap)
 		if errors.Is(err, ErrHandLimit) {
 			// Count the scheduled attempt, but never replace it with a hand
 			// selected for having shorter or more convenient play.

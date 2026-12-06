@@ -88,6 +88,7 @@ type Head struct {
 	Ffn           int32                  `protobuf:"varint,3,opt,name=ffn,proto3" json:"ffn,omitempty"`
 	MinParameters int32                  `protobuf:"varint,4,opt,name=min_parameters,json=minParameters,proto3" json:"min_parameters,omitempty"`
 	MaxParameters int32                  `protobuf:"varint,5,opt,name=max_parameters,json=maxParameters,proto3" json:"max_parameters,omitempty"`
+	Lineup        bool                   `protobuf:"varint,6,opt,name=lineup,proto3" json:"lineup,omitempty"` // Shared league critic only.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -157,12 +158,20 @@ func (x *Head) GetMaxParameters() int32 {
 	return 0
 }
 
+func (x *Head) GetLineup() bool {
+	if x != nil {
+		return x.Lineup
+	}
+	return false
+}
+
 type Weights struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
 	Iteration     int32                  `protobuf:"varint,2,opt,name=iteration,proto3" json:"iteration,omitempty"`
 	Shape         *Head                  `protobuf:"bytes,3,opt,name=shape,proto3" json:"shape,omitempty"`
 	File          *Link                  `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
+	Agent         int32                  `protobuf:"varint,5,opt,name=agent,proto3" json:"agent,omitempty"` // League slot, zero for shared Q and legacy requests.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -225,6 +234,13 @@ func (x *Weights) GetFile() *Link {
 	return nil
 }
 
+func (x *Weights) GetAgent() int32 {
+	if x != nil {
+		return x.Agent
+	}
+	return 0
+}
+
 type Shard struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	File          *Link                  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
@@ -281,6 +297,7 @@ type Freeze struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Iteration     int32                  `protobuf:"varint,1,opt,name=iteration,proto3" json:"iteration,omitempty"` // Collection iteration; weights are from iteration - 1.
 	Weights       []*Weights             `protobuf:"bytes,2,rep,name=weights,proto3" json:"weights,omitempty"`
+	LeagueOffset  int32                  `protobuf:"varint,3,opt,name=league_offset,json=leagueOffset,proto3" json:"league_offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -329,12 +346,21 @@ func (x *Freeze) GetWeights() []*Weights {
 	return nil
 }
 
+func (x *Freeze) GetLeagueOffset() int32 {
+	if x != nil {
+		return x.LeagueOffset
+	}
+	return 0
+}
+
 type Infer struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Role           string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"` // "predictive" (R/r scores), "Q", or an audit policy alias.
 	Alpha          float64                `protobuf:"fixed64,2,opt,name=alpha,proto3" json:"alpha,omitempty"`
 	Observations   [][]byte               `protobuf:"bytes,3,rep,name=observations,proto3" json:"observations,omitempty"`
 	RelativeActors []int32                `protobuf:"varint,4,rep,packed,name=relative_actors,json=relativeActors,proto3" json:"relative_actors,omitempty"` // Only for Q.
+	Agent          int32                  `protobuf:"varint,5,opt,name=agent,proto3" json:"agent,omitempty"`                                                // Only for league predictive inference.
+	Lineups        []int32                `protobuf:"varint,6,rep,packed,name=lineups,proto3" json:"lineups,omitempty"`                                     // Packed beneficiary-relative IDs, only for league Q.
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -393,6 +419,20 @@ func (x *Infer) GetObservations() [][]byte {
 func (x *Infer) GetRelativeActors() []int32 {
 	if x != nil {
 		return x.RelativeActors
+	}
+	return nil
+}
+
+func (x *Infer) GetAgent() int32 {
+	if x != nil {
+		return x.Agent
+	}
+	return 0
+}
+
+func (x *Infer) GetLineups() []int32 {
+	if x != nil {
+		return x.Lineups
 	}
 	return nil
 }
@@ -498,6 +538,8 @@ type Prepare struct {
 	FifoQ              bool                   `protobuf:"varint,9,opt,name=fifo_q,json=fifoQ,proto3" json:"fifo_q,omitempty"`
 	QOnly              bool                   `protobuf:"varint,10,opt,name=q_only,json=qOnly,proto3" json:"q_only,omitempty"`
 	PreviousPiCapacity int32                  `protobuf:"varint,11,opt,name=previous_pi_capacity,json=previousPiCapacity,proto3" json:"previous_pi_capacity,omitempty"`
+	AdvantageCapacity  int32                  `protobuf:"varint,12,opt,name=advantage_capacity,json=advantageCapacity,proto3" json:"advantage_capacity,omitempty"` // Optional R advantage FIFO in the same snapshot.
+	League             bool                   `protobuf:"varint,13,opt,name=league,proto3" json:"league,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -609,6 +651,20 @@ func (x *Prepare) GetPreviousPiCapacity() int32 {
 	return 0
 }
 
+func (x *Prepare) GetAdvantageCapacity() int32 {
+	if x != nil {
+		return x.AdvantageCapacity
+	}
+	return 0
+}
+
+func (x *Prepare) GetLeague() bool {
+	if x != nil {
+		return x.League
+	}
+	return false
+}
+
 type PreparePi struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Iteration     int32                  `protobuf:"varint,1,opt,name=iteration,proto3" json:"iteration,omitempty"`
@@ -620,6 +676,7 @@ type PreparePi struct {
 	Upload        string                 `protobuf:"bytes,7,opt,name=upload,proto3" json:"upload,omitempty"`
 	Previous      []*Link                `protobuf:"bytes,8,rep,name=previous,proto3" json:"previous,omitempty"` // Only supplied when compacting the delta chain.
 	Compact       bool                   `protobuf:"varint,9,opt,name=compact,proto3" json:"compact,omitempty"`
+	League        bool                   `protobuf:"varint,10,opt,name=league,proto3" json:"league,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -717,6 +774,89 @@ func (x *PreparePi) GetCompact() bool {
 	return false
 }
 
+func (x *PreparePi) GetLeague() bool {
+	if x != nil {
+		return x.League
+	}
+	return false
+}
+
+type AdamW struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Beta1         float64                `protobuf:"fixed64,1,opt,name=beta1,proto3" json:"beta1,omitempty"`
+	Beta2         float64                `protobuf:"fixed64,2,opt,name=beta2,proto3" json:"beta2,omitempty"`
+	Epsilon       float64                `protobuf:"fixed64,3,opt,name=epsilon,proto3" json:"epsilon,omitempty"`
+	Decay         float64                `protobuf:"fixed64,4,opt,name=decay,proto3" json:"decay,omitempty"`
+	MaxNorm       float64                `protobuf:"fixed64,5,opt,name=max_norm,json=maxNorm,proto3" json:"max_norm,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdamW) Reset() {
+	*x = AdamW{}
+	mi := &file_vr_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdamW) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdamW) ProtoMessage() {}
+
+func (x *AdamW) ProtoReflect() protoreflect.Message {
+	mi := &file_vr_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdamW.ProtoReflect.Descriptor instead.
+func (*AdamW) Descriptor() ([]byte, []int) {
+	return file_vr_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AdamW) GetBeta1() float64 {
+	if x != nil {
+		return x.Beta1
+	}
+	return 0
+}
+
+func (x *AdamW) GetBeta2() float64 {
+	if x != nil {
+		return x.Beta2
+	}
+	return 0
+}
+
+func (x *AdamW) GetEpsilon() float64 {
+	if x != nil {
+		return x.Epsilon
+	}
+	return 0
+}
+
+func (x *AdamW) GetDecay() float64 {
+	if x != nil {
+		return x.Decay
+	}
+	return 0
+}
+
+func (x *AdamW) GetMaxNorm() float64 {
+	if x != nil {
+		return x.MaxNorm
+	}
+	return 0
+}
+
 type Fit struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Plan             string                 `protobuf:"bytes,1,opt,name=plan,proto3" json:"plan,omitempty"`
@@ -739,19 +879,28 @@ type Fit struct {
 	ResumeCheckpoint *Link                  `protobuf:"bytes,18,opt,name=resume_checkpoint,json=resumeCheckpoint,proto3" json:"resume_checkpoint,omitempty"`
 	ResumeStep       int32                  `protobuf:"varint,19,opt,name=resume_step,json=resumeStep,proto3" json:"resume_step,omitempty"`
 	// Nonzero selects fixed logical batches and row-wise R/r sampling.
-	Microbatch           int32 `protobuf:"varint,20,opt,name=microbatch,proto3" json:"microbatch,omitempty"`
-	ColdStart            bool  `protobuf:"varint,21,opt,name=cold_start,json=coldStart,proto3" json:"cold_start,omitempty"`          // Manual Π fit; must not supply a parent.
-	ReferenceFit         bool  `protobuf:"varint,22,opt,name=reference_fit,json=referenceFit,proto3" json:"reference_fit,omitempty"` // Adam with the next-policy critic target.
-	CarryAdam            bool  `protobuf:"varint,23,opt,name=carry_adam,json=carryAdam,proto3" json:"carry_adam,omitempty"`          // Require the previous R's committed Adam moments.
-	PartitionedPi        bool  `protobuf:"varint,24,opt,name=partitioned_pi,json=partitionedPi,proto3" json:"partitioned_pi,omitempty"`
-	AdvantagePrefixSteps int32 `protobuf:"varint,25,opt,name=advantage_prefix_steps,json=advantagePrefixSteps,proto3" json:"advantage_prefix_steps,omitempty"` // For a longer r fit, seal the shared R batch prefix.
+	Microbatch           int32   `protobuf:"varint,20,opt,name=microbatch,proto3" json:"microbatch,omitempty"`
+	ColdStart            bool    `protobuf:"varint,21,opt,name=cold_start,json=coldStart,proto3" json:"cold_start,omitempty"`          // Manual Π fit; must not supply a parent.
+	ReferenceFit         bool    `protobuf:"varint,22,opt,name=reference_fit,json=referenceFit,proto3" json:"reference_fit,omitempty"` // Adam with the next-policy critic target.
+	CarryAdam            bool    `protobuf:"varint,23,opt,name=carry_adam,json=carryAdam,proto3" json:"carry_adam,omitempty"`          // Require the previous head's committed optimizer.
+	PartitionedPi        bool    `protobuf:"varint,24,opt,name=partitioned_pi,json=partitionedPi,proto3" json:"partitioned_pi,omitempty"`
+	AdvantagePrefixSteps int32   `protobuf:"varint,25,opt,name=advantage_prefix_steps,json=advantagePrefixSteps,proto3" json:"advantage_prefix_steps,omitempty"` // For a longer r fit, seal the shared R batch prefix.
+	OnePass              bool    `protobuf:"varint,26,opt,name=one_pass,json=onePass,proto3" json:"one_pass,omitempty"`                                          // Steps is a ceiling; shuffle the sealed inputs without replacement.
+	AdvantageCapacity    int32   `protobuf:"varint,27,opt,name=advantage_capacity,json=advantageCapacity,proto3" json:"advantage_capacity,omitempty"`            // v13 R/Q snapshots include the R FIFO.
+	Adamw                *AdamW  `protobuf:"bytes,28,opt,name=adamw,proto3" json:"adamw,omitempty"`
+	CarriedSteps         int64   `protobuf:"varint,29,opt,name=carried_steps,json=carriedSteps,proto3" json:"carried_steps,omitempty"`
+	AdvantageEpochs      int32   `protobuf:"varint,30,opt,name=advantage_epochs,json=advantageEpochs,proto3" json:"advantage_epochs,omitempty"`               // When nonzero, R/r read only fresh shards for this many full epochs.
+	LeagueOffset         int32   `protobuf:"varint,31,opt,name=league_offset,json=leagueOffset,proto3" json:"league_offset,omitempty"`                        // Warm-start discount clock; local replay and optimizer steps are separate.
+	AdvantageTailFifths  int32   `protobuf:"varint,32,opt,name=advantage_tail_fifths,json=advantageTailFifths,proto3" json:"advantage_tail_fifths,omitempty"` // Add this fraction of one freshly shuffled epoch.
+	RTargetCap           float64 `protobuf:"fixed64,33,opt,name=r_target_cap,json=rTargetCap,proto3" json:"r_target_cap,omitempty"`                           // Symmetric cap on the final cumulative R label; zero disables it.
+	PriorAdamwDecay      float64 `protobuf:"fixed64,34,opt,name=prior_adamw_decay,json=priorAdamwDecay,proto3" json:"prior_adamw_decay,omitempty"`            // Verify and replace this decay on an explicit r fit transition only.
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Fit) Reset() {
 	*x = Fit{}
-	mi := &file_vr_proto_msgTypes[10]
+	mi := &file_vr_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -763,7 +912,7 @@ func (x *Fit) String() string {
 func (*Fit) ProtoMessage() {}
 
 func (x *Fit) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[10]
+	mi := &file_vr_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -776,7 +925,7 @@ func (x *Fit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fit.ProtoReflect.Descriptor instead.
 func (*Fit) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{10}
+	return file_vr_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Fit) GetPlan() string {
@@ -954,6 +1103,69 @@ func (x *Fit) GetAdvantagePrefixSteps() int32 {
 	return 0
 }
 
+func (x *Fit) GetOnePass() bool {
+	if x != nil {
+		return x.OnePass
+	}
+	return false
+}
+
+func (x *Fit) GetAdvantageCapacity() int32 {
+	if x != nil {
+		return x.AdvantageCapacity
+	}
+	return 0
+}
+
+func (x *Fit) GetAdamw() *AdamW {
+	if x != nil {
+		return x.Adamw
+	}
+	return nil
+}
+
+func (x *Fit) GetCarriedSteps() int64 {
+	if x != nil {
+		return x.CarriedSteps
+	}
+	return 0
+}
+
+func (x *Fit) GetAdvantageEpochs() int32 {
+	if x != nil {
+		return x.AdvantageEpochs
+	}
+	return 0
+}
+
+func (x *Fit) GetLeagueOffset() int32 {
+	if x != nil {
+		return x.LeagueOffset
+	}
+	return 0
+}
+
+func (x *Fit) GetAdvantageTailFifths() int32 {
+	if x != nil {
+		return x.AdvantageTailFifths
+	}
+	return 0
+}
+
+func (x *Fit) GetRTargetCap() float64 {
+	if x != nil {
+		return x.RTargetCap
+	}
+	return 0
+}
+
+func (x *Fit) GetPriorAdamwDecay() float64 {
+	if x != nil {
+		return x.PriorAdamwDecay
+	}
+	return 0
+}
+
 type Release struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Pi            *Weights               `protobuf:"bytes,1,opt,name=pi,proto3" json:"pi,omitempty"`
@@ -964,7 +1176,7 @@ type Release struct {
 
 func (x *Release) Reset() {
 	*x = Release{}
-	mi := &file_vr_proto_msgTypes[11]
+	mi := &file_vr_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +1188,7 @@ func (x *Release) String() string {
 func (*Release) ProtoMessage() {}
 
 func (x *Release) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[11]
+	mi := &file_vr_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +1201,7 @@ func (x *Release) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Release.ProtoReflect.Descriptor instead.
 func (*Release) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{11}
+	return file_vr_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Release) GetPi() *Weights {
@@ -1012,13 +1224,14 @@ type AuditLoad struct {
 	Reference        *Link                  `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
 	CandidateWeights *Weights               `protobuf:"bytes,3,opt,name=candidate_weights,json=candidateWeights,proto3" json:"candidate_weights,omitempty"` // Unarchived, committed Π. Mutually exclusive with candidate.
 	AdvantageHeads   []*Weights             `protobuf:"bytes,4,rep,name=advantage_heads,json=advantageHeads,proto3" json:"advantage_heads,omitempty"`       // Committed R/r for an independent head arena.
+	PolicyIteration  int32                  `protobuf:"varint,5,opt,name=policy_iteration,json=policyIteration,proto3" json:"policy_iteration,omitempty"`   // Optional training clock for a selected league pair.
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AuditLoad) Reset() {
 	*x = AuditLoad{}
-	mi := &file_vr_proto_msgTypes[12]
+	mi := &file_vr_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1030,7 +1243,7 @@ func (x *AuditLoad) String() string {
 func (*AuditLoad) ProtoMessage() {}
 
 func (x *AuditLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[12]
+	mi := &file_vr_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1043,7 +1256,7 @@ func (x *AuditLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditLoad.ProtoReflect.Descriptor instead.
 func (*AuditLoad) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{12}
+	return file_vr_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AuditLoad) GetCandidate() *Link {
@@ -1074,6 +1287,13 @@ func (x *AuditLoad) GetAdvantageHeads() []*Weights {
 	return nil
 }
 
+func (x *AuditLoad) GetPolicyIteration() int32 {
+	if x != nil {
+		return x.PolicyIteration
+	}
+	return 0
+}
+
 type Progress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          int32                  `protobuf:"varint,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -1081,13 +1301,15 @@ type Progress struct {
 	Loss          float64                `protobuf:"fixed64,3,opt,name=loss,proto3" json:"loss,omitempty"`
 	Batch         int32                  `protobuf:"varint,4,opt,name=batch,proto3" json:"batch,omitempty"`
 	Microbatch    int32                  `protobuf:"varint,5,opt,name=microbatch,proto3" json:"microbatch,omitempty"`
+	GradNorm      float64                `protobuf:"fixed64,6,opt,name=grad_norm,json=gradNorm,proto3" json:"grad_norm,omitempty"`
+	Clipped       int32                  `protobuf:"varint,7,opt,name=clipped,proto3" json:"clipped,omitempty"` // Count of clipped steps so far in this fit.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Progress) Reset() {
 	*x = Progress{}
-	mi := &file_vr_proto_msgTypes[13]
+	mi := &file_vr_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1321,7 @@ func (x *Progress) String() string {
 func (*Progress) ProtoMessage() {}
 
 func (x *Progress) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[13]
+	mi := &file_vr_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1334,7 @@ func (x *Progress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Progress.ProtoReflect.Descriptor instead.
 func (*Progress) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{13}
+	return file_vr_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Progress) GetStep() int32 {
@@ -1150,6 +1372,20 @@ func (x *Progress) GetMicrobatch() int32 {
 	return 0
 }
 
+func (x *Progress) GetGradNorm() float64 {
+	if x != nil {
+		return x.GradNorm
+	}
+	return 0
+}
+
+func (x *Progress) GetClipped() int32 {
+	if x != nil {
+		return x.Clipped
+	}
+	return 0
+}
+
 type Checkpoint struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          int32                  `protobuf:"varint,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -1160,7 +1396,7 @@ type Checkpoint struct {
 
 func (x *Checkpoint) Reset() {
 	*x = Checkpoint{}
-	mi := &file_vr_proto_msgTypes[14]
+	mi := &file_vr_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1172,7 +1408,7 @@ func (x *Checkpoint) String() string {
 func (*Checkpoint) ProtoMessage() {}
 
 func (x *Checkpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[14]
+	mi := &file_vr_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1185,7 +1421,7 @@ func (x *Checkpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Checkpoint.ProtoReflect.Descriptor instead.
 func (*Checkpoint) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{14}
+	return file_vr_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Checkpoint) GetStep() int32 {
@@ -1203,30 +1439,36 @@ func (x *Checkpoint) GetSha256() string {
 }
 
 type Result struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Sha256                string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	Steps                 int32                  `protobuf:"varint,2,opt,name=steps,proto3" json:"steps,omitempty"`
-	Batch                 int32                  `protobuf:"varint,3,opt,name=batch,proto3" json:"batch,omitempty"`
-	Examples              int64                  `protobuf:"varint,4,opt,name=examples,proto3" json:"examples,omitempty"`
-	Seen                  int64                  `protobuf:"varint,5,opt,name=seen,proto3" json:"seen,omitempty"`
-	Parameters            int64                  `protobuf:"varint,6,opt,name=parameters,proto3" json:"parameters,omitempty"`
-	Loss                  float64                `protobuf:"fixed64,7,opt,name=loss,proto3" json:"loss,omitempty"`
-	SelectionSha256       string                 `protobuf:"bytes,8,opt,name=selection_sha256,json=selectionSha256,proto3" json:"selection_sha256,omitempty"`
-	Resumed               int32                  `protobuf:"varint,9,opt,name=resumed,proto3" json:"resumed,omitempty"`
-	QSeen                 int64                  `protobuf:"varint,10,opt,name=q_seen,json=qSeen,proto3" json:"q_seen,omitempty"`
-	PiSeen                int64                  `protobuf:"varint,11,opt,name=pi_seen,json=piSeen,proto3" json:"pi_seen,omitempty"`
-	Microbatch            int32                  `protobuf:"varint,12,opt,name=microbatch,proto3" json:"microbatch,omitempty"`
-	Sampled               int64                  `protobuf:"varint,13,opt,name=sampled,proto3" json:"sampled,omitempty"`
-	AdamSteps             int32                  `protobuf:"varint,14,opt,name=adam_steps,json=adamSteps,proto3" json:"adam_steps,omitempty"`       // Total Adam steps, including R's carried state.
-	TargetSyncs           int32                  `protobuf:"varint,15,opt,name=target_syncs,json=targetSyncs,proto3" json:"target_syncs,omitempty"` // Q target copies after completed optimizer steps.
-	AdvantagePrefixSha256 string                 `protobuf:"bytes,16,opt,name=advantage_prefix_sha256,json=advantagePrefixSha256,proto3" json:"advantage_prefix_sha256,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	Sha256                     string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	Steps                      int32                  `protobuf:"varint,2,opt,name=steps,proto3" json:"steps,omitempty"`
+	Batch                      int32                  `protobuf:"varint,3,opt,name=batch,proto3" json:"batch,omitempty"`
+	Examples                   int64                  `protobuf:"varint,4,opt,name=examples,proto3" json:"examples,omitempty"`
+	Seen                       int64                  `protobuf:"varint,5,opt,name=seen,proto3" json:"seen,omitempty"`
+	Parameters                 int64                  `protobuf:"varint,6,opt,name=parameters,proto3" json:"parameters,omitempty"`
+	Loss                       float64                `protobuf:"fixed64,7,opt,name=loss,proto3" json:"loss,omitempty"`
+	SelectionSha256            string                 `protobuf:"bytes,8,opt,name=selection_sha256,json=selectionSha256,proto3" json:"selection_sha256,omitempty"`
+	Resumed                    int32                  `protobuf:"varint,9,opt,name=resumed,proto3" json:"resumed,omitempty"`
+	QSeen                      int64                  `protobuf:"varint,10,opt,name=q_seen,json=qSeen,proto3" json:"q_seen,omitempty"`
+	PiSeen                     int64                  `protobuf:"varint,11,opt,name=pi_seen,json=piSeen,proto3" json:"pi_seen,omitempty"`
+	Microbatch                 int32                  `protobuf:"varint,12,opt,name=microbatch,proto3" json:"microbatch,omitempty"`
+	Sampled                    int64                  `protobuf:"varint,13,opt,name=sampled,proto3" json:"sampled,omitempty"`
+	AdamSteps                  int32                  `protobuf:"varint,14,opt,name=adam_steps,json=adamSteps,proto3" json:"adam_steps,omitempty"`       // Total Adam steps, including carried state.
+	TargetSyncs                int32                  `protobuf:"varint,15,opt,name=target_syncs,json=targetSyncs,proto3" json:"target_syncs,omitempty"` // Q target copies after completed optimizer steps.
+	AdvantagePrefixSha256      string                 `protobuf:"bytes,16,opt,name=advantage_prefix_sha256,json=advantagePrefixSha256,proto3" json:"advantage_prefix_sha256,omitempty"`
+	AdvantageSeen              int64                  `protobuf:"varint,17,opt,name=advantage_seen,json=advantageSeen,proto3" json:"advantage_seen,omitempty"`
+	Eligible                   int64                  `protobuf:"varint,18,opt,name=eligible,proto3" json:"eligible,omitempty"`
+	GradNorm                   float64                `protobuf:"fixed64,19,opt,name=grad_norm,json=gradNorm,proto3" json:"grad_norm,omitempty"`
+	Clipped                    int32                  `protobuf:"varint,20,opt,name=clipped,proto3" json:"clipped,omitempty"`
+	AdvantageEpochSha256       []string               `protobuf:"bytes,21,rep,name=advantage_epoch_sha256,json=advantageEpochSha256,proto3" json:"advantage_epoch_sha256,omitempty"`
+	AdvantageEpochPrefixSha256 []string               `protobuf:"bytes,22,rep,name=advantage_epoch_prefix_sha256,json=advantageEpochPrefixSha256,proto3" json:"advantage_epoch_prefix_sha256,omitempty"` // For a fractional fit, seals the same-length prefix of each shuffle.
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *Result) Reset() {
 	*x = Result{}
-	mi := &file_vr_proto_msgTypes[15]
+	mi := &file_vr_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1480,7 @@ func (x *Result) String() string {
 func (*Result) ProtoMessage() {}
 
 func (x *Result) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[15]
+	mi := &file_vr_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1493,7 @@ func (x *Result) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Result.ProtoReflect.Descriptor instead.
 func (*Result) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{15}
+	return file_vr_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Result) GetSha256() string {
@@ -1366,6 +1608,48 @@ func (x *Result) GetAdvantagePrefixSha256() string {
 	return ""
 }
 
+func (x *Result) GetAdvantageSeen() int64 {
+	if x != nil {
+		return x.AdvantageSeen
+	}
+	return 0
+}
+
+func (x *Result) GetEligible() int64 {
+	if x != nil {
+		return x.Eligible
+	}
+	return 0
+}
+
+func (x *Result) GetGradNorm() float64 {
+	if x != nil {
+		return x.GradNorm
+	}
+	return 0
+}
+
+func (x *Result) GetClipped() int32 {
+	if x != nil {
+		return x.Clipped
+	}
+	return 0
+}
+
+func (x *Result) GetAdvantageEpochSha256() []string {
+	if x != nil {
+		return x.AdvantageEpochSha256
+	}
+	return nil
+}
+
+func (x *Result) GetAdvantageEpochPrefixSha256() []string {
+	if x != nil {
+		return x.AdvantageEpochPrefixSha256
+	}
+	return nil
+}
+
 type Request struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1386,7 +1670,7 @@ type Request struct {
 
 func (x *Request) Reset() {
 	*x = Request{}
-	mi := &file_vr_proto_msgTypes[16]
+	mi := &file_vr_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1398,7 +1682,7 @@ func (x *Request) String() string {
 func (*Request) ProtoMessage() {}
 
 func (x *Request) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[16]
+	mi := &file_vr_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1411,7 +1695,7 @@ func (x *Request) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Request.ProtoReflect.Descriptor instead.
 func (*Request) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{16}
+	return file_vr_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Request) GetId() uint64 {
@@ -1563,19 +1847,25 @@ type Event struct {
 	//	*Event_Progress
 	//	*Event_Checkpoint
 	//	*Event_Result
-	Event                   isEvent_Event `protobuf_oneof:"event"`
-	SupportsLogicalBatch    bool          `protobuf:"varint,8,opt,name=supports_logical_batch,json=supportsLogicalBatch,proto3" json:"supports_logical_batch,omitempty"` // Readiness capability.
-	SupportsColdStart       bool          `protobuf:"varint,9,opt,name=supports_cold_start,json=supportsColdStart,proto3" json:"supports_cold_start,omitempty"`          // Readiness capability for manual Π.
-	SupportsReferenceFit    bool          `protobuf:"varint,10,opt,name=supports_reference_fit,json=supportsReferenceFit,proto3" json:"supports_reference_fit,omitempty"`
-	SupportsPartitionedPi   bool          `protobuf:"varint,11,opt,name=supports_partitioned_pi,json=supportsPartitionedPi,proto3" json:"supports_partitioned_pi,omitempty"`
-	SupportsAdvantagePrefix bool          `protobuf:"varint,12,opt,name=supports_advantage_prefix,json=supportsAdvantagePrefix,proto3" json:"supports_advantage_prefix,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	Event                        isEvent_Event `protobuf_oneof:"event"`
+	SupportsLogicalBatch         bool          `protobuf:"varint,8,opt,name=supports_logical_batch,json=supportsLogicalBatch,proto3" json:"supports_logical_batch,omitempty"` // Readiness capability.
+	SupportsColdStart            bool          `protobuf:"varint,9,opt,name=supports_cold_start,json=supportsColdStart,proto3" json:"supports_cold_start,omitempty"`          // Readiness capability for manual Π.
+	SupportsReferenceFit         bool          `protobuf:"varint,10,opt,name=supports_reference_fit,json=supportsReferenceFit,proto3" json:"supports_reference_fit,omitempty"`
+	SupportsPartitionedPi        bool          `protobuf:"varint,11,opt,name=supports_partitioned_pi,json=supportsPartitionedPi,proto3" json:"supports_partitioned_pi,omitempty"`
+	SupportsAdvantagePrefix      bool          `protobuf:"varint,12,opt,name=supports_advantage_prefix,json=supportsAdvantagePrefix,proto3" json:"supports_advantage_prefix,omitempty"`
+	SupportsOnePass              bool          `protobuf:"varint,13,opt,name=supports_one_pass,json=supportsOnePass,proto3" json:"supports_one_pass,omitempty"`
+	SupportsAdvantageEpochs      bool          `protobuf:"varint,14,opt,name=supports_advantage_epochs,json=supportsAdvantageEpochs,proto3" json:"supports_advantage_epochs,omitempty"`
+	SupportsLeague               bool          `protobuf:"varint,15,opt,name=supports_league,json=supportsLeague,proto3" json:"supports_league,omitempty"`
+	SupportsAdvantageTail        bool          `protobuf:"varint,16,opt,name=supports_advantage_tail,json=supportsAdvantageTail,proto3" json:"supports_advantage_tail,omitempty"`
+	SupportsRTargetCap           bool          `protobuf:"varint,17,opt,name=supports_r_target_cap,json=supportsRTargetCap,proto3" json:"supports_r_target_cap,omitempty"`
+	SupportsAdamwDecayTransition bool          `protobuf:"varint,18,opt,name=supports_adamw_decay_transition,json=supportsAdamwDecayTransition,proto3" json:"supports_adamw_decay_transition,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_vr_proto_msgTypes[17]
+	mi := &file_vr_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1587,7 +1877,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_vr_proto_msgTypes[17]
+	mi := &file_vr_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1600,7 +1890,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_vr_proto_rawDescGZIP(), []int{17}
+	return file_vr_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Event) GetId() uint64 {
@@ -1706,6 +1996,48 @@ func (x *Event) GetSupportsAdvantagePrefix() bool {
 	return false
 }
 
+func (x *Event) GetSupportsOnePass() bool {
+	if x != nil {
+		return x.SupportsOnePass
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageEpochs() bool {
+	if x != nil {
+		return x.SupportsAdvantageEpochs
+	}
+	return false
+}
+
+func (x *Event) GetSupportsLeague() bool {
+	if x != nil {
+		return x.SupportsLeague
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageTail() bool {
+	if x != nil {
+		return x.SupportsAdvantageTail
+	}
+	return false
+}
+
+func (x *Event) GetSupportsRTargetCap() bool {
+	if x != nil {
+		return x.SupportsRTargetCap
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdamwDecayTransition() bool {
+	if x != nil {
+		return x.SupportsAdamwDecayTransition
+	}
+	return false
+}
+
 type isEvent_Event interface {
 	isEvent_Event()
 }
@@ -1754,33 +2086,38 @@ const file_vr_proto_rawDesc = "" +
 	"\x04Link\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x03R\x04size\"\x94\x01\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\"\xac\x01\n" +
 	"\x04Head\x12\x14\n" +
 	"\x05width\x18\x01 \x01(\x05R\x05width\x12\x16\n" +
 	"\x06blocks\x18\x02 \x01(\x05R\x06blocks\x12\x10\n" +
 	"\x03ffn\x18\x03 \x01(\x05R\x03ffn\x12%\n" +
 	"\x0emin_parameters\x18\x04 \x01(\x05R\rminParameters\x12%\n" +
-	"\x0emax_parameters\x18\x05 \x01(\x05R\rmaxParameters\"\x91\x01\n" +
+	"\x0emax_parameters\x18\x05 \x01(\x05R\rmaxParameters\x12\x16\n" +
+	"\x06lineup\x18\x06 \x01(\bR\x06lineup\"\xa7\x01\n" +
 	"\aWeights\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x1c\n" +
 	"\titeration\x18\x02 \x01(\x05R\titeration\x12*\n" +
 	"\x05shape\x18\x03 \x01(\v2\x14.pokerlab.vr.v1.HeadR\x05shape\x12(\n" +
-	"\x04file\x18\x04 \x01(\v2\x14.pokerlab.vr.v1.LinkR\x04file\"K\n" +
+	"\x04file\x18\x04 \x01(\v2\x14.pokerlab.vr.v1.LinkR\x04file\x12\x14\n" +
+	"\x05agent\x18\x05 \x01(\x05R\x05agent\"K\n" +
 	"\x05Shard\x12(\n" +
 	"\x04file\x18\x01 \x01(\v2\x14.pokerlab.vr.v1.LinkR\x04file\x12\x18\n" +
-	"\areceipt\x18\x02 \x01(\fR\areceipt\"Y\n" +
+	"\areceipt\x18\x02 \x01(\fR\areceipt\"~\n" +
 	"\x06Freeze\x12\x1c\n" +
 	"\titeration\x18\x01 \x01(\x05R\titeration\x121\n" +
-	"\aweights\x18\x02 \x03(\v2\x17.pokerlab.vr.v1.WeightsR\aweights\"~\n" +
+	"\aweights\x18\x02 \x03(\v2\x17.pokerlab.vr.v1.WeightsR\aweights\x12#\n" +
+	"\rleague_offset\x18\x03 \x01(\x05R\fleagueOffset\"\xae\x01\n" +
 	"\x05Infer\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x14\n" +
 	"\x05alpha\x18\x02 \x01(\x01R\x05alpha\x12\"\n" +
 	"\fobservations\x18\x03 \x03(\fR\fobservations\x12'\n" +
-	"\x0frelative_actors\x18\x04 \x03(\x05R\x0erelativeActors\"\x1e\n" +
+	"\x0frelative_actors\x18\x04 \x03(\x05R\x0erelativeActors\x12\x14\n" +
+	"\x05agent\x18\x05 \x01(\x05R\x05agent\x12\x18\n" +
+	"\alineups\x18\x06 \x03(\x05R\alineups\"\x1e\n" +
 	"\x06Values\x12\x14\n" +
 	"\x05slots\x18\x01 \x03(\x01R\x05slots\"9\n" +
 	"\vPredictions\x12*\n" +
-	"\x04rows\x18\x01 \x03(\v2\x16.pokerlab.vr.v1.ValuesR\x04rows\"\xf0\x02\n" +
+	"\x04rows\x18\x01 \x03(\v2\x16.pokerlab.vr.v1.ValuesR\x04rows\"\xb7\x03\n" +
 	"\aPrepare\x12\x1c\n" +
 	"\titeration\x18\x01 \x01(\x05R\titeration\x12\x12\n" +
 	"\x04seed\x18\x02 \x01(\x04R\x04seed\x12\x1d\n" +
@@ -1795,7 +2132,9 @@ const file_vr_proto_rawDesc = "" +
 	"\x06fifo_q\x18\t \x01(\bR\x05fifoQ\x12\x15\n" +
 	"\x06q_only\x18\n" +
 	" \x01(\bR\x05qOnly\x120\n" +
-	"\x14previous_pi_capacity\x18\v \x01(\x05R\x12previousPiCapacity\"\xad\x02\n" +
+	"\x14previous_pi_capacity\x18\v \x01(\x05R\x12previousPiCapacity\x12-\n" +
+	"\x12advantage_capacity\x18\f \x01(\x05R\x11advantageCapacity\x12\x16\n" +
+	"\x06league\x18\r \x01(\bR\x06league\"\xc5\x02\n" +
 	"\tPreparePi\x12\x1c\n" +
 	"\titeration\x18\x01 \x01(\x05R\titeration\x12\x12\n" +
 	"\x04seed\x18\x02 \x01(\x04R\x04seed\x12\x1a\n" +
@@ -1805,7 +2144,15 @@ const file_vr_proto_rawDesc = "" +
 	"\x06shards\x18\x06 \x03(\v2\x15.pokerlab.vr.v1.ShardR\x06shards\x12\x16\n" +
 	"\x06upload\x18\a \x01(\tR\x06upload\x120\n" +
 	"\bprevious\x18\b \x03(\v2\x14.pokerlab.vr.v1.LinkR\bprevious\x12\x18\n" +
-	"\acompact\x18\t \x01(\bR\acompact\"\xfb\x06\n" +
+	"\acompact\x18\t \x01(\bR\acompact\x12\x16\n" +
+	"\x06league\x18\n" +
+	" \x01(\bR\x06league\"~\n" +
+	"\x05AdamW\x12\x14\n" +
+	"\x05beta1\x18\x01 \x01(\x01R\x05beta1\x12\x14\n" +
+	"\x05beta2\x18\x02 \x01(\x01R\x05beta2\x12\x18\n" +
+	"\aepsilon\x18\x03 \x01(\x01R\aepsilon\x12\x14\n" +
+	"\x05decay\x18\x04 \x01(\x01R\x05decay\x12\x19\n" +
+	"\bmax_norm\x18\x05 \x01(\x01R\amaxNorm\"\xe9\t\n" +
 	"\x03Fit\x12\x12\n" +
 	"\x04plan\x18\x01 \x01(\tR\x04plan\x12/\n" +
 	"\x06output\x18\x02 \x01(\v2\x17.pokerlab.vr.v1.WeightsR\x06output\x12\x12\n" +
@@ -1839,15 +2186,26 @@ const file_vr_proto_rawDesc = "" +
 	"\n" +
 	"carry_adam\x18\x17 \x01(\bR\tcarryAdam\x12%\n" +
 	"\x0epartitioned_pi\x18\x18 \x01(\bR\rpartitionedPi\x124\n" +
-	"\x16advantage_prefix_steps\x18\x19 \x01(\x05R\x14advantagePrefixSteps\"J\n" +
+	"\x16advantage_prefix_steps\x18\x19 \x01(\x05R\x14advantagePrefixSteps\x12\x19\n" +
+	"\bone_pass\x18\x1a \x01(\bR\aonePass\x12-\n" +
+	"\x12advantage_capacity\x18\x1b \x01(\x05R\x11advantageCapacity\x12+\n" +
+	"\x05adamw\x18\x1c \x01(\v2\x15.pokerlab.vr.v1.AdamWR\x05adamw\x12#\n" +
+	"\rcarried_steps\x18\x1d \x01(\x03R\fcarriedSteps\x12)\n" +
+	"\x10advantage_epochs\x18\x1e \x01(\x05R\x0fadvantageEpochs\x12#\n" +
+	"\rleague_offset\x18\x1f \x01(\x05R\fleagueOffset\x122\n" +
+	"\x15advantage_tail_fifths\x18  \x01(\x05R\x13advantageTailFifths\x12 \n" +
+	"\fr_target_cap\x18! \x01(\x01R\n" +
+	"rTargetCap\x12*\n" +
+	"\x11prior_adamw_decay\x18\" \x01(\x01R\x0fpriorAdamwDecay\"J\n" +
 	"\aRelease\x12'\n" +
 	"\x02pi\x18\x01 \x01(\v2\x17.pokerlab.vr.v1.WeightsR\x02pi\x12\x16\n" +
-	"\x06upload\x18\x02 \x01(\tR\x06upload\"\xfb\x01\n" +
+	"\x06upload\x18\x02 \x01(\tR\x06upload\"\xa6\x02\n" +
 	"\tAuditLoad\x122\n" +
 	"\tcandidate\x18\x01 \x01(\v2\x14.pokerlab.vr.v1.LinkR\tcandidate\x122\n" +
 	"\treference\x18\x02 \x01(\v2\x14.pokerlab.vr.v1.LinkR\treference\x12D\n" +
 	"\x11candidate_weights\x18\x03 \x01(\v2\x17.pokerlab.vr.v1.WeightsR\x10candidateWeights\x12@\n" +
-	"\x0fadvantage_heads\x18\x04 \x03(\v2\x17.pokerlab.vr.v1.WeightsR\x0eadvantageHeads\"~\n" +
+	"\x0fadvantage_heads\x18\x04 \x03(\v2\x17.pokerlab.vr.v1.WeightsR\x0eadvantageHeads\x12)\n" +
+	"\x10policy_iteration\x18\x05 \x01(\x05R\x0fpolicyIteration\"\xb5\x01\n" +
 	"\bProgress\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x14\n" +
 	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x12\n" +
@@ -1855,11 +2213,13 @@ const file_vr_proto_rawDesc = "" +
 	"\x05batch\x18\x04 \x01(\x05R\x05batch\x12\x1e\n" +
 	"\n" +
 	"microbatch\x18\x05 \x01(\x05R\n" +
-	"microbatch\"8\n" +
+	"microbatch\x12\x1b\n" +
+	"\tgrad_norm\x18\x06 \x01(\x01R\bgradNorm\x12\x18\n" +
+	"\aclipped\x18\a \x01(\x05R\aclipped\"8\n" +
 	"\n" +
 	"Checkpoint\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x16\n" +
-	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\xd9\x03\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\xcc\x05\n" +
 	"\x06Result\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x14\n" +
 	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x14\n" +
@@ -1882,7 +2242,13 @@ const file_vr_proto_rawDesc = "" +
 	"\n" +
 	"adam_steps\x18\x0e \x01(\x05R\tadamSteps\x12!\n" +
 	"\ftarget_syncs\x18\x0f \x01(\x05R\vtargetSyncs\x126\n" +
-	"\x17advantage_prefix_sha256\x18\x10 \x01(\tR\x15advantagePrefixSha256\"\xa0\x03\n" +
+	"\x17advantage_prefix_sha256\x18\x10 \x01(\tR\x15advantagePrefixSha256\x12%\n" +
+	"\x0eadvantage_seen\x18\x11 \x01(\x03R\radvantageSeen\x12\x1a\n" +
+	"\beligible\x18\x12 \x01(\x03R\beligible\x12\x1b\n" +
+	"\tgrad_norm\x18\x13 \x01(\x01R\bgradNorm\x12\x18\n" +
+	"\aclipped\x18\x14 \x01(\x05R\aclipped\x124\n" +
+	"\x16advantage_epoch_sha256\x18\x15 \x03(\tR\x14advantageEpochSha256\x12A\n" +
+	"\x1dadvantage_epoch_prefix_sha256\x18\x16 \x03(\tR\x1aadvantageEpochPrefixSha256\"\xa0\x03\n" +
 	"\aRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x120\n" +
 	"\x06freeze\x18\x02 \x01(\v2\x16.pokerlab.vr.v1.FreezeH\x00R\x06freeze\x12-\n" +
@@ -1895,7 +2261,7 @@ const file_vr_proto_rawDesc = "" +
 	"audit_load\x18\b \x01(\v2\x19.pokerlab.vr.v1.AuditLoadH\x00R\tauditLoad\x12:\n" +
 	"\n" +
 	"prepare_pi\x18\t \x01(\v2\x19.pokerlab.vr.v1.PreparePiH\x00R\tpreparePiB\x05\n" +
-	"\x03job\"\xc9\x04\n" +
+	"\x03job\"\x8c\a\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
 	"\x05ready\x18\x02 \x01(\tH\x00R\x05ready\x12\x16\n" +
@@ -1911,7 +2277,13 @@ const file_vr_proto_rawDesc = "" +
 	"\x16supports_reference_fit\x18\n" +
 	" \x01(\bR\x14supportsReferenceFit\x126\n" +
 	"\x17supports_partitioned_pi\x18\v \x01(\bR\x15supportsPartitionedPi\x12:\n" +
-	"\x19supports_advantage_prefix\x18\f \x01(\bR\x17supportsAdvantagePrefixB\a\n" +
+	"\x19supports_advantage_prefix\x18\f \x01(\bR\x17supportsAdvantagePrefix\x12*\n" +
+	"\x11supports_one_pass\x18\r \x01(\bR\x0fsupportsOnePass\x12:\n" +
+	"\x19supports_advantage_epochs\x18\x0e \x01(\bR\x17supportsAdvantageEpochs\x12'\n" +
+	"\x0fsupports_league\x18\x0f \x01(\bR\x0esupportsLeague\x126\n" +
+	"\x17supports_advantage_tail\x18\x10 \x01(\bR\x15supportsAdvantageTail\x121\n" +
+	"\x15supports_r_target_cap\x18\x11 \x01(\bR\x12supportsRTargetCap\x12E\n" +
+	"\x1fsupports_adamw_decay_transition\x18\x12 \x01(\bR\x1csupportsAdamwDecayTransitionB\a\n" +
 	"\x05event2G\n" +
 	"\x06Worker\x12=\n" +
 	"\aConnect\x12\x15.pokerlab.vr.v1.Event\x1a\x17.pokerlab.vr.v1.Request(\x010\x01B\x1aZ\x18pokerlab/internal/vrwireb\x06proto3"
@@ -1928,7 +2300,7 @@ func file_vr_proto_rawDescGZIP() []byte {
 	return file_vr_proto_rawDescData
 }
 
-var file_vr_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_vr_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_vr_proto_goTypes = []any{
 	(*Link)(nil),        // 0: pokerlab.vr.v1.Link
 	(*Head)(nil),        // 1: pokerlab.vr.v1.Head
@@ -1940,14 +2312,15 @@ var file_vr_proto_goTypes = []any{
 	(*Predictions)(nil), // 7: pokerlab.vr.v1.Predictions
 	(*Prepare)(nil),     // 8: pokerlab.vr.v1.Prepare
 	(*PreparePi)(nil),   // 9: pokerlab.vr.v1.PreparePi
-	(*Fit)(nil),         // 10: pokerlab.vr.v1.Fit
-	(*Release)(nil),     // 11: pokerlab.vr.v1.Release
-	(*AuditLoad)(nil),   // 12: pokerlab.vr.v1.AuditLoad
-	(*Progress)(nil),    // 13: pokerlab.vr.v1.Progress
-	(*Checkpoint)(nil),  // 14: pokerlab.vr.v1.Checkpoint
-	(*Result)(nil),      // 15: pokerlab.vr.v1.Result
-	(*Request)(nil),     // 16: pokerlab.vr.v1.Request
-	(*Event)(nil),       // 17: pokerlab.vr.v1.Event
+	(*AdamW)(nil),       // 10: pokerlab.vr.v1.AdamW
+	(*Fit)(nil),         // 11: pokerlab.vr.v1.Fit
+	(*Release)(nil),     // 12: pokerlab.vr.v1.Release
+	(*AuditLoad)(nil),   // 13: pokerlab.vr.v1.AuditLoad
+	(*Progress)(nil),    // 14: pokerlab.vr.v1.Progress
+	(*Checkpoint)(nil),  // 15: pokerlab.vr.v1.Checkpoint
+	(*Result)(nil),      // 16: pokerlab.vr.v1.Result
+	(*Request)(nil),     // 17: pokerlab.vr.v1.Request
+	(*Event)(nil),       // 18: pokerlab.vr.v1.Event
 }
 var file_vr_proto_depIdxs = []int32{
 	1,  // 0: pokerlab.vr.v1.Weights.shape:type_name -> pokerlab.vr.v1.Head
@@ -1964,29 +2337,30 @@ var file_vr_proto_depIdxs = []int32{
 	3,  // 11: pokerlab.vr.v1.Fit.shards:type_name -> pokerlab.vr.v1.Shard
 	0,  // 12: pokerlab.vr.v1.Fit.buffers:type_name -> pokerlab.vr.v1.Link
 	0,  // 13: pokerlab.vr.v1.Fit.resume_checkpoint:type_name -> pokerlab.vr.v1.Link
-	2,  // 14: pokerlab.vr.v1.Release.pi:type_name -> pokerlab.vr.v1.Weights
-	0,  // 15: pokerlab.vr.v1.AuditLoad.candidate:type_name -> pokerlab.vr.v1.Link
-	0,  // 16: pokerlab.vr.v1.AuditLoad.reference:type_name -> pokerlab.vr.v1.Link
-	2,  // 17: pokerlab.vr.v1.AuditLoad.candidate_weights:type_name -> pokerlab.vr.v1.Weights
-	2,  // 18: pokerlab.vr.v1.AuditLoad.advantage_heads:type_name -> pokerlab.vr.v1.Weights
-	4,  // 19: pokerlab.vr.v1.Request.freeze:type_name -> pokerlab.vr.v1.Freeze
-	5,  // 20: pokerlab.vr.v1.Request.infer:type_name -> pokerlab.vr.v1.Infer
-	8,  // 21: pokerlab.vr.v1.Request.prepare:type_name -> pokerlab.vr.v1.Prepare
-	10, // 22: pokerlab.vr.v1.Request.fit:type_name -> pokerlab.vr.v1.Fit
-	11, // 23: pokerlab.vr.v1.Request.release:type_name -> pokerlab.vr.v1.Release
-	12, // 24: pokerlab.vr.v1.Request.audit_load:type_name -> pokerlab.vr.v1.AuditLoad
-	9,  // 25: pokerlab.vr.v1.Request.prepare_pi:type_name -> pokerlab.vr.v1.PreparePi
-	7,  // 26: pokerlab.vr.v1.Event.predictions:type_name -> pokerlab.vr.v1.Predictions
-	13, // 27: pokerlab.vr.v1.Event.progress:type_name -> pokerlab.vr.v1.Progress
-	14, // 28: pokerlab.vr.v1.Event.checkpoint:type_name -> pokerlab.vr.v1.Checkpoint
-	15, // 29: pokerlab.vr.v1.Event.result:type_name -> pokerlab.vr.v1.Result
-	17, // 30: pokerlab.vr.v1.Worker.Connect:input_type -> pokerlab.vr.v1.Event
-	16, // 31: pokerlab.vr.v1.Worker.Connect:output_type -> pokerlab.vr.v1.Request
-	31, // [31:32] is the sub-list for method output_type
-	30, // [30:31] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	10, // 14: pokerlab.vr.v1.Fit.adamw:type_name -> pokerlab.vr.v1.AdamW
+	2,  // 15: pokerlab.vr.v1.Release.pi:type_name -> pokerlab.vr.v1.Weights
+	0,  // 16: pokerlab.vr.v1.AuditLoad.candidate:type_name -> pokerlab.vr.v1.Link
+	0,  // 17: pokerlab.vr.v1.AuditLoad.reference:type_name -> pokerlab.vr.v1.Link
+	2,  // 18: pokerlab.vr.v1.AuditLoad.candidate_weights:type_name -> pokerlab.vr.v1.Weights
+	2,  // 19: pokerlab.vr.v1.AuditLoad.advantage_heads:type_name -> pokerlab.vr.v1.Weights
+	4,  // 20: pokerlab.vr.v1.Request.freeze:type_name -> pokerlab.vr.v1.Freeze
+	5,  // 21: pokerlab.vr.v1.Request.infer:type_name -> pokerlab.vr.v1.Infer
+	8,  // 22: pokerlab.vr.v1.Request.prepare:type_name -> pokerlab.vr.v1.Prepare
+	11, // 23: pokerlab.vr.v1.Request.fit:type_name -> pokerlab.vr.v1.Fit
+	12, // 24: pokerlab.vr.v1.Request.release:type_name -> pokerlab.vr.v1.Release
+	13, // 25: pokerlab.vr.v1.Request.audit_load:type_name -> pokerlab.vr.v1.AuditLoad
+	9,  // 26: pokerlab.vr.v1.Request.prepare_pi:type_name -> pokerlab.vr.v1.PreparePi
+	7,  // 27: pokerlab.vr.v1.Event.predictions:type_name -> pokerlab.vr.v1.Predictions
+	14, // 28: pokerlab.vr.v1.Event.progress:type_name -> pokerlab.vr.v1.Progress
+	15, // 29: pokerlab.vr.v1.Event.checkpoint:type_name -> pokerlab.vr.v1.Checkpoint
+	16, // 30: pokerlab.vr.v1.Event.result:type_name -> pokerlab.vr.v1.Result
+	18, // 31: pokerlab.vr.v1.Worker.Connect:input_type -> pokerlab.vr.v1.Event
+	17, // 32: pokerlab.vr.v1.Worker.Connect:output_type -> pokerlab.vr.v1.Request
+	32, // [32:33] is the sub-list for method output_type
+	31, // [31:32] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_vr_proto_init() }
@@ -1994,7 +2368,7 @@ func file_vr_proto_init() {
 	if File_vr_proto != nil {
 		return
 	}
-	file_vr_proto_msgTypes[16].OneofWrappers = []any{
+	file_vr_proto_msgTypes[17].OneofWrappers = []any{
 		(*Request_Freeze)(nil),
 		(*Request_Infer)(nil),
 		(*Request_Prepare)(nil),
@@ -2004,7 +2378,7 @@ func file_vr_proto_init() {
 		(*Request_AuditLoad)(nil),
 		(*Request_PreparePi)(nil),
 	}
-	file_vr_proto_msgTypes[17].OneofWrappers = []any{
+	file_vr_proto_msgTypes[18].OneofWrappers = []any{
 		(*Event_Ready)(nil),
 		(*Event_Error)(nil),
 		(*Event_Predictions)(nil),
@@ -2018,7 +2392,7 @@ func file_vr_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vr_proto_rawDesc), len(file_vr_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

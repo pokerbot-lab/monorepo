@@ -113,7 +113,7 @@ func TrainPolicy(ctx context.Context, broker *Broker, dsn, bucket, id string, it
 			return out, err
 		}
 		if !w.coldStart || p.MicroBatch > 0 && !w.logicalBatch || p.ReferenceFit && !w.referenceFit ||
-			p.PartitionedPi && !w.partitionedPi {
+			p.PartitionedPi && !w.partitionedPi || p.OnePass && !w.onePass {
 			return out, fmt.Errorf("manual Π requires an updated VR worker")
 		}
 		archive, err := s.fitPolicy(ctx, w, iteration, g, key, replay.Artifact, plan)
@@ -144,14 +144,36 @@ func (s store) fitPolicy(ctx context.Context, w *Worker, iteration int, g Genera
 ) (ledger.Artifact, error) {
 	p := g.Config
 	r, b := p.Recipe, p.Recipe.Pi
-	fit, err := s.workerTask(ctx, w, key+"-fit-Pi", "pt", plan("fit", replay),
-		b.Steps, p.OptimizerCheckpointEvery, func(io stages) (*vrwire.Request, error) {
+	stored := g.PiReplay.rows(g.PiSeen, r.PiCapacity)
+	upper := b.Steps
+	if p.OnePass {
+		upper, _ = onePassSize(stored, p.PiBatch, b.Steps)
+	}
+	check := func(res *vrwire.Result) error {
+		if p.OnePass {
+			if res.Eligible < 1 {
+				return fmt.Errorf("manual Π has no eligible observations")
+			}
+			return checkOnePassFit(res, b, p.PiBatch, res.Eligible, stored, g.PiSeen, 0, false)
+		}
+		if res.Steps != int32(b.Steps) || res.Seen != g.PiSeen || res.Examples != stored ||
+			res.Parameters < int64(b.MinParameters) || res.Parameters > int64(b.MaxParameters) ||
+			res.Batch < 1 || res.Batch > int32(p.PiBatch) || math.IsNaN(res.Loss) || math.IsInf(res.Loss, 0) ||
+			res.Microbatch != int32(p.MicroBatch) || p.ReferenceFit && res.AdamSteps != res.Steps || p.MicroBatch > 0 &&
+			(res.Batch != int32(p.PiBatch) || res.Sampled != int64(b.Steps)*int64(p.PiBatch)) {
+			return fmt.Errorf("bad manual Π fit receipt")
+		}
+		return nil
+	}
+	fit, err := s.workerTaskWithLimit(ctx, w, key+"-fit-Pi", "pt", plan("fit", replay),
+		upper, p.OptimizerCheckpointEvery, p.OnePass, func(io stages) (*vrwire.Request, error) {
 			buffers, err := s.download(ctx, replay)
 			if err != nil {
 				return nil, err
 			}
 			req := &vrwire.Fit{Plan: io.plan, Output: &vrwire.Weights{Role: "Pi", Iteration: int32(iteration), Shape: head(b)},
-				ColdStart: true, ReferenceFit: p.ReferenceFit, PartitionedPi: p.PartitionedPi, Seed: p.Seed, Steps: int32(b.Steps), Batch: int32(p.PiBatch),
+				ColdStart: true, ReferenceFit: p.ReferenceFit, OnePass: p.OnePass, PartitionedPi: p.PartitionedPi,
+				Seed: p.Seed, Steps: int32(b.Steps), Batch: int32(p.PiBatch),
 				LearningRate: p.LearningRate, Alpha: r.Alpha, Gamma: r.Gamma, QCapacity: int32(r.QCapacity), PiCapacity: int32(r.PiCapacity),
 				Buffers: buffers, Microbatch: int32(p.MicroBatch),
 				Upload: io.output, CheckpointEvery: int32(p.OptimizerCheckpointEvery), CheckpointUpload: io.optimizer,
@@ -159,19 +181,19 @@ func (s store) fitPolicy(ctx context.Context, w *Worker, iteration int, g Genera
 			return &vrwire.Request{Job: &vrwire.Request_Fit{Fit: req}}, nil
 		}, func(update *vrwire.Progress) {
 			log.Printf("vr manual Π iteration=%d step=%d/%d batch=%d microbatch=%d loss=%.6g",
-				iteration, update.Step, b.Steps, update.Batch, update.Microbatch, update.Loss)
-		}, func(res *vrwire.Result) error {
-			if res.Steps != int32(b.Steps) || res.Seen != g.PiSeen || res.Examples != g.PiReplay.rows(g.PiSeen, r.PiCapacity) ||
-				res.Parameters < int64(b.MinParameters) || res.Parameters > int64(b.MaxParameters) ||
-				res.Batch < 1 || res.Batch > int32(p.PiBatch) || math.IsNaN(res.Loss) || math.IsInf(res.Loss, 0) ||
-				res.Microbatch != int32(p.MicroBatch) || p.ReferenceFit && res.AdamSteps != res.Steps || p.MicroBatch > 0 &&
-				(res.Batch != int32(p.PiBatch) || res.Sampled != int64(b.Steps)*int64(p.PiBatch)) {
-				return fmt.Errorf("bad manual Π fit receipt")
-			}
-			return nil
-		})
+				iteration, update.Step, update.Steps, update.Batch, update.Microbatch, update.Loss)
+		}, check)
 	if err != nil {
 		return ledger.Artifact{}, err
+	}
+	if p.OnePass {
+		var res vrwire.Result
+		if err := json.Unmarshal(fit.Result, &res); err != nil {
+			return ledger.Artifact{}, err
+		}
+		if err := check(&res); err != nil {
+			return ledger.Artifact{}, err
+		}
 	}
 	archive, err := s.workerTask(ctx, w, key+"-archive-policy", "pt", plan("archive", fit.Artifact), 0, 0,
 		func(io stages) (*vrwire.Request, error) {

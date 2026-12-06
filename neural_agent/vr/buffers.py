@@ -45,17 +45,26 @@ class Ring(Reservoir):
         self.seen += 1
 
 
+@dataclass(frozen=True, slots=True)
+class Advantage:
+    observation: bytes
+    target: tuple
+    iteration: int
+
+
 @dataclass
 class Buffers:
     iteration: int
     q: Reservoir
     pi: Reservoir
+    advantage: Ring | None = None
 
     @classmethod
-    def empty(cls, q_capacity, pi_capacity, *, fifo_q=False):
-        if min(q_capacity, pi_capacity) < 1:
+    def empty(cls, q_capacity, pi_capacity, *, fifo_q=False, advantage_capacity=0):
+        if min(q_capacity, pi_capacity) < 1 or advantage_capacity < 0:
             raise ValueError("invalid replay capacity")
-        return cls(0, (Ring if fifo_q else Reservoir)(q_capacity), Reservoir(pi_capacity))
+        return cls(0, (Ring if fifo_q else Reservoir)(q_capacity), Reservoir(pi_capacity),
+                   Ring(advantage_capacity) if advantage_capacity else None)
 
     def set_q_mode(self, fifo):
         if fifo and not isinstance(self.q, Ring):
@@ -76,6 +85,8 @@ class Buffers:
             self.q.add(transition, q_rng)
             if not q_only and isinstance(target, Strategy):
                 self.pi.add(target, pi_rng)
+            if self.advantage is not None and isinstance(target, tuple):
+                self.advantage.add(Advantage(*target, iteration), None)
         ensure_active(cancel)
         self.iteration = iteration
 
@@ -120,66 +131,87 @@ _SCHEMA = pa.schema([
     ("reward", pa.float64()), ("next_q", pa.binary()), ("next_observation", pa.binary()),
     ("next_actor", pa.int8()),
 ])
+_LEAGUE_SCHEMA = _SCHEMA.append(pa.field("lineup", pa.int16()))
 
 
-def save_buffers(path, buffers, cancel=None):
+def save_buffers(path, buffers, cancel=None, *, league=False):
     metadata = {b"pokerlab_schema": _FORMAT, b"iteration": str(buffers.iteration).encode()}
     if isinstance(buffers.q, Ring):
         metadata[b"q_mode"] = b"fifo-v1"
-    for name in ("q", "pi"):
+    names = ("q", "pi") if buffers.advantage is None else ("q", "pi", "advantage")
+    for name in names:
         r = getattr(buffers, name)
         metadata[name.encode()] = f"{r.capacity},{r.seen}".encode()
-    schema = _SCHEMA.with_metadata(metadata)
+    if league:
+        metadata[b"pokerlab_schema"] = b"pokerlab-vr-league-buffers-v1"
+    schema = (_LEAGUE_SCHEMA if league else _SCHEMA).with_metadata(metadata)
     with pq.ParquetWriter(path, schema, compression="zstd") as out:
-        for kind, r in enumerate((buffers.q, buffers.pi)):
+        for kind, name in enumerate(names):
+            r = getattr(buffers, name)
             for start in range(0, len(r.rows), 2048):
                 ensure_active(cancel)
                 chunk = r.rows[start:start + 2048]
                 if kind == 0:
                     records = [dict(kind=0, observation=x.q, actor=x.actor, action=x.action, reward=x.reward,
-                                    next_q=x.next_q, next_observation=x.next_observation, next_actor=x.next_actor)
-                               for x in chunk]
+                                     next_q=x.next_q, next_observation=x.next_observation, next_actor=x.next_actor)
+                                for x in chunk]
+                    if league:
+                        for record, x in zip(records, chunk):
+                            record["lineup"] = x.lineup
                 else:
-                    records = [dict(kind=1, observation=x.observation, target=x.target, iteration=x.iteration)
+                    records = [dict(kind=kind, observation=x.observation, target=x.target, iteration=x.iteration)
                                for x in chunk]
                 out.write_table(pa.Table.from_pylist(records, schema=schema))
     ensure_active(cancel)
 
 
-def load_buffers(path, iteration, capacities, roles=("q", "pi"), cancel=None):
+def load_buffers(path, iteration, capacities, roles=("q", "pi"), cancel=None, *, advantage_capacity=0, league=False):
     file = pq.ParquetFile(path)
     schema = file.schema_arrow
     meta = schema.metadata or {}
-    if (not schema.equals(_SCHEMA, check_metadata=False) or meta.get(b"pokerlab_schema") != _FORMAT
+    expected = b"pokerlab-vr-league-buffers-v1" if league else _FORMAT
+    if (not schema.equals(_LEAGUE_SCHEMA if league else _SCHEMA, check_metadata=False) or meta.get(b"pokerlab_schema") != expected
             or meta.get(b"iteration") != str(iteration).encode()):
         raise ValueError("incompatible VR replay snapshot")
     mode = meta.get(b"q_mode", b"reservoir-v1")
     if mode not in (b"reservoir-v1", b"fifo-v1"):
         raise ValueError("unknown VR Q buffer mode")
-    out = Buffers.empty(*capacities, fifo_q=mode == b"fifo-v1")
+    if bool(advantage_capacity) != (b"advantage" in meta):
+        raise ValueError("missing or unexpected VR advantage replay")
+    out = Buffers.empty(*capacities, fifo_q=mode == b"fifo-v1", advantage_capacity=advantage_capacity)
     out.iteration = iteration
-    for name in ("q", "pi"):
+    names = ("q", "pi", "advantage") if advantage_capacity else ("q", "pi")
+    for name in names:
         cap, seen = map(int, meta[name.encode()].split(b","))
         store = getattr(out, name)
         if store.capacity != cap or seen < 0:
             raise ValueError("incorrect VR replay capacity or count")
         store.seen = seen
-    counts = [0, 0]
+    counts = [0] * len(names)
+    last_kind = 0
     for batch in file.iter_batches(batch_size=2048):
         ensure_active(cancel)
         for r in batch.to_pylist():
             kind = r["kind"]
-            if (kind not in (0, 1) or kind == 0 and counts[1]
+            if (not last_kind <= kind < len(names)
                     or not r["observation"]):
                 raise ValueError("invalid VR replay row")
+            last_kind = kind
             counts[kind] += 1
             if kind == 0 and "q" in roles:
+                lineup = r["lineup"] if league else 0
+                if league and (lineup is None or not 1 <= (lineup & 7) <= 3):
+                    raise ValueError("invalid league critic replay lineup")
                 out.q.rows.append(Transition(r["observation"], r["actor"], r["action"], r["reward"],
-                                             r["next_q"], r["next_observation"], r["next_actor"]))
+                                              r["next_q"], r["next_observation"], r["next_actor"], lineup))
             elif kind == 1 and "pi" in roles:
                 if not 1 <= r["iteration"] <= iteration:
                     raise ValueError("invalid strategy replay age")
                 out.pi.rows.append(Strategy(r["observation"], tuple(r["target"]), r["iteration"]))
-    if counts != [min(store.capacity, store.seen) for store in (out.q, out.pi)]:
+            elif kind == 2 and "advantage" in roles:
+                if not 1 <= r["iteration"] <= iteration or len(r["target"]) != 6:
+                    raise ValueError("invalid advantage replay label or age")
+                out.advantage.rows.append(Advantage(r["observation"], tuple(r["target"]), r["iteration"]))
+    if counts != [min(getattr(out, n).capacity, getattr(out, n).seen) for n in names]:
         raise ValueError("VR replay row count differs from metadata")
     return out

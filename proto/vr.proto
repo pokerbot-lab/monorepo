@@ -15,6 +15,7 @@ message Head {
   int32 ffn = 3;
   int32 min_parameters = 4;
   int32 max_parameters = 5;
+  bool lineup = 6; // Shared league critic only.
 }
 
 message Weights {
@@ -22,6 +23,7 @@ message Weights {
   int32 iteration = 2;
   Head shape = 3;
   Link file = 4;
+  int32 agent = 5; // League slot, zero for shared Q and legacy requests.
 }
 
 message Shard {
@@ -32,6 +34,7 @@ message Shard {
 message Freeze {
   int32 iteration = 1;    // Collection iteration; weights are from iteration - 1.
   repeated Weights weights = 2;
+  int32 league_offset = 3;
 }
 
 message Infer {
@@ -39,6 +42,8 @@ message Infer {
   double alpha = 2;
   repeated bytes observations = 3;
   repeated int32 relative_actors = 4;  // Only for Q.
+  int32 agent = 5;                     // Only for league predictive inference.
+  repeated int32 lineups = 6;           // Packed beneficiary-relative IDs, only for league Q.
 }
 
 message Values { repeated double slots = 1; }
@@ -56,6 +61,8 @@ message Prepare {
   bool fifo_q = 9;
   bool q_only = 10;
   int32 previous_pi_capacity = 11;
+  int32 advantage_capacity = 12; // Optional R advantage FIFO in the same snapshot.
+  bool league = 13;
 }
 
 message PreparePi {
@@ -68,6 +75,15 @@ message PreparePi {
   string upload = 7;
   repeated Link previous = 8; // Only supplied when compacting the delta chain.
   bool compact = 9;
+  bool league = 10;
+}
+
+message AdamW {
+  double beta1 = 1;
+  double beta2 = 2;
+  double epsilon = 3;
+  double decay = 4;
+  double max_norm = 5;
 }
 
 message Fit {
@@ -94,9 +110,18 @@ message Fit {
   int32 microbatch = 20;
   bool cold_start = 21;  // Manual Π fit; must not supply a parent.
   bool reference_fit = 22;  // Adam with the next-policy critic target.
-  bool carry_adam = 23;     // Require the previous R's committed Adam moments.
+  bool carry_adam = 23;     // Require the previous head's committed optimizer.
   bool partitioned_pi = 24;
   int32 advantage_prefix_steps = 25; // For a longer r fit, seal the shared R batch prefix.
+  bool one_pass = 26; // Steps is a ceiling; shuffle the sealed inputs without replacement.
+  int32 advantage_capacity = 27; // v13 R/Q snapshots include the R FIFO.
+  AdamW adamw = 28;
+  int64 carried_steps = 29;
+  int32 advantage_epochs = 30; // When nonzero, R/r read only fresh shards for this many full epochs.
+  int32 league_offset = 31; // Warm-start discount clock; local replay and optimizer steps are separate.
+  int32 advantage_tail_fifths = 32; // Add this fraction of one freshly shuffled epoch.
+  double r_target_cap = 33; // Symmetric cap on the final cumulative R label; zero disables it.
+  double prior_adamw_decay = 34; // Verify and replace this decay on an explicit r fit transition only.
 }
 
 message Release {
@@ -109,6 +134,7 @@ message AuditLoad {
   Link reference = 2;
   Weights candidate_weights = 3;  // Unarchived, committed Π. Mutually exclusive with candidate.
   repeated Weights advantage_heads = 4; // Committed R/r for an independent head arena.
+  int32 policy_iteration = 5; // Optional training clock for a selected league pair.
 }
 
 message Progress {
@@ -117,6 +143,8 @@ message Progress {
   double loss = 3;
   int32 batch = 4;
   int32 microbatch = 5;
+  double grad_norm = 6;
+  int32 clipped = 7; // Count of clipped steps so far in this fit.
 }
 
 message Checkpoint {
@@ -138,9 +166,15 @@ message Result {
   int64 pi_seen = 11;
   int32 microbatch = 12;
   int64 sampled = 13;
-  int32 adam_steps = 14;       // Total Adam steps, including R's carried state.
+  int32 adam_steps = 14;       // Total Adam steps, including carried state.
   int32 target_syncs = 15;     // Q target copies after completed optimizer steps.
   string advantage_prefix_sha256 = 16;
+  int64 advantage_seen = 17;
+  int64 eligible = 18;
+  double grad_norm = 19;
+  int32 clipped = 20;
+  repeated string advantage_epoch_sha256 = 21;
+  repeated string advantage_epoch_prefix_sha256 = 22; // For a fractional fit, seals the same-length prefix of each shuffle.
 }
 
 message Request {
@@ -172,6 +206,12 @@ message Event {
   bool supports_reference_fit = 10;
   bool supports_partitioned_pi = 11;
   bool supports_advantage_prefix = 12;
+  bool supports_one_pass = 13;
+  bool supports_advantage_epochs = 14;
+  bool supports_league = 15;
+  bool supports_advantage_tail = 16;
+  bool supports_r_target_cap = 17;
+  bool supports_adamw_decay_transition = 18;
 }
 
 service Worker { rpc Connect(stream Event) returns (stream Request); }

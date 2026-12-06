@@ -17,13 +17,30 @@ import (
 
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/vr"
+	"pokerlab/internal/vrwire"
 )
 
 type HeadWatch struct {
 	Run, Directory                    string
+	PolicyReports                     string
 	From, Workers, Quick, Deep, Every int
 	Seed                              uint64
 	Reference                         SnapshotID
+	league                            bool
+}
+
+func (w HeadWatch) agents() []int {
+	if w.league {
+		return []int{1, 2, 3}
+	}
+	return []int{0}
+}
+
+func agentSuffix(agent int) string {
+	if agent == 0 {
+		return ""
+	}
+	return fmt.Sprintf("-a%d", agent)
 }
 
 // WatchHeads is intentionally independent of training services and locks.
@@ -39,10 +56,16 @@ func WatchHeads(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch)
 	if err := os.MkdirAll(w.Directory, 0700); err != nil {
 		return err
 	}
+	if w.PolicyReports != "" {
+		if err := os.MkdirAll(w.PolicyReports, 0700); err != nil {
+			return err
+		}
+	}
 	log.Printf("vr head arena %s watching committed iterations from %d", w.Run, w.From)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	cursor := w.From
+	cursor, probeCursor := w.From, w.From
+	var bank *probeBank
 	for {
 		latest, _, err := ledger.ReadGeneration(ctx, dsn, w.Run, vr.Protocol, 0)
 		if err != nil {
@@ -50,6 +73,21 @@ func WatchHeads(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch)
 				log.Printf("vr head arena has no readable commit: %v", err)
 			}
 		} else {
+			var plan Plan
+			if err := json.Unmarshal(latest.Options, &plan); err != nil {
+				return err
+			}
+			w.league = plan.League.Offset != 0
+			if w.PolicyReports != "" {
+				probeCursor = max(probeCursor, latest.Iteration-2)
+				for probeCursor <= latest.Iteration && ctx.Err() == nil {
+					if err := recordPolicyProbe(ctx, b, dsn, bucket, w, probeCursor, &bank); err != nil {
+						log.Printf("vr policy probe iteration=%d: %v", probeCursor, err)
+						break // Retry independently; still run the existing arena.
+					}
+					probeCursor++
+				}
+			}
 			if cursor < latest.Iteration-2 {
 				log.Printf("vr head arena skipping expired iterations %d..%d", cursor, latest.Iteration-3)
 				cursor = latest.Iteration - 2
@@ -70,8 +108,63 @@ func WatchHeads(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch)
 	}
 }
 
+func recordPolicyProbe(ctx context.Context, b *Broker, dsn, bucket string, opt HeadWatch, iteration int, bank **probeBank) error {
+	for _, agent := range opt.agents() {
+		if err := recordLearnerProbe(ctx, b, dsn, bucket, opt, iteration, agent, bank); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func recordLearnerProbe(ctx context.Context, b *Broker, dsn, bucket string, opt HeadWatch, iteration, agent int, bank **probeBank) error {
+	path := learnerPolicyReportPath(opt.PolicyReports, opt.Run, iteration, agent)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	pair, err := readSealedLearner(ctx, dsn, bucket, opt.Run, iteration, agent)
+	if err != nil {
+		return err
+	}
+	if *bank == nil {
+		*bank, err = buildProbeBank(ctx, pair.rules)
+		if err != nil {
+			return err
+		}
+	}
+	w, err := b.Wait(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := w.call(ctx, &vrwire.Request{Job: &vrwire.Request_AuditLoad{AuditLoad: &pair.job}}, nil, nil); err != nil {
+		return err
+	}
+	report, err := inspectPolicy(ctx, w, opt.Run, &pair.g, *bank, agent)
+	if err != nil {
+		return err
+	}
+	if err := saveAudit(path, report); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	log.Printf("vr policy probe iteration=%d bank=%s report=%s", iteration, report.BankSHA[:12], path)
+	return nil
+}
+
 func auditHeadTasks(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch, iteration int) error {
-	opt := HeadAuditOptions{Run: w.Run, Iteration: iteration, Blocks: w.Quick, Workers: w.Workers, Seed: w.Seed}
+	for _, agent := range w.agents() {
+		if err := auditLearnerTasks(ctx, b, dsn, bucket, w, iteration, agent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func auditLearnerTasks(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch, iteration, agent int) error {
+	opt := HeadAuditOptions{Run: w.Run, Iteration: iteration, Blocks: w.Quick, Workers: w.Workers, Seed: w.Seed, Agent: agent}
 	options := []HeadAuditOptions{opt}
 	if iteration%w.Every == 0 {
 		opt.Tournament, opt.Blocks = true, w.Deep
@@ -89,8 +182,8 @@ func auditHeadTasks(ctx context.Context, b *Broker, dsn, bucket string, w HeadWa
 		if opt.Reference.Run != "" {
 			ref = fmt.Sprintf("%s-i%05d", opt.Reference.Run, opt.Reference.Iteration)
 		}
-		path := filepath.Join(w.Directory, fmt.Sprintf("%s-i%05d-%s-%s-s%d-b%d.json",
-			w.Run, iteration, mode, ref, opt.Seed, opt.Blocks))
+		path := filepath.Join(w.Directory, fmt.Sprintf("%s-i%05d%s-%s-%s-s%d-b%d.json",
+			w.Run, iteration, agentSuffix(agent), mode, ref, opt.Seed, opt.Blocks))
 		if _, err := os.Stat(path); err == nil {
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -146,6 +239,7 @@ func HeadArenaHandler(run, dir string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Pokerlab-VR-Run", run)
 		mux.ServeHTTP(w, r)
 	})
 }

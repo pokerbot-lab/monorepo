@@ -2,21 +2,70 @@ package vr
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"testing"
 
 	"pokerlab/internal/poker"
+	"pokerlab/internal/wire"
 
 	"github.com/parquet-go/parquet-go"
 )
 
+func TestLeagueShardSealsInheritedIdentitiesAndLearnerCounts(t *testing.T) {
+	rules := testRules(t)
+	start := ScheduledStart{Start: Start{
+		Boundary:  poker.HandBoundary{Hand: 7, Button: 2, Clock: 240, Stacks: [3]int{800, 0, 700}},
+		Traverser: 2, Roster: Roster{4, 0, 2},
+	}}
+	pack := start.Roster.Pack(start.Traverser)
+	c := Collection{Seed: 312, Iteration: 3, Workers: 1, MaxHandDecisions: 128, Exploration: [3]float64{.1, .3, .5},
+		League: func(ctx context.Context, id uint8, o *wire.Observation) (Distribution, error) {
+			if id != 2 && id != 4 {
+				t.Errorf("wrong live identity %d", id)
+			}
+			return alwaysCall(ctx, o)
+		},
+		Critic: func(_ context.Context, lineup int32, actor poker.BaselineView) (Values, error) {
+			if lineup != pack || actor.RelativeActor != 0 && actor.RelativeActor != 1 {
+				t.Errorf("lost relative inherited roster %d %d", lineup, actor.RelativeActor)
+			}
+			return Values{}, nil
+		},
+	}
+	var data bytes.Buffer
+	got, err := c.WriteShard(t.Context(), &data, rules, []ScheduledStart{start}, 1, 0, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Protocol != LeagueShardProtocol || got.LearnerAttempts != [3]int{0, 1, 0} ||
+		got.LearnerAdvantage != [3]int{0, got.Advantage, 0} || got.ArchiveAttempts != 1 {
+		t.Fatalf("league receipt mismatch %+v", got)
+	}
+	f, err := parquet.OpenFile(bytes.NewReader(data.Bytes()), got.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := parquet.NewGenericReader[leagueHandRow](f)
+	defer r.Close()
+	row := make([]leagueHandRow, got.Decisions+1)
+	if n, err := r.Read(row); n != len(row) || err != nil && err != io.EOF {
+		t.Fatalf("rows %d: %v", n, err)
+	}
+	for _, x := range row {
+		if x.Lineup != pack {
+			t.Fatalf("lost lineup: %+v", x)
+		}
+	}
+}
+
 func TestSealedShardDistinguishesForcedFromDepthAbort(t *testing.T) {
 	rules := testRules(t)
 	starts := []ScheduledStart{
-		{Start: Start{poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}, 2}},
-		{Start: Start{poker.HandBoundary{Hand: 32, Button: 1, Clock: 4800, Stacks: [3]int{0, 5, 1495}}, 1}, Requested: Deep},
+		{Start: Start{Boundary: poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}, Traverser: 2}},
+		{Start: Start{Boundary: poker.HandBoundary{Hand: 32, Button: 1, Clock: 4800, Stacks: [3]int{0, 5, 1495}}, Traverser: 1}, Requested: Deep},
 	}
 	c := Collection{Seed: 121, Iteration: 3, Workers: 2, MaxHandDecisions: 1}
 	var data bytes.Buffer

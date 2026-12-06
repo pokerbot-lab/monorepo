@@ -28,11 +28,12 @@ import (
 type cutAtAck struct {
 	grpc.ServerStream
 	drop *atomic.Bool
+	step int32
 }
 
 func (s cutAtAck) SendMsg(msg any) error {
 	req := msg.(*vrwire.Request)
-	if req.GetAck() == 2 && s.drop.CompareAndSwap(true, false) {
+	if req.GetAck() == s.step && s.drop.CompareAndSwap(true, false) {
 		// ACK is sent only after the actual MinIO copy and PostgreSQL write.
 		return errors.New("integration: cut after durable checkpoint")
 	}
@@ -82,14 +83,15 @@ func TestSignedWorkerRunAndExactRestart(t *testing.T) {
 		var drop atomic.Bool
 		drop.Store(interrupt)
 		srv := grpc.NewServer(grpc.StreamInterceptor(func(a any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-			return handler(a, cutAtAck{stream, &drop})
+			return handler(a, cutAtAck{stream, &drop, int32(plan.OptimizerCheckpointEvery)})
 		}))
 		defer srv.Stop()
 		b := NewBroker()
 		vrwire.RegisterWorkerServer(srv, b)
 		go func() { _ = srv.Serve(ln) }()
 		archives := make(chan error, 1)
-		if interrupt {
+		legacyInterrupt := interrupt && !plan.OnePass
+		if legacyInterrupt {
 			ready := make(chan struct{})
 			go func() {
 				archives <- ledger.WithVRArchiveNotifications(ctx, dsn, func(next func(context.Context) (string, error)) error {
@@ -144,10 +146,12 @@ func TestSignedWorkerRunAndExactRestart(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			// A revision proposed during an interrupted fit must affect only
-			// the next iteration, including after a worker reconnect.
-			if err := os.WriteFile(rt.Config, []byte(`{"Version":2,"LearningRate":0.0004}`), 0600); err != nil {
-				t.Fatal(err)
+			if legacyInterrupt {
+				// A revision proposed during an interrupted fit must affect only
+				// the next iteration, including after a worker reconnect.
+				if err := os.WriteFile(rt.Config, []byte(`{"Version":2,"LearningRate":0.0004}`), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			finished = spawn(ln.Addr().String())
 		}
@@ -254,7 +258,7 @@ func TestSignedWorkerRunAndExactRestart(t *testing.T) {
 				t.Fatalf("manual archive is not readable by the arena: %v", err)
 			}
 		}
-		if interrupt {
+		if legacyInterrupt {
 			select {
 			case err := <-archives:
 				if err != nil {
@@ -429,6 +433,88 @@ func TestSignedWorkerRunAndExactRestart(t *testing.T) {
 			g.Fits["Q"].AdamSteps != 50 || g.Fits["Q"].TargetSyncs != 1 {
 			t.Fatalf("wrong reference fit receipts at iteration %d: %+v", i+1, g.Fits)
 		}
+	}
+	adaptive := OnePassProduction(p.Seed)
+	adaptive.Recipe.R, adaptive.Recipe.Instant, adaptive.Recipe.Q, adaptive.Recipe.Pi = small, small, small, small
+	adaptive.Recipe.R.Steps, adaptive.Recipe.Instant.Steps, adaptive.Recipe.Q.Steps, adaptive.Recipe.Pi.Steps = 7, 3, 5, 6
+	adaptive.Recipe.Iterations, adaptive.Recipe.Episodes, adaptive.Recipe.ProtectedStarts = 4, 120, 6
+	adaptive.Recipe.QCapacity, adaptive.Recipe.PiCapacity, adaptive.AdvantageCapacity = 399, 37, 311
+	adaptive.Tournaments, adaptive.ShardSize = 16, 100
+	adaptive.AdvBatch, adaptive.QBatch, adaptive.PiBatch, adaptive.MicroBatch = 64, 64, 64, 64
+	adaptive.OptimizerCheckpointEvery = 2
+	var lastAdam = map[string]int64{}
+	var advantageSeen int64
+	for _, g := range one(runID+"-one-pass", false, adaptive) {
+		var fresh int64
+		for _, shard := range g.Shards {
+			fresh += int64(shard.Receipt.Advantage)
+		}
+		advantageSeen += fresh
+		if g.AdvantageSeen != advantageSeen || g.Policy != nil || g.Fits["Pi"] != nil {
+			t.Fatalf("bad one-pass buffers or automatic Π: iteration %d", g.Iteration)
+		}
+		for _, role := range []string{"R", "r", "Q"} {
+			seen, stored := fresh, fresh
+			switch role {
+			case "R":
+				stored = min(advantageSeen, int64(adaptive.AdvantageCapacity))
+				seen = stored
+			case "Q":
+				seen = g.QSeen
+				stored = min(seen, int64(adaptive.Recipe.QCapacity))
+			}
+			result := g.Fits[role]
+			err := checkOnePassFit(result, budget(adaptive.Recipe, role), 64, stored, stored, seen, lastAdam[role], role == "Q")
+			if err != nil {
+				t.Fatalf("bad adaptive receipt for %s at %d: %+v", role, g.Iteration, result)
+			}
+			lastAdam[role] = int64(result.AdamSteps)
+		}
+	}
+	epoch := FreshEpochProduction(p.Seed)
+	epoch.Recipe.R, epoch.Recipe.Instant, epoch.Recipe.Q, epoch.Recipe.Pi = small, small, small, small
+	epoch.Recipe.R.Steps, epoch.Recipe.Instant.Steps = 64, 24
+	epoch.Recipe.Iterations, epoch.Recipe.Episodes, epoch.Recipe.ProtectedStarts = 3, 120, 6
+	epoch.Recipe.QCapacity, epoch.Recipe.PiCapacity = 399, 37
+	epoch.Tournaments, epoch.ShardSize = 16, 100
+	epoch.AdvBatch, epoch.QBatch, epoch.PiBatch, epoch.MicroBatch = 128, 128, 128, 128
+	epoch.OptimizerCheckpointEvery = 3
+	epochs := one(runID+"-epochs", true, epoch)
+	clear(lastAdam)
+	for _, g := range epochs {
+		var fresh int64
+		for _, shard := range g.Shards {
+			fresh += int64(shard.Receipt.Advantage)
+		}
+		if g.AdvantageSeen != 0 || !g.Config.OnePass || g.Config.AdvantageCapacity != 0 {
+			t.Fatalf("epoch profile retained an advantage FIFO: generation %d", g.Iteration)
+		}
+		if err := checkSharedAdvantageEpochs(&g); err != nil {
+			t.Fatal(err)
+		}
+		for _, role := range []string{"R", "r", "Q"} {
+			stored, seen := fresh, fresh
+			if role == "Q" {
+				seen = g.QSeen
+				stored = min(seen, int64(epoch.Recipe.QCapacity))
+			}
+			result := g.Fits[role]
+			err := checkAdaptiveFit(result, budget(epoch.Recipe, role), 128, stored, stored, seen,
+				lastAdam[role], epoch.AdvantageEpochs.forRole(role), role == "Q")
+			if err != nil {
+				t.Fatalf("bad epoch fit receipt for %s at %d: %+v", role, g.Iteration, result)
+			}
+			lastAdam[role] = int64(result.AdamSteps)
+			if role != "Q" {
+				if err := validateHeadAuditFit(&g, role); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	first := epochs[0].Fits["R"]
+	if first.Resumed != 3 || first.Steps/8 != 2 || epochs[0].Fits["r"].Resumed != 0 {
+		t.Fatalf("expected a precise restart inside the second R epoch: %+v", first)
 	}
 	objects, err := objectstore.Open(ctx, runID, bucket, false)
 	if err != nil {

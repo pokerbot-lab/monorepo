@@ -1,6 +1,7 @@
 import io
 from dataclasses import replace
 import random
+from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 
@@ -8,6 +9,7 @@ import torch
 
 from ..proto.lab_pb2 import Observation
 from ..cancellation import JobCancelled
+from . import vr_pb2 as pb
 from .buffers import Buffers, Ring, StrategyBatches, load_buffers, save_buffers
 from .dataset import Strategy, Transition
 from .fit import Fit, Head, Spec, load_head, load_r_adam, save_head
@@ -16,6 +18,7 @@ from .losses import (advantage_loss, average_policy_loss, critic_loss, critic_ta
 from .networks import ReleasePolicy, build_head
 from .observations import collate
 from .replay import plan_advantage, plan_advantage_rows
+from .worker import Worker
 
 
 def sample_observation(history=()):
@@ -31,6 +34,29 @@ class TestVR(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(1)
+
+    def test_only_audit_worker_exposes_signed_head_scores(self):
+        data = [sample_observation().SerializeToString()]
+
+        def fixed_scores(values):
+            return lambda *batch: torch.tensor(values).expand_as(batch[-1]).masked_fill(~batch[-1], 0.)
+
+        with TemporaryDirectory() as d:
+            worker = Worker(torch.device("cpu"), d, Event(), audit_only=True)
+            worker.iteration = 2
+            worker.audit_heads = {"R": fixed_scores([-2., 4., -1., 8., 9., 0.]),
+                                  "r": fixed_scores([-1., -3., 1., 1., 1., -2.])}
+            for role, expected in (
+                ("cumulative-raw", [-2., 4., -1., 0., 0., 0.]),
+                ("instant-raw", [-1., -3., 1., 0., 0., -2.]),
+                ("r-plus-r", [-1., -1., 1., 0., 0., -2.]),
+            ):
+                pred = worker.infer(pb.Infer(role=role, observations=data, alpha=2.3))
+                self.assertEqual(list(pred.rows[0].slots), expected)
+            trainer = Worker(torch.device("cpu"), d, Event())
+            trainer.iteration = 2
+            with self.assertRaisesRegex(ValueError, "invalid VR inference request"):
+                trainer.infer(pb.Infer(role="cumulative-raw", observations=data))
 
     def test_production_heads_and_portable_policy(self):
         dims = {

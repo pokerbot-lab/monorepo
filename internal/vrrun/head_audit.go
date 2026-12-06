@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sync/atomic"
 
 	"pokerlab/internal/ledger"
@@ -25,6 +26,7 @@ type HeadAuditOptions struct {
 	Seed                       uint64
 	Tournament                 bool
 	Reference                  SnapshotID
+	Agent                      int
 }
 
 type HeadEstimate struct {
@@ -52,6 +54,135 @@ type HeadAuditReport struct {
 	CumulativeSHA   string       `json:"cumulative_sha256"`
 	InstantSHA      string       `json:"instant_sha256"`
 	Formats         []HeadFormat `json:"formats"`
+	Agent           int          `json:"agent,omitempty"`
+}
+
+func validateHeadAuditFit(g *Generation, role string) error {
+	return validateLearnerAuditFit(g, role, 0)
+}
+
+func validateLearnerAuditFit(g *Generation, role string, agent int) error {
+	p := g.Config
+	key := learnerHead(agent, role)
+	a, fit, spec := g.Weights[key], g.Fits[key], budget(p.Recipe, role)
+	if !shaRE.MatchString(a.Digest) || fit.GetSha256() != a.Digest ||
+		fit.GetParameters() < int64(spec.MinParameters) || fit.GetParameters() > int64(spec.MaxParameters) {
+		return fmt.Errorf("generation %d has no sealed %s fit", g.Iteration, role)
+	}
+	if !p.OnePass {
+		if fit.GetSteps() != int32(spec.Steps) {
+			return fmt.Errorf("generation %d has an incomplete %s fit", g.Iteration, role)
+		}
+		return nil
+	}
+
+	// One-pass budgets are ceilings. Reconstruct the actual input size from
+	// the committed receipts, without needing earlier models or raw shards.
+	rows := min(g.AdvantageSeen, int64(p.AdvantageCapacity))
+	epochs := p.AdvantageEpochs.forRole(role)
+	if role == "r" || epochs > 0 {
+		rows = 0
+		for _, shard := range g.Shards {
+			if agent == 0 {
+				rows += int64(shard.Receipt.Advantage)
+			} else {
+				rows += int64(shard.Receipt.LearnerAdvantage[agent-1])
+			}
+		}
+	}
+	carried := int64(fit.GetAdamSteps()) - int64(fit.GetSteps())
+	if p.AdvBatch < 1 || p.MicroBatch != p.AdvBatch || carried < 0 || g.Iteration == 1 && carried != 0 {
+		return fmt.Errorf("generation %d has invalid %s fit settings", g.Iteration, role)
+	}
+	if err := checkEpochFit(fit, spec, p.AdvBatch, rows, rows, rows, carried, epochs, p.AdvantageEpochs.TailFifths, false); err != nil {
+		return fmt.Errorf("generation %d %s: %w", g.Iteration, role, err)
+	}
+	return nil
+}
+
+type sealedHeadPair struct {
+	g     Generation
+	rules poker.Rules
+	job   vrwire.AuditLoad
+}
+
+func readSealedHeads(ctx context.Context, dsn, bucket, run string, iteration int) (*sealedHeadPair, error) {
+	return readSealedLearner(ctx, dsn, bucket, run, iteration, 0)
+}
+
+func readSealedLearner(ctx context.Context, dsn, bucket, run string, iteration, agent int) (*sealedHeadPair, error) {
+	row, data, err := ledger.ReadGeneration(ctx, dsn, run, vr.Protocol, iteration)
+	if err != nil {
+		return nil, fmt.Errorf("read committed R/r: %w", err)
+	}
+	pair := &sealedHeadPair{}
+	g := &pair.g
+	if err := json.Unmarshal(data, g); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(row.Rules, &pair.rules); err != nil {
+		return nil, err
+	}
+	if iteration == 0 {
+		iteration = row.Iteration
+	}
+	hash, err := descriptor(pair.rules, g.Config)
+	if err != nil || g.Iteration != iteration || g.PlanSHA != hash {
+		return nil, fmt.Errorf("unexpected committed R/r descriptor")
+	}
+	if err := checkAuditEpochs(g, agent); err != nil {
+		return nil, err
+	}
+	if agent != 0 {
+		pair.job.PolicyIteration = int32(g.Iteration + g.Config.League.Offset + 1)
+	}
+	objects, err := objectstore.Open(ctx, run, bucket, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, role := range []string{"R", "r"} {
+		if err := validateLearnerAuditFit(g, role, agent); err != nil {
+			return nil, err
+		}
+		a, spec := g.Weights[learnerHead(agent, role)], budget(g.Config.Recipe, role)
+		file, err := objects.VerifiedDownload(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		pair.job.AdvantageHeads = append(pair.job.AdvantageHeads, &vrwire.Weights{
+			Role: role, Iteration: int32(g.Iteration), Shape: head(spec), File: vrlink(file),
+		})
+	}
+	return pair, nil
+}
+
+func checkAuditEpochs(g *Generation, agent int) error {
+	if g.Config.League.Offset == 0 && agent == 0 {
+		return checkSharedAdvantageEpochs(g)
+	}
+	if g.Config.League.Offset == 0 || !isLearner(agent) {
+		return fmt.Errorf("select one of the three league learners")
+	}
+	cumulative, instant := g.Fits[learnerHead(agent, "R")], g.Fits[learnerHead(agent, "r")]
+	a, b := cumulative.GetAdvantageEpochSha256(), instant.GetAdvantageEpochSha256()
+	e := g.Config.AdvantageEpochs
+	if len(a) != e.R || len(b) != e.Instant || len(a) < len(b) {
+		return fmt.Errorf("missing learner epochs")
+	}
+	for i := range b {
+		if a[i] != b[i] {
+			return fmt.Errorf("mismatched learner epochs")
+		}
+	}
+	a, b = cumulative.GetAdvantageEpochPrefixSha256(), instant.GetAdvantageEpochPrefixSha256()
+	if epochTailRows(cumulative.GetEligible(), e.TailFifths) > 0 {
+		if len(a) != e.R+1 || len(b) != e.Instant+1 || len(a) < len(b) || !slices.Equal(a[:len(b)], b) {
+			return fmt.Errorf("learner %d fitted a different fractional Advantage prefix", agent)
+		}
+	} else if len(a) != 0 || len(b) != 0 {
+		return fmt.Errorf("unexpected fractional Advantage prefix")
+	}
+	return nil
 }
 
 // AuditHeads reads a committed pair and uses no Q, exploration or distillation.
@@ -63,45 +194,11 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 		(opt.Reference.Run != "") != (opt.Reference.Iteration > 0) {
 		return out, fmt.Errorf("invalid VR head arena configuration")
 	}
-	row, data, err := ledger.ReadGeneration(ctx, dsn, opt.Run, vr.Protocol, opt.Iteration)
-	if err != nil {
-		return out, fmt.Errorf("read committed R/r: %w", err)
-	}
-	var g Generation
-	var rules poker.Rules
-	if err := json.Unmarshal(data, &g); err != nil {
-		return out, err
-	}
-	if err := json.Unmarshal(row.Rules, &rules); err != nil {
-		return out, err
-	}
-	want := opt.Iteration
-	if want == 0 {
-		want = row.Iteration
-	}
-	hash, err := descriptor(rules, g.Config)
-	if err != nil || g.Iteration != want || g.PlanSHA != hash {
-		return out, fmt.Errorf("unexpected committed R/r descriptor")
-	}
-	objects, err := objectstore.Open(ctx, opt.Run, bucket, false)
+	pair, err := readSealedLearner(ctx, dsn, bucket, opt.Run, opt.Iteration, opt.Agent)
 	if err != nil {
 		return out, err
 	}
-	job := &vrwire.AuditLoad{}
-	for _, role := range []string{"R", "r"} {
-		a, fit, spec := g.Weights[role], g.Fits[role], budget(g.Config.Recipe, role)
-		if !shaRE.MatchString(a.Digest) || fit.GetSha256() != a.Digest || fit.GetSteps() != int32(spec.Steps) ||
-			fit.GetParameters() < int64(spec.MinParameters) || fit.GetParameters() > int64(spec.MaxParameters) {
-			return out, fmt.Errorf("generation %d has no sealed %s fit", g.Iteration, role)
-		}
-		file, err := objects.VerifiedDownload(ctx, a)
-		if err != nil {
-			return out, err
-		}
-		job.AdvantageHeads = append(job.AdvantageHeads, &vrwire.Weights{
-			Role: role, Iteration: int32(g.Iteration), Shape: head(spec), File: vrlink(file),
-		})
-	}
+	g, job := &pair.g, &pair.job
 	ref := opt.Reference
 	if ref.Run == "" {
 		ref.Run = "fixed-grid-v1"
@@ -144,11 +241,11 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 		metric = "win-rate"
 	}
 	out = HeadAuditReport{
-		Protocol: HeadAuditProtocol, Run: opt.Run, Iteration: want, PolicyIteration: want + 1,
-		Seed: opt.Seed, Metric: metric, Reference: ref, CumulativeSHA: g.Weights["R"].Digest,
-		InstantSHA: g.Weights["r"].Digest,
+		Protocol: HeadAuditProtocol, Run: opt.Run, Iteration: g.Iteration, PolicyIteration: g.Iteration + g.Config.League.Offset + 1,
+		Seed: opt.Seed, Metric: metric, Reference: ref, CumulativeSHA: g.Weights[learnerHead(opt.Agent, "R")].Digest,
+		InstantSHA: g.Weights[learnerHead(opt.Agent, "r")].Digest, Agent: opt.Agent,
 	}
-	out.Formats, err = compareHeads(ctx, rules, opt, policy("r-only"), policy("r-plus-r"), opponent)
+	out.Formats, err = compareHeads(ctx, pair.rules, opt, policy("r-only"), policy("r-plus-r"), opponent)
 	return out, err
 }
 

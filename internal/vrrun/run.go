@@ -63,10 +63,15 @@ type Plan struct {
 	LearningRate               float64
 	OptimizerCheckpointEvery   int
 	Recipe                     vr.Recipe
-	MicroBatch                 int  `json:",omitempty"` // Zero preserves v1 fit and descriptor bytes.
-	ManualPi                   bool `json:",omitempty"`
-	ReferenceFit               bool `json:",omitempty"`
-	PartitionedPi              bool `json:",omitempty"`
+	MicroBatch                 int             `json:",omitempty"` // Zero preserves v1 fit and descriptor bytes.
+	ManualPi                   bool            `json:",omitempty"`
+	ReferenceFit               bool            `json:",omitempty"`
+	PartitionedPi              bool            `json:",omitempty"`
+	AdvantageCapacity          int             `json:",omitempty"`
+	OnePass                    bool            `json:",omitempty"`
+	Optimizer                  AdamWPlan       `json:",omitzero"`
+	AdvantageEpochs            AdvantageEpochs `json:",omitzero"`
+	League                     LeaguePlan      `json:",omitzero"`
 }
 
 func Production(seed uint64) Plan {
@@ -176,21 +181,29 @@ type Runtime struct {
 	Scratch                 string
 	Config                  string
 	Monitor                 *Monitor
+	League                  bool
+	LeagueRebase            bool
+	LeagueClipped           bool
+	LeagueAttempts          int
+	LeagueInstantFrom       int
+	Parent                  string
+	ParentIteration         int
 }
 
 type Generation struct {
-	Iteration int                        `json:"iteration"`
-	PlanSHA   string                     `json:"plan_sha256"`
-	Config    Plan                       `json:"config"`
-	Schedule  ledger.Artifact            `json:"schedule"`
-	Shards    []sealedShard              `json:"shards"`
-	Buffers   ledger.Artifact            `json:"buffers"`
-	QSeen     int64                      `json:"q_seen"`
-	PiSeen    int64                      `json:"pi_seen"`
-	Weights   map[string]ledger.Artifact `json:"weights"`
-	Fits      map[string]*vrwire.Result  `json:"fits"`
-	Policy    *ledger.Artifact           `json:"policy,omitempty"`
-	PiReplay  *piReplay                  `json:"pi_replay,omitempty"`
+	Iteration     int                        `json:"iteration"`
+	PlanSHA       string                     `json:"plan_sha256"`
+	Config        Plan                       `json:"config"`
+	Schedule      ledger.Artifact            `json:"schedule"`
+	Shards        []sealedShard              `json:"shards"`
+	Buffers       ledger.Artifact            `json:"buffers"`
+	QSeen         int64                      `json:"q_seen"`
+	PiSeen        int64                      `json:"pi_seen"`
+	AdvantageSeen int64                      `json:"advantage_seen,omitempty"`
+	Weights       map[string]ledger.Artifact `json:"weights"`
+	Fits          map[string]*vrwire.Result  `json:"fits"`
+	Policy        *ledger.Artifact           `json:"policy,omitempty"`
+	PiReplay      *piReplay                  `json:"pi_replay,omitempty"`
 }
 
 var runIDPattern = regexp.MustCompile(`^vr-[a-zA-Z0-9][a-zA-Z0-9_.-]{0,87}$`)
@@ -217,6 +230,27 @@ func head(b vr.HeadBudget) *vrwire.Head {
 }
 
 func (p Plan) validate(previous Plan) error {
+	if p != previous && (p.League != (LeaguePlan{}) || previous.League != (LeaguePlan{})) {
+		if previous.Version == leagueVersion && previous.League.Offset > 0 &&
+			previous.League.AttemptsPerLearner == 0 && previous.Recipe.Episodes > 0 && previous.Recipe.Episodes <= (1<<20)/poker.Seats &&
+			previous.Recipe.ProtectedStarts >= 0 && previous.Recipe.ProtectedStarts <= previous.Recipe.Episodes &&
+			p == previous.withPerLearnerBudget() {
+			return nil
+		}
+		if previous.Version == leagueClippedVersion && p == previous.withRetunedInstant() {
+			return p.validateAdvantageEpochs()
+		}
+		return fmt.Errorf("the league requires an explicitly supported one-time revision")
+	}
+	if p.OnePass || previous.OnePass {
+		if p != previous {
+			return fmt.Errorf("the one-pass profile requires its own new run and an unchanged descriptor")
+		}
+		return nil
+	}
+	if p.AdvantageCapacity != 0 || p.Optimizer != (AdamWPlan{}) || p.AdvantageEpochs != (AdvantageEpochs{}) {
+		return fmt.Errorf("advantage replay and AdamW require the one-pass profile")
+	}
 	want := previous.Recipe
 	switch {
 	case p.ReferenceFit && !previous.ReferenceFit && previous.MicroBatch > 0:
@@ -349,17 +383,40 @@ func proposedPlan(path string, previous Plan) ([]byte, error) {
 }
 
 func descriptor(rules poker.Rules, plan Plan) (string, error) {
+	shard := vr.ShardProtocol
+	if plan.League.Offset != 0 {
+		shard = vr.LeagueShardProtocol
+	}
 	return planHash(struct {
 		Protocol, Shard string
 		Rules           poker.Rules
 		Plan            Plan
-	}{vr.Protocol, vr.ShardProtocol, rules, plan})
+	}{vr.Protocol, shard, rules, plan})
 }
 
 // Run starts or resumes an explicitly named independent training run.
 // Dependency receipts always come from this run's committed checkpoints.
 func Run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, rules poker.Rules, seed uint64, rt Runtime) error {
-	return run(ctx, b, dsn, bucket, id, resume, rules, ScaledTrainingProduction(seed), rt)
+	if rt.LeagueRebase && (!rt.League || resume || rt.Config != "" || rt.LeagueAttempts != 0) {
+		return fmt.Errorf("--league-rebase requires creation of a separate --league run")
+	}
+	if rt.LeagueClipped && (!rt.League || resume || rt.Config != "" || rt.LeagueRebase || rt.LeagueAttempts != 0) {
+		return fmt.Errorf("--league-clipped requires creation of a separate --league run without --league-rebase or --revision")
+	}
+	if rt.LeagueAttempts != 0 && (!resume || !rt.League || rt.LeagueAttempts < 0 || rt.Config != "") {
+		return fmt.Errorf("--league-attempts-per-agent requires --league --resume, a positive quota and no --revision")
+	}
+	if rt.LeagueInstantFrom != 0 && (!resume || !rt.League || rt.LeagueInstantFrom < 2 || rt.Config != "" || rt.LeagueAttempts != 0) {
+		return fmt.Errorf("--league-r-retune-from requires --league --resume, a boundary >= 2 and no other revision")
+	}
+	if !rt.League {
+		return run(ctx, b, dsn, bucket, id, resume, rules, FreshEpochProduction(seed), rt)
+	}
+	p, err := resolveLeague(ctx, dsn, id, resume, rules, seed, rt)
+	if err != nil {
+		return err
+	}
+	return run(ctx, b, dsn, bucket, id, resume, rules, p, rt)
 }
 
 func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, rules poker.Rules, plan Plan, rt Runtime) (retErr error) {
@@ -375,6 +432,10 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 	if err := plan.Recipe.ValidateTrainingRules(rules); err != nil {
 		return err
 	}
+	if err := plan.validateAdvantageEpochs(); err != nil {
+		return err
+	}
+	rt.Monitor.league(plan)
 	db, err := ledger.Open(ctx, dsn)
 	if err != nil {
 		return err
@@ -402,13 +463,15 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if err := json.Unmarshal(row.Options, &persisted); err != nil {
 			return err
 		}
-		if plan == ScaledTrainingProduction(plan.Seed) &&
+		if (plan == ScaledTrainingProduction(plan.Seed) || plan == OnePassProduction(plan.Seed) ||
+			plan == FreshEpochProduction(plan.Seed)) &&
 			(persisted == Production(plan.Seed) || persisted == PaperProduction(plan.Seed) ||
 				persisted == TunedProduction(plan.Seed) || persisted == ManualProduction(plan.Seed) ||
 				persisted == ReferenceProduction(plan.Seed) || persisted == CompactProduction(plan.Seed) ||
 				persisted == ExpandedProduction(plan.Seed) || persisted == LongInstantProduction(plan.Seed) ||
 				persisted == ExtendedInstantProduction(plan.Seed) || persisted == LargerAdvantageProduction(plan.Seed) ||
-				persisted == LongCriticProduction(plan.Seed)) {
+				persisted == LongCriticProduction(plan.Seed) || persisted == ScaledTrainingProduction(plan.Seed) ||
+				persisted == OnePassProduction(plan.Seed)) {
 			// A historical run is always read from its original root
 			// descriptor. Don't change a pending iteration on restart.
 			plan = persisted
@@ -427,6 +490,11 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 			return err
 		}
 	} else {
+		if plan.League.Offset != 0 {
+			if err := plan.League.importWeights(ctx, objects, bucket); err != nil {
+				return err
+			}
+		}
 		opt, err := json.Marshal(plan)
 		if err != nil {
 			return err
@@ -487,7 +555,7 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if n := len(generations); n > 0 {
 			previous = generations[n-1]
 		}
-		rawPlan, err := db.VRIterationPlan(ctx, t, func() ([]byte, error) { return proposedPlan(rt.Config, current) })
+		rawPlan, err := db.VRIterationPlan(ctx, t, func() ([]byte, error) { return proposedIterationPlan(rt, current, t) })
 		if err != nil {
 			return fmt.Errorf("freeze VR plan for iteration %d: %w", t, err)
 		}
@@ -495,12 +563,23 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if err := json.Unmarshal(rawPlan, &persisted); err != nil {
 			return err
 		}
+		if rt.LeagueInstantFrom > 0 && (t >= rt.LeagueInstantFrom) != (persisted.Version == leagueInstantVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the r-fit revision boundary I%d", t, rt.LeagueInstantFrom)
+		}
 		if persisted != current {
 			if err := persisted.validate(current); err != nil {
 				return err
 			}
 			current = persisted
-			log.Printf("vr %s iteration=%d config_revision=%d", id, t, current.Version)
+			if current.Version == leagueInstantVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d r_epochs=%d r_weight_decay=%g",
+					id, t, current.Version, current.AdvantageEpochs.Instant, current.Optimizer.InstantDecay)
+			} else if current.League.AttemptsPerLearner > 0 {
+				log.Printf("vr %s iteration=%d league_attempts_per_learner=%d total_attempts=%d protected_attempts=%d",
+					id, t, current.League.AttemptsPerLearner, current.Recipe.Episodes, current.Recipe.ProtectedStarts)
+			} else {
+				log.Printf("vr %s iteration=%d config_revision=%d", id, t, current.Version)
+			}
 		}
 		hash, err := descriptor(rules, current)
 		if err != nil {
@@ -571,10 +650,7 @@ func (s store) retain(ctx context.Context, generations []Generation, final int) 
 			}
 		}
 		if !pin(old.Iteration, final) {
-			for _, role := range roles {
-				if role == "Pi" && old.Config.ManualPi {
-					continue
-				}
+			for _, role := range fittedRoles(old.Config) {
 				if err := s.objects.RemoveArtifact(ctx, old.Weights[role].Name); err != nil {
 					return err
 				}
@@ -639,16 +715,37 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	if p.PartitionedPi && !w.partitionedPi {
 		return g, fmt.Errorf("this VR iteration requires partitioned Π replay support")
 	}
+	if p.OnePass && !w.onePass {
+		return g, fmt.Errorf("this VR iteration requires one-pass fit support")
+	}
+	if p.AdvantageEpochs.R > 0 && !w.advantageEpochs {
+		return g, fmt.Errorf("this VR iteration requires complete Advantage epoch support")
+	}
+	if p.AdvantageEpochs.TailFifths > 0 && !w.advantageTail {
+		return g, fmt.Errorf("this VR iteration requires fractional Advantage epoch support")
+	}
+	if p.League.RTargetCap > 0 && !w.rTargetCap {
+		return g, fmt.Errorf("this VR iteration requires cumulative target clipping support")
+	}
+	if p.Version == leagueInstantVersion && !w.adamwDecayTransition {
+		return g, fmt.Errorf("this VR revision requires AdamW decay transition support")
+	}
 	rt.Monitor.begin(t, p.Version)
+	rt.Monitor.league(p)
 	rt.Monitor.phase("freezing collection weights")
 	prefix := fmt.Sprintf("vr-i%05d", t)
 	r := p.Recipe
 	longerInstant := r.R.Steps != r.Instant.Steps
-	if longerInstant && (!w.advantagePrefix || p.MicroBatch == 0 || r.R.Steps > r.Instant.Steps) {
+	if !p.OnePass && longerInstant && (!w.advantagePrefix || p.MicroBatch == 0 || r.R.Steps > r.Instant.Steps) {
 		return g, fmt.Errorf("long r fit requires shared advantage prefix support")
 	}
 	frozen := make(map[string]*vrwire.Weights)
-	if t > 1 {
+	league := p.League.Offset != 0
+	if league {
+		if !w.league {
+			return g, fmt.Errorf("the league requires a league-aware worker")
+		}
+	} else if t > 1 {
 		for _, role := range []string{"R", "r", "Q"} {
 			m, err := s.generationModel(ctx, &prev, role)
 			if err != nil {
@@ -659,6 +756,16 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	}
 	freeze := &vrwire.Freeze{Iteration: int32(t)}
 	var priorWeights []ledger.Artifact
+	if league {
+		freeze.LeagueOffset = int32(p.League.Offset)
+		refs := p.League.collectionRefs(p, prev, t)
+		weights, leagueDeps, err := s.openLeagueRefs(ctx, refs)
+		if err != nil {
+			return g, err
+		}
+		freeze.Weights = weights
+		priorWeights = append(priorWeights, leagueDeps...)
+	}
 	for _, role := range []string{"R", "r", "Q"} {
 		if m := frozen[role]; m != nil {
 			freeze.Weights = append(freeze.Weights, m)
@@ -672,7 +779,9 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	defer stop()
 	var policy vr.Policy
 	var baseline vr.Baseline
-	if t == 1 {
+	if league {
+		// Inference is routed after the collection context has been created.
+	} else if t == 1 {
 		policy = func(_ context.Context, o *wire.Observation) (vr.Distribution, error) {
 			return vr.RegretMatching(vr.Values{}, uint8(o.GetLegal()))
 		}
@@ -681,6 +790,11 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	}
 	c := vr.Collection{Seed: p.Seed, Iteration: t, Workers: rt.Workers,
 		MaxHands: p.MaxHands, MaxActions: p.MaxSourceActions, MaxHandDecisions: p.MaxHandDecisions}
+	if league {
+		c.League, c.Critic = leagueInference(collectCtx, w, rt.InferenceBatch, rt.Workers, r.Alpha)
+		c.Exploration, c.Archives = p.League.Exploration, len(p.League.Opponents)
+		c.AdvantageISCap = p.League.AdvantageISCap
+	}
 	var starts []vr.ScheduledStart
 	rt.Monitor.phase("public starts")
 	task, err := s.localTask(ctx, prefix+"-starts", "json", inputPlan{version, t, "starts", priorWeights, 0, r.Episodes},
@@ -689,7 +803,12 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 			if err != nil {
 				return nil, "", 0, err
 			}
-			starts, err = pool.Schedule(r.Episodes, r.ProtectedStarts, poker.Seed(p.Seed, uint64(t), 9014))
+			seed := poker.Seed(p.Seed, uint64(t), 9014)
+			if p.League.AttemptsPerLearner != 0 {
+				starts, err = pool.ScheduleLeague(p.League.AttemptsPerLearner, r.ProtectedStarts/poker.Seats, seed)
+			} else {
+				starts, err = pool.Schedule(r.Episodes, r.ProtectedStarts, seed)
+			}
 			if err != nil {
 				return nil, "", 0, err
 			}
@@ -714,6 +833,12 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 	deps := append(append([]ledger.Artifact{}, priorWeights...), g.Schedule)
 	rt.Monitor.phase("one-hand self-play")
 	var adv, pi, decisions, aborted, backfill, forced int
+	var freshByLearner [3]int64
+	var attemptsByLearner [3]int
+	protocol := vr.ShardProtocol
+	if league {
+		protocol = vr.LeagueShardProtocol
+	}
 	var raw []ledger.Artifact
 	for first := 0; first < len(starts); first += p.ShardSize {
 		end := min(first+p.ShardSize, len(starts))
@@ -730,9 +855,20 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		if err := json.Unmarshal(task.Result, &rx); err != nil {
 			return g, err
 		}
-		if rx.Protocol != vr.ShardProtocol || rx.First != first || rx.Episodes != end-first ||
+		if rx.Protocol != protocol || rx.First != first || rx.Episodes != end-first ||
 			rx.SHA256 != task.Digest || rx.Bytes != task.Bytes || rx.Advantage+rx.Strategy != rx.Decisions {
 			return g, fmt.Errorf("VR shard receipt does not match [%d,%d)", first, end)
+		}
+		if league {
+			a, n := 0, 0
+			for i := range freshByLearner {
+				freshByLearner[i] += int64(rx.LearnerAdvantage[i])
+				attemptsByLearner[i] += rx.LearnerAttempts[i]
+				a, n = a+rx.LearnerAdvantage[i], n+rx.LearnerAttempts[i]
+			}
+			if a != rx.Advantage || n != rx.Episodes {
+				return g, fmt.Errorf("unsealed league routing counts")
+			}
 		}
 		g.Shards = append(g.Shards, sealedShard{task.Artifact, rx})
 		rt.Monitor.shard(rx)
@@ -741,12 +877,22 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		aborted, backfill, forced = aborted+rx.Aborted, backfill+rx.Backfill, forced+rx.Forced
 	}
 	stop()
+	if quota := p.League.AttemptsPerLearner; quota > 0 {
+		if attemptsByLearner != [3]int{quota, quota, quota} {
+			return g, fmt.Errorf("league attempt quotas did not seal: %v, expected %d each", attemptsByLearner, quota)
+		}
+		log.Printf("vr iteration=%d league_attempts=%v league_advantage=%v", t, attemptsByLearner, freshByLearner)
+	}
 	log.Printf("vr iteration=%d hands=%d aborted=%d forced=%d backfill=%d advantage=%d strategy=%d",
 		t, r.Episodes, aborted, forced, backfill, adv, pi)
-	if p.MicroBatch > 0 && adv < p.AdvBatch {
+	if !p.OnePass && p.MicroBatch > 0 && adv < p.AdvBatch {
 		return g, fmt.Errorf("iteration has %d Advantage rows for a fixed logical batch of %d", adv, p.AdvBatch)
 	}
 	wantQ, wantPi := prev.QSeen+int64(decisions), prev.PiSeen+int64(pi)
+	wantAdv := int64(0)
+	if p.AdvantageCapacity > 0 {
+		wantAdv = prev.AdvantageSeen + int64(adv)
+	}
 	rt.Monitor.phase("updating replay")
 	bufferDeps := append([]ledger.Artifact{}, raw...)
 	if t > 1 {
@@ -757,7 +903,7 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		if p.PartitionedPi {
 			storedPi = 0
 		}
-		if res.QSeen != wantQ || res.PiSeen != storedPi {
+		if res.QSeen != wantQ || res.PiSeen != storedPi || res.AdvantageSeen != wantAdv {
 			return fmt.Errorf("VR buffers do not match committed row counts")
 		}
 		return nil
@@ -769,7 +915,8 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 				return nil, err
 			}
 			job := &vrwire.Prepare{Iteration: int32(t), Seed: p.Seed, QCapacity: int32(r.QCapacity), PiCapacity: int32(p.bufferPiCapacity()),
-				Episodes: int32(r.Episodes), Shards: shards, Upload: io.output, FifoQ: p.ReferenceFit, QOnly: p.PartitionedPi}
+				Episodes: int32(r.Episodes), Shards: shards, Upload: io.output, FifoQ: p.ReferenceFit, QOnly: p.PartitionedPi,
+				AdvantageCapacity: int32(p.AdvantageCapacity), League: league}
 			if t > 1 {
 				if p.PartitionedPi {
 					job.PreviousPiCapacity = int32(prev.Config.bufferPiCapacity())
@@ -789,11 +936,21 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		return g, err
 	}
 	g.Buffers, g.QSeen, g.PiSeen = task.Artifact, wantQ, wantPi
+	g.AdvantageSeen = wantAdv
 	if p.PartitionedPi {
 		g.PiReplay, err = s.preparePi(ctx, w, &g, &prev, raw, prefix)
 		if err != nil {
 			return g, err
 		}
+	}
+	rt.Monitor.replay(g)
+	if league {
+		err := s.fitLeague(ctx, w, rt, &g, &prev, prefix, raw, freshByLearner)
+		return g, err
+	}
+	if p.OnePass {
+		err := s.fitOnePassHeads(ctx, w, rt, &g, &prev, prefix, raw, int64(adv))
+		return g, err
 	}
 	for _, role := range roles {
 		if role == "Pi" && p.ManualPi {

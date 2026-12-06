@@ -13,7 +13,14 @@ button[aria-selected="true"] { font-weight: bold; border-color: #52a0e9; }
 table { border-collapse: collapse; width: 100%; }
 th,td { text-align: left; border-bottom: 1px solid #80808060; padding: .4rem; overflow-wrap: anywhere; }
 th { width: 15rem; }
-#notice { color: #d27540; }
+.data { overflow-x: auto; }
+.data table { font-variant-numeric: tabular-nums; }
+.data th { width: auto; }
+.data td { text-align: right; white-space: nowrap; }
+.data th:not(:first-child) { text-align: right; }
+.filters { display: flex; flex-wrap: wrap; gap: .75rem; }
+select { font: inherit; }
+#notice, #probe-warning { color: #d27540; }
 </style>
 </head>
 <body>
@@ -25,13 +32,35 @@ th { width: 15rem; }
   <button id="fits" role="tab">Обучение</button>
   <button id="replay" role="tab">Реплей</button>
   <button id="snapshots" role="tab">Снимки и оценка</button>
+  <button id="diagnostics" role="tab">Диагностика</button>
 </nav>
 <section role="tabpanel" id="panel" aria-live="polite"></section>
-<p><a href="/metrics">Prometheus</a> · <a href="http://127.0.0.1:3001/d/pokerlab-vr">Grafana</a></p>
+<section role="tabpanel" id="probe-panel" aria-labelledby="diagnostics" hidden>
+  <p>Один и тот же контрольный набор для всех итераций. Только легальные действия,
+     без вынужденных ходов и разведки. Это вероятности политики, а не частоты действий в self-play.</p>
+  <div class="filters">
+    <label id="probe-agent-label" hidden>Агент <select id="probe-agent">
+      <option value="1">A1</option><option value="2">A2</option><option value="3">A3</option>
+    </select></label>
+    <label>Веса <select id="probe-iteration"><option value="">Последние измеренные</option></select></label>
+    <label>Формат <select id="probe-format">
+      <option value="">Все</option><option value="3-max">3-Max</option>
+      <option value="inherited-hu">HU после вылета</option><option value="standalone-hu">Standalone HU</option>
+    </select></label>
+    <label>Улица <select id="probe-street">
+      <option value="">Все</option><option value="0">Префлоп</option><option value="1">Флоп</option>
+      <option value="2">Тёрн</option><option value="3">Ривер</option>
+    </select></label>
+  </div>
+  <p id="probe-status" role="status"></p>
+  <p id="probe-warning"></p>
+  <div id="probe-results"></div>
+</section>
+<p><a href="/metrics">Prometheus</a> · <a id="grafana" href="http://127.0.0.1:3001/d/pokerlab-vr">Grafana</a> · <a href="http://127.0.0.1:8800/">Арена</a></p>
 <script>
 const $ = id => document.getElementById(id);
-let status, reports = [];
-const tabs = ["overview", "fits", "replay", "snapshots"];
+let status, reports = [], probes = [], probeError = false, probeFetched = 0;
+const tabs = ["overview", "fits", "replay", "snapshots", "diagnostics"];
 const num = x => Number(x ?? 0).toLocaleString("ru-RU");
 const pct = x => (100 * x).toFixed(2) + "%";
 function table(rows) {
@@ -42,27 +71,137 @@ function table(rows) {
   }
   $("panel").append(t);
 }
+const probeRatio = (n, d) => d > 0 ? pct(n / d) : "—";
+const policyNames = ["R-only", "r-only", "R+r"];
+const actionNames = ["Фолд", "Чек / колл", "Мин. рейз", "Рейз ½ банка", "Рейз банк", "Олл-ин (рейз)"];
+function probeTable(title, headers, rows) {
+  const h = document.createElement("h3");
+  h.textContent = title;
+  const box = document.createElement("div");
+  box.className = "data";
+  const t = document.createElement("table");
+  for (const text of headers) {
+    const th = document.createElement("th");
+    const r = t.tHead?.rows[0] ?? t.createTHead().insertRow();
+    th.scope = "col"; th.textContent = text; r.append(th);
+  }
+  const body = t.createTBody();
+  for (const [label, ...cells] of rows) {
+    const r = body.insertRow(), th = document.createElement("th");
+    th.scope = "row"; th.textContent = label; r.append(th);
+    for (const cell of cells) r.insertCell().textContent = cell;
+  }
+  box.append(t);
+  $("probe-results").append(h, box);
+}
+function aggregateProbe(report) {
+  const format = $("probe-format").value, street = $("probe-street").value;
+  const out = {positions: 0, non_finite: 0, cumulative_zero: 0, match_instant: 0, tv_instant_sum: 0,
+    cumulative_max_abs: 0, instant_max_abs: 0, legal: actionNames.map(() => 0),
+    policies: policyNames.map(() => ({all_zero: 0, no_positive: 0, uniform: 0, pure: 0, mass: actionNames.map(() => 0)}))};
+  for (const g of report.groups) {
+    if ((format && g.format !== format) || (street && String(g.street) !== street)) continue;
+    for (const k of ["positions", "non_finite", "cumulative_zero", "match_instant", "tv_instant_sum"]) out[k] += g[k];
+    for (const k of ["cumulative_max_abs", "instant_max_abs"]) out[k] = Math.max(out[k], g[k]);
+    g.legal.forEach((v, i) => { out.legal[i] += v; });
+    g.policies.forEach((p, i) => {
+      for (const k of ["all_zero", "no_positive", "uniform", "pure"]) out.policies[i][k] += p[k];
+      p.mass.forEach((v, a) => { out.policies[i].mass[a] += v; });
+    });
+  }
+  out.valid = out.positions - out.non_finite;
+  return out;
+}
+function renderProbe() {
+  const isLeague = !!status.league;
+  $("probe-agent-label").hidden = !isLeague;
+  const agent = isLeague ? Number($("probe-agent").value) : 0;
+  const selected = probes.filter(p => (p.agent || 0) === agent);
+  const pick = $("probe-iteration"), chosen = pick.value;
+  const iterations = selected.map(p => String(p.iteration));
+  if ([...pick.options].slice(1).map(o => o.value).join(",") !== iterations.join(",")) {
+    pick.replaceChildren(new Option("Последние измеренные", ""), ...iterations.map(i => new Option("CFR " + i, i)));
+    if (iterations.includes(chosen)) pick.value = chosen;
+  }
+  $("probe-results").replaceChildren();
+  $("probe-warning").textContent = "";
+  const latest = selected[0], report = selected.find(p => String(p.iteration) === pick.value) ?? latest;
+  if (!report) {
+    $("probe-status").textContent = probeError ? "Не удалось загрузить диагностику."
+      : "Отчётов пока нет. Диагностика появится после оценки подтверждённых весов на CPU.";
+    return;
+  }
+  const g = aggregateProbe(report), lag = Math.max(0, status.committed - latest.iteration);
+  $("probe-status").textContent = `${isLeague ? "A" + agent + " · " : ""}Веса CFR ${report.iteration} → σ${report.policy_iteration} · ${num(g.positions)} позиций · банк ${report.bank_sha256.slice(0, 12)}`
+    + (lag ? ` · последняя диагностика отстаёт на ${num(lag)} ит.` : "")
+    + (probeError ? " · не удалось обновить отчёты" : "");
+  const warnings = [];
+  if (g.non_finite) warnings.push(`${num(g.non_finite)} позиций с NaN/∞: исключены из расчёта политик.`);
+  if (g.valid && g.policies[0].all_zero / g.valid >= .95) {
+    warnings.push(`R⁺ = 0 в ${probeRatio(g.policies[0].all_zero, g.valid)} позиций: R-only там равномерна. Совпадение R+r с r-only: ${probeRatio(g.match_instant, g.valid)}.`);
+  }
+  if (g.valid && g.policies[2].all_zero / g.valid >= .95) {
+    warnings.push(`У R+r все легальные оценки нулевые в ${probeRatio(g.policies[2].all_zero, g.valid)} позиций.`);
+  }
+  $("probe-warning").textContent = warnings.join(" ");
+  const share = k => probeRatio(k, g.valid);
+  const magnitude = v => g.valid ? (v === 0 ? "0" : v.toPrecision(4)) : "—";
+  probeTable("Сигналы", ["Проверка", "Значение"], [
+    ["R⁺ = 0 на всех доступных действиях", share(g.policies[0].all_zero)],
+    ["Сырые R / r ровно 0 на всех доступных действиях", share(g.cumulative_zero) + " / " + share(g.policies[1].all_zero)],
+    ["Максимум |сырой оценки| R / r", magnitude(g.cumulative_max_abs) + " / " + magnitude(g.instant_max_abs)],
+    ["R+r совпадает с r-only", share(g.match_instant)],
+    ["Средняя дистанция R+r от r-only (½Σ|Δp|)", share(g.tv_instant_sum)]
+  ]);
+  probeTable("Форма политики", ["Политика", "Все оценки 0", "Нет положит. оценок", "Равномерная", "Одно действие ≈100%"],
+    g.policies.map((p, i) => [policyNames[i], share(p.all_zero), share(p.no_positive), share(p.uniform), share(p.pure)]));
+  probeTable("Средняя вероятность действий", ["Слот", "Доступен", ...policyNames],
+    actionNames.map((name, a) => [name, probeRatio(g.legal[a], g.positions), ...g.policies.map(p => share(p.mass[a]))]));
+  probeTable("История на том же наборе", ["Веса", "R⁺ = 0", "R+r равномерна", "R+r ≈ r-only", "Дистанция"],
+    selected.filter(p => p.bank_sha256 === report.bank_sha256).slice(0, 16).map(p => {
+      const a = aggregateProbe(p), ratio = n => probeRatio(n, a.valid);
+      return ["CFR " + num(p.iteration), ratio(a.policies[0].all_zero), ratio(a.policies[2].uniform),
+        ratio(a.match_instant), ratio(a.tv_instant_sum)];
+    }));
+}
 function render() {
   const key = location.hash.slice(1);
   const tab = tabs.includes(key) ? key : "overview";
   for (const k of tabs) $(k).setAttribute("aria-selected", String(tab === k));
   $("panel").setAttribute("aria-labelledby", tab);
+  $("panel").hidden = tab === "diagnostics";
+  $("probe-panel").hidden = tab !== "diagnostics";
   if (!status) return;
-  $("panel").replaceChildren();
   $("subtitle").textContent = status.run + " · " + num(status.committed) + " / " + num(status.total) + " подтверждено";
   $("notice").textContent = status.failure || "";
+  $("grafana").href = "http://127.0.0.1:3001/d/" + (status.league ? "pokerlab-vr-league" : "pokerlab-vr");
+  if (tab === "diagnostics") { renderProbe(); return; }
+  $("panel").replaceChildren();
   const h = status.hand_rows;
   if (tab === "overview") table([["Фаза", status.phase], ["Текущая итерация", num(status.iteration)],
       ["Версия плана", num(status.config_version)],
       ["Попытки раздач", num(h.episodes)], ["Вынужденные без решений", num(h.forced)], ["Отброшено по глубине", num(h.aborted)],
-      ["Замены редких стартов", num(h.backfill)]]);
+       ["Замены редких стартов", num(h.backfill)],
+         ...(status.league ? [["Родитель", `${status.league.parent} / I${status.league.source_iteration}`],
+           ...(status.league.advantage_passes ? [["Проходы R / r", status.league.advantage_passes.map(num).join(" / ")]] : []),
+           ...(status.league.r_target_cap ? [["Клипы меток", `IS ×${num(status.league.advantage_is_cap)} · R ±${num(status.league.r_target_cap)}`]] : []),
+           ...(status.league.instant_weight_decay ? [["Weight decay r", status.league.instant_weight_decay.toExponential()]] : []),
+          ["Начала с архивным соперником", num(h.archive_attempts)],
+          ...status.league.exploration.map((x,i) => [`A${i+1}`, `ε=${pct(x)} · ${num(h.learner_attempts?.[i])}` +
+            (status.league.attempts_per_learner ? ` / ${num(status.league.attempts_per_learner)}` : "") +
+            ` попыток · ${num(h.learner_advantage?.[i])} строк R/r`])] : [])]);
   if (tab === "fits") table(Object.entries(status.heads).map(([k,v]) =>
-      [k === "Pi" ? "Π" : k, num(v.step) + " / " + num(v.steps) +
+      [k === "Pi" ? "Π" : k === "Q" && status.league ? "Q (общий)" : k, num(v.step) + " / " + num(v.steps) +
+        (v.epochs ? " · проход " + num(v.epoch) + " / " + num(v.epochs) +
+          (v.tail_epoch_fifths ? " (последний " + pct(v.tail_epoch_fifths / 5) + ")" : "") : "") +
        (v.batch ? " · батч " + num(v.batch) : "") + (v.microbatch ? " · микробатч " + num(v.microbatch) : "") +
-       " · loss " + v.loss.toPrecision(5)]));
-  if (tab === "replay") table([["Решения", num(h.decisions)], ["Примеры R/r", num(h.advantage)],
+       " · loss " + v.loss.toPrecision(5) + (status.config_version >= 13 && v.step ?
+        " · ∥g∥ " + v.grad_norm.toPrecision(4) + " · клип " + pct(v.clipped / v.step) : "")]));
+  if (tab === "replay") table([["Решения", num(h.decisions)], ["Свежие преимущества R/r", num(h.advantage)],
       ["Примеры Π", num(h.strategy)], ["Всего принял буфер Q", num(status.q_seen)],
-      ["Всего принял буфер Π", num(status.pi_seen)]]);
+      ["Всего принял буфер Π", num(status.pi_seen)],
+      ...Object.entries(status.replay || {}).map(([k,v]) =>
+        ["Заполнение " + (k === "Pi" ? "Π" : k), num(v.rows) + " / " + num(v.capacity)])]);
   if (tab === "snapshots") {
     const rows = Object.entries(status.archives).reverse().map(([n,sha]) => ["Π " + n, sha]);
     for (const audit of reports) for (const f of audit.formats) {
@@ -74,16 +213,39 @@ function render() {
     table(rows.length ? rows : [["Снимки", "Ещё нет опубликованных архивов"]]);
   }
 }
+async function updateProbe() {
+  if (Date.now() - probeFetched < 15000) return;
+  probeFetched = Date.now();
+  const run = status.run;
+  try {
+    const response = await fetch("/policy-diagnostics");
+    if (!response.ok) throw new Error();
+    const next = await response.json();
+    if (status.run !== run) return;
+    probes = next.filter(p => p.run === run);
+    probeError = false;
+  } catch {
+    if (status.run !== run) return;
+    probeError = true;
+  }
+  if (location.hash === "#diagnostics") renderProbe();
+}
 async function update() {
   try {
     const result = await fetch("/status");
     if (!result.ok) throw new Error();
-    status = await result.json();
+    const next = await result.json();
+    if (status && status.run !== next.run) {
+      reports = []; probes = []; probeFetched = 0; probeError = false;
+    }
+    status = next;
     if (location.hash === "#snapshots") reports = await (await fetch("/evaluations")).json();
     render();
+    if (location.hash === "#diagnostics") await updateProbe();
   } catch { $("notice").textContent = "Нет связи с VR admin"; }
 }
 for (const tab of tabs) $(tab).onclick = () => { location.hash = tab; };
+for (const id of ["probe-iteration", "probe-format", "probe-street", "probe-agent"]) $(id).onchange = () => { if (status) renderProbe(); };
 window.addEventListener("hashchange", () => { render(); update(); });
 update(); setInterval(update, 5000);
 </script>

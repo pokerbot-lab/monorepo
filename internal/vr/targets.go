@@ -152,6 +152,10 @@ func Draw(p Distribution, legal uint8, u float64) (int, error) {
 // CorrectedValues backs up one sampled outcome. The baseline for each action
 // is evaluated before sampling, including for actions never visited.
 func CorrectedValues(base Values, sigma, xi Distribution, mask uint8, chosen int, child float64) (Values, float64, error) {
+	return correctedValues(base, sigma, xi, mask, chosen, child, 0)
+}
+
+func correctedValues(base Values, sigma, xi Distribution, mask uint8, chosen int, child, importanceCap float64) (Values, float64, error) {
 	if err := checkValues(base, mask); err != nil {
 		return Values{}, 0, err
 	}
@@ -174,7 +178,11 @@ func CorrectedValues(base Values, sigma, xi Distribution, mask uint8, chosen int
 			return Values{}, 0, fmt.Errorf("target action %d has no sampling support", a)
 		}
 		if a == chosen {
-			base[a] += (child - base[a]) / xi[a]
+			if importanceCap > 0 && xi[a] < 1/importanceCap {
+				base[a] += (child - base[a]) * importanceCap
+			} else {
+				base[a] += (child - base[a]) / xi[a]
+			}
 		}
 		mean += sigma[a] * base[a]
 	}

@@ -87,7 +87,7 @@ func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, ra
 			}
 			job := &vrwire.PreparePi{Iteration: int32(t), Seed: p.Seed, Capacity: int32(capacity),
 				PreviousSeen: prior, Episodes: int32(p.Recipe.Episodes), Shards: shards,
-				Upload: io.output, Compact: compact}
+				Upload: io.output, Compact: compact, League: p.League.Offset != 0}
 			if compact {
 				for _, old := range replay.Parts {
 					link, err := s.download(ctx, old)

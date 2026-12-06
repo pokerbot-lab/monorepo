@@ -131,6 +131,15 @@ type stages struct {
 func (s store) workerTask(ctx context.Context, w *Worker, key, suffix string, inputs any,
 	steps, interval int, build func(stages) (*vrwire.Request, error),
 	progress func(*vrwire.Progress), validate func(*vrwire.Result) error,
+) (ledger.Task, error) {
+	return s.workerTaskWithLimit(ctx, w, key, suffix, inputs, steps, interval, false, build, progress, validate)
+}
+
+// An upper-bound fit (manual Π) counts distinct observations on the worker.
+// Its receipt must still account for every scheduled checkpoint.
+func (s store) workerTaskWithLimit(ctx context.Context, w *Worker, key, suffix string, inputs any,
+	steps, interval int, bounded bool, build func(stages) (*vrwire.Request, error),
+	progress func(*vrwire.Progress), validate func(*vrwire.Result) error,
 ) (_ ledger.Task, retErr error) {
 	hash, err := planHash(inputs)
 	if err != nil {
@@ -206,7 +215,12 @@ func (s store) workerTask(ctx context.Context, w *Worker, key, suffix string, in
 		return t, err
 	}
 	r := evt.GetResult()
-	if !shaRE.MatchString(r.GetSha256()) || interval > 0 && int(last.Step) != steps/interval*interval {
+	actual := steps
+	if bounded {
+		actual = int(r.GetSteps())
+	}
+	if actual < int(slot.step) || actual > steps || actual < 0 ||
+		!shaRE.MatchString(r.GetSha256()) || interval > 0 && int(last.Step) != actual/interval*interval {
 		return t, fmt.Errorf("incomplete VR worker receipt")
 	}
 	if err := validate(r); err != nil {

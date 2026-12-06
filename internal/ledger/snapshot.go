@@ -106,6 +106,27 @@ func ReadGeneration(ctx context.Context, dsn, id, version string, iteration int)
 	return out, body, err
 }
 
+// ReadRunDescriptor also works before the first generation is committed.
+func ReadRunDescriptor(ctx context.Context, dsn, id, version string) (Run, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	r := Run{ID: id, Version: version}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return r, fmt.Errorf("invalid read-only PokerLab DSN")
+	}
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return r, err
+	}
+	defer c.Close(ctx)
+	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT options, rules, iteration, state FROM pokerlab_runs WHERE id=$1 AND version=$2`,
+			id, version).Scan(&r.Options, &r.Rules, &r.Iteration, &r.State)
+	})
+	return r, err
+}
+
 // ReadRegretTasks reads sealed shard receipts, including those belonging to a
 // generation still being fitted. It neither takes the run lock nor writes.
 func ReadRegretTasks(ctx context.Context, dsn, id string, generation int) ([]Task, error) {

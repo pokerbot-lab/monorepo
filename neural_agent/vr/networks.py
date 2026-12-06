@@ -1,4 +1,5 @@
 import math
+from typing import Optional
 
 import torch
 from torch import nn
@@ -12,6 +13,7 @@ class TableEncoder(nn.Module):
         super().__init__()
         self.width = width
         self.recompute_long_attention = False
+        self.recompute_token_chunks = False
         self.card_id = nn.Embedding(53, width, padding_idx=0)
         self.rank = nn.Embedding(14, width, padding_idx=0)
         self.suit = nn.Embedding(5, width, padding_idx=0)
@@ -40,7 +42,8 @@ class TableEncoder(nn.Module):
                     nn.init.xavier_uniform_(parameter)
 
     def forward(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
-                padding: torch.Tensor, legal: torch.Tensor, actor: torch.Tensor) -> torch.Tensor:
+                padding: torch.Tensor, legal: torch.Tensor, actor: torch.Tensor,
+                context: Optional[torch.Tensor] = None) -> torch.Tensor:
         missing = cards == 0
         ranks = ((cards - 1) % 13 + 1).masked_fill(missing, 0)
         suits = ((cards - 1) // 13 + 1).masked_fill(missing, 0)
@@ -49,6 +52,8 @@ class TableEncoder(nn.Module):
         total = g[:, 15:16].clamp_min(1)
         extra_chips = torch.log1p(torch.index_select(g, 1, self.chip_fields) / bb)
         table_token = self.table(torch.cat((torch.log1p(g) / 5, extra_chips), dim=1)) + self.seat(actor)
+        if context is not None:
+            table_token = table_token + context
 
         # The critic's globals are ordered from the beneficiary's viewpoint,
         # but the action size and stack-to-call always belong to the actor.
@@ -74,6 +79,8 @@ class TableEncoder(nn.Module):
         mask = torch.cat((first, ~legal, missing, padding), dim=1)
         if torch.jit.is_scripting():
             encoded = self.encoder(tokens, src_key_padding_mask=mask)
+        elif self.recompute_token_chunks and self.training and events.shape[1] > 24:
+            encoded = self._recompute_chunked(tokens, mask)
         elif self.recompute_long_attention and self.training and events.shape[1] > 48:
             # Keep the physical microbatch intact on long histories by
             # recomputing each Transformer block during backward.
@@ -86,6 +93,27 @@ class TableEncoder(nn.Module):
     def _recompute(self, tokens, mask):
         for layer in self.encoder.layers:
             tokens = checkpoint(layer, tokens, src_key_padding_mask=mask, use_reentrant=False)
+        return self.encoder.norm(tokens)
+
+    @torch.jit.unused
+    def _recompute_chunked(self, tokens, mask):
+        # Attention still sees the entire sequence and batch. The position-wise
+        # FFN is independent across tokens, so recompute its intermediates a
+        # sequence slice at a time without splitting rows or accumulating steps.
+        def attention(layer, x, padding):
+            y = layer.norm1(x)
+            y = layer.self_attn(y, y, y, key_padding_mask=padding, need_weights=False)[0]
+            return x + layer.dropout1(y)
+
+        def feed_forward(layer, x):
+            y = layer.linear1(layer.norm2(x))
+            y = layer.linear2(layer.dropout(layer.activation(y)))
+            return x + layer.dropout2(y)
+
+        for layer in self.encoder.layers:
+            tokens = checkpoint(attention, layer, tokens, mask, use_reentrant=False)
+            tokens = torch.cat([checkpoint(feed_forward, layer, part, use_reentrant=False)
+                                for part in tokens.split(16, dim=1)], dim=1)
         return self.encoder.norm(tokens)
 
 
@@ -121,6 +149,23 @@ class CriticHead(ActionHead):
         return self.values(cards, g, events, padding, legal, relative_actor)
 
 
+class LeagueCriticHead(ActionHead):
+    """Same beneficiary value, conditioned on an ordered, private-to-training roster."""
+
+    def __init__(self, width, blocks, ffn):
+        super().__init__(width, blocks, ffn)
+        self.identities = nn.Embedding(6, width, padding_idx=0)
+        self.roster_projection = nn.Linear(3 * width, width)
+        nn.init.zeros_(self.roster_projection.weight)
+        nn.init.zeros_(self.roster_projection.bias)
+
+    def forward(self, cards, g, events, padding, legal, relative_actor, lineup):
+        ids = torch.stack((lineup & 7, (lineup >> 3) & 7, (lineup >> 6) & 7), dim=1)
+        context = self.roster_projection(self.identities(ids).flatten(1))
+        x = self.encoder(cards, g, events, padding, legal, relative_actor, context)
+        return self.head(x).squeeze(-1).float().masked_fill(~legal, 0)
+
+
 class ReleasePolicy(nn.Module):
     """Standalone actor-only graph. No Q, R, r or simulator input."""
 
@@ -134,10 +179,12 @@ class ReleasePolicy(nn.Module):
         return logits.masked_fill(~legal, -torch.inf).softmax(dim=-1)
 
 
-def build_head(role, width, blocks, ffn, min_parameters, max_parameters):
+def build_head(role, width, blocks, ffn, min_parameters, max_parameters, lineup=False):
     if role not in ("R", "r", "Q", "Pi") or width < 32 or width % 32 or min(blocks, ffn, min_parameters) <= 0:
         raise ValueError("invalid VR model role or dimensions")
-    net = (CriticHead if role == "Q" else DecisionHead)(width, blocks, ffn)
+    if lineup and role != "Q":
+        raise ValueError("only the critic may see policy identities")
+    net = (LeagueCriticHead if lineup else CriticHead if role == "Q" else DecisionHead)(width, blocks, ffn)
     count = sum(p.numel() for p in net.parameters())
     if not min_parameters <= count <= max_parameters:
         raise ValueError(f"{role} has {count} parameters; expected [{min_parameters}, {max_parameters}]")

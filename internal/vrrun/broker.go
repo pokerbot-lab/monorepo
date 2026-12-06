@@ -32,14 +32,20 @@ func NewAuditBroker() *Broker {
 }
 
 type Worker struct {
-	jobs            chan job
-	done            <-chan struct{}
-	next            atomic.Uint64
-	logicalBatch    bool
-	coldStart       bool
-	referenceFit    bool
-	partitionedPi   bool
-	advantagePrefix bool
+	jobs                 chan job
+	done                 <-chan struct{}
+	next                 atomic.Uint64
+	logicalBatch         bool
+	coldStart            bool
+	referenceFit         bool
+	partitionedPi        bool
+	advantagePrefix      bool
+	onePass              bool
+	advantageEpochs      bool
+	advantageTail        bool
+	league               bool
+	rTargetCap           bool
+	adamwDecayTransition bool
 }
 
 type job struct {
@@ -87,7 +93,8 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 			}
 		}
 	}()
-	var logicalBatch, coldStart, referenceFit, partitionedPi, advantagePrefix bool
+	var logicalBatch, coldStart, referenceFit, partitionedPi, advantagePrefix, onePass, advantageEpochs, advantageTail, league, rTargetCap bool
+	var adamwDecayTransition bool
 	select {
 	case a := <-in:
 		if a.err != nil {
@@ -101,6 +108,12 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 		referenceFit = a.event.GetSupportsReferenceFit()
 		partitionedPi = a.event.GetSupportsPartitionedPi()
 		advantagePrefix = a.event.GetSupportsAdvantagePrefix()
+		onePass = a.event.GetSupportsOnePass()
+		advantageEpochs = a.event.GetSupportsAdvantageEpochs()
+		advantageTail = a.event.GetSupportsAdvantageTail()
+		league = a.event.GetSupportsLeague()
+		rTargetCap = a.event.GetSupportsRTargetCap()
+		adamwDecayTransition = a.event.GetSupportsAdamwDecayTransition()
 	case <-done:
 		return stream.Context().Err()
 	}
@@ -112,7 +125,9 @@ func (b *Broker) Connect(stream vrwire.Worker_ConnectServer) error {
 		return status.Error(codes.ResourceExhausted, "a VR worker is already connected")
 	}
 	w := &Worker{jobs: make(chan job), done: session.Done(), logicalBatch: logicalBatch,
-		coldStart: coldStart, referenceFit: referenceFit, partitionedPi: partitionedPi, advantagePrefix: advantagePrefix}
+		coldStart: coldStart, referenceFit: referenceFit, partitionedPi: partitionedPi, advantagePrefix: advantagePrefix,
+		onePass: onePass, advantageEpochs: advantageEpochs, advantageTail: advantageTail, league: league,
+		rTargetCap: rTargetCap, adamwDecayTransition: adamwDecayTransition}
 	b.current = w
 	close(b.change)
 	b.change = make(chan struct{})

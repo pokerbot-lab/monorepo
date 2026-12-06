@@ -3,6 +3,7 @@ package vr
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"pokerlab/internal/poker"
@@ -28,8 +29,8 @@ func alwaysCall(context.Context, *wire.Observation) (Distribution, error) {
 func TestEpisodeProducesOnlyVisitedTransitionsAndLegalWeights(t *testing.T) {
 	rules := testRules(t)
 	tests := []Start{
-		{poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}, 2},
-		{poker.HandBoundary{Hand: 7, Button: 0, Clock: 240, Stacks: [3]int{1000, 0, 500}}, 2},
+		{Boundary: poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}, Traverser: 2},
+		{Boundary: poker.HandBoundary{Hand: 7, Button: 0, Clock: 240, Stacks: [3]int{1000, 0, 500}}, Traverser: 2},
 	}
 	for _, start := range tests {
 		var verifiedExploration bool
@@ -97,11 +98,80 @@ func TestEpisodeProducesOnlyVisitedTransitionsAndLegalWeights(t *testing.T) {
 	}
 }
 
+func TestImportanceCapChangesLabelsWithoutChangingTrajectoryOrBackup(t *testing.T) {
+	rules := testRules(t)
+	start := Start{Boundary: poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}, Traverser: 2}
+	policy := func(_ context.Context, obs *wire.Observation) (Distribution, error) {
+		p := Distribution{0, 1}
+		for a := range p {
+			if a != 1 && obs.Legal&(1<<a) != 0 {
+				p[a], p[1] = .1, .9
+				break
+			}
+		}
+		return p, nil
+	}
+	q := Values{.2, -.3, .7, .4, -.1, .15}
+	baseline := func(context.Context, poker.BaselineView) (Values, error) { return q, nil }
+	sensitiveParent := false
+	for seed := uint64(0); seed < 128; seed++ {
+		raw, err := SampleEpisode(t.Context(), rules, start, seed, 29, 128, .1, policy, baseline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		capped, err := sampleEpisode(t.Context(), rules, start, seed, 29, 128, .1, policy, baseline, nil, nil, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw.Payoff != capped.Payoff || !reflect.DeepEqual(raw.Strategy, capped.Strategy) ||
+			!reflect.DeepEqual(raw.Critic, capped.Critic) || len(raw.Advantage) != len(capped.Advantage) {
+			t.Fatal("capping a label changed the deal, an action or a TD transition")
+		}
+		child, j, cappedDescendant := raw.Payoff[start.Traverser], len(raw.Advantage)-1, false
+		for i := len(raw.Critic) - 1; i >= 0; i-- {
+			row := raw.Critic[i]
+			mask := uint8(row.Current.View.Legal)
+			sigma, _ := policy(t.Context(), row.Current.View)
+			xi := sigma
+			if row.Current.RelativeActor == 0 {
+				xi = behavior(sigma, mask, .1)
+				if !proto.Equal(raw.Advantage[j].Observation, capped.Advantage[j].Observation) {
+					t.Fatal("capping a label changed its observation")
+				}
+				a := row.Action
+				delta := (min(5, 1/xi[a]) - 1/xi[a]) * (child - q[a])
+				for k, want := range raw.Advantage[j].Target {
+					if mask&(1<<k) != 0 {
+						coefficient := -sigma[a]
+						if k == a {
+							coefficient++
+						}
+						want += coefficient * delta
+					}
+					if got := capped.Advantage[j].Target[k]; !closeTo(got, want) {
+						t.Fatalf("seed %d node %d action %d: cap got %.12g want %.12g", seed, i, k, got, want)
+					}
+				}
+				sensitiveParent = sensitiveParent || cappedDescendant
+				cappedDescendant = cappedDescendant || (delta != 0 && sigma[a] > 0)
+				j--
+			}
+			_, child, err = CorrectedValues(q, sigma, xi, mask, row.Action, child)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !sensitiveParent {
+		t.Fatal("fixture did not exercise a traverser label above a changed, nonzero-probability correction")
+	}
+}
+
 func TestEpisodeDoesNotReturnPartialRows(t *testing.T) {
 	r := testRules(t)
 	b := poker.HandBoundary{Hand: 1, Button: 0, Stacks: [3]int{500, 500, 500}}
 	// With the non-traverser opening with a call, the hand must not settle.
-	start := Start{b, 2}
+	start := Start{Boundary: b, Traverser: 2}
 	out, err := SampleEpisode(t.Context(), r, start, 912, 1, 1, .6, alwaysCall, nil)
 	if !errors.Is(err, ErrHandLimit) || out.Advantage != nil || out.Strategy != nil || out.Critic != nil {
 		t.Fatalf("decision guard kept a partial episode: %+v, %v", out, err)
@@ -120,7 +190,7 @@ func TestEpisodeDoesNotReturnPartialRows(t *testing.T) {
 
 func TestForcedHandRemainsACompletedEpisode(t *testing.T) {
 	r := testRules(t)
-	start := Start{poker.HandBoundary{Hand: 32, Button: 1, Clock: 4800, Stacks: [3]int{0, 5, 1495}}, 1}
+	start := Start{Boundary: poker.HandBoundary{Hand: 32, Button: 1, Clock: 4800, Stacks: [3]int{0, 5, 1495}}, Traverser: 1}
 	policy := func(context.Context, *wire.Observation) (Distribution, error) {
 		t.Fatal("forced hand must not invent a decision")
 		return Distribution{}, nil

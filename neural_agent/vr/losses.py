@@ -14,7 +14,10 @@ def cumulative_target(previous, advantages, legal, iteration, alpha):
 
 
 def predictive_policy(previous, immediate, legal, iteration, alpha):
-    scores = predictive_scores(previous, immediate, legal, iteration, alpha)
+    return match_signed_scores(predictive_scores(previous, immediate, legal, iteration, alpha), legal)
+
+
+def match_signed_scores(scores: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
     best = scores.masked_fill(~legal, -torch.inf).amax(-1, keepdim=True)
     positive = scores.clamp_min(0) / torch.where(best > 0, best, 1.0)
     total = positive.sum(-1, keepdim=True)

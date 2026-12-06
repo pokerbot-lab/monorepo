@@ -18,6 +18,8 @@ type query struct {
 	data     []byte
 	role     string
 	relative int32 // -1 is an actor-only predictive observation.
+	agent    int32
+	lineup   int32
 	response chan inferenceResult
 }
 
@@ -41,6 +43,26 @@ func streamInference(ctx context.Context, w *Worker, batch, queue int, alpha flo
 }
 
 func predictions(ctx context.Context, w *Worker, batch, queue int, alpha float64) func(context.Context, string, *wire.Observation, int32) (vr.Values, error) {
+	infer := routedPredictions(ctx, w, batch, queue, alpha)
+	return func(ctx context.Context, role string, obs *wire.Observation, actor int32) (vr.Values, error) {
+		return infer(ctx, role, obs, actor, 0, 0)
+	}
+}
+
+func leagueInference(ctx context.Context, w *Worker, batch, queue int, alpha float64) (vr.SeatPolicy, vr.LeagueBaseline) {
+	infer := routedPredictions(ctx, w, batch, queue, alpha)
+	return func(ctx context.Context, agent uint8, obs *wire.Observation) (vr.Distribution, error) {
+			v, err := infer(ctx, "predictive", obs, -1, int32(agent), 0)
+			if err != nil {
+				return vr.Distribution{}, err
+			}
+			return vr.RegretMatching(v, uint8(obs.Legal))
+		}, func(ctx context.Context, lineup int32, o poker.BaselineView) (vr.Values, error) {
+			return infer(ctx, "Q", o.View, o.RelativeActor, 0, lineup)
+		}
+}
+
+func routedPredictions(ctx context.Context, w *Worker, batch, queue int, alpha float64) func(context.Context, string, *wire.Observation, int32, int32, int32) (vr.Values, error) {
 	input := make(chan query, queue)
 	go func() {
 		for {
@@ -68,20 +90,25 @@ func predictions(ctx context.Context, w *Worker, batch, queue int, alpha float64
 				}
 			}
 			timer.Stop()
-			groups := make(map[string][]query, 2)
-			var order []string
-			for _, q := range qs {
-				if len(groups[q.role]) == 0 {
-					order = append(order, q.role)
-				}
-				groups[q.role] = append(groups[q.role], q)
+			type key struct {
+				role  string
+				agent int32
 			}
-			for _, role := range order {
-				runBatch(ctx, w, role, alpha, groups[role])
+			groups := make(map[key][]query, 2)
+			var order []key
+			for _, q := range qs {
+				k := key{q.role, q.agent}
+				if len(groups[k]) == 0 {
+					order = append(order, k)
+				}
+				groups[k] = append(groups[k], q)
+			}
+			for _, k := range order {
+				runBatch(ctx, w, k.role, alpha, groups[k])
 			}
 		}
 	}()
-	return func(callCtx context.Context, role string, obs *wire.Observation, actor int32) (vr.Values, error) {
+	return func(callCtx context.Context, role string, obs *wire.Observation, actor, agent, lineup int32) (vr.Values, error) {
 		if obs == nil {
 			return vr.Values{}, fmt.Errorf("nil VR inference input")
 		}
@@ -89,7 +116,7 @@ func predictions(ctx context.Context, w *Worker, batch, queue int, alpha float64
 		if err != nil {
 			return vr.Values{}, err
 		}
-		q := query{data, role, actor, make(chan inferenceResult, 1)}
+		q := query{data, role, actor, agent, lineup, make(chan inferenceResult, 1)}
 		select {
 		case input <- q:
 		case <-ctx.Done():
@@ -112,11 +139,14 @@ func runBatch(ctx context.Context, w *Worker, role string, alpha float64, qs []q
 	if len(qs) == 0 {
 		return
 	}
-	infer := &vrwire.Infer{Role: role, Alpha: alpha}
+	infer := &vrwire.Infer{Role: role, Alpha: alpha, Agent: qs[0].agent}
 	for _, q := range qs {
 		infer.Observations = append(infer.Observations, q.data)
 		if q.relative >= 0 {
 			infer.RelativeActors = append(infer.RelativeActors, q.relative)
+		}
+		if q.lineup != 0 {
+			infer.Lineups = append(infer.Lineups, q.lineup)
 		}
 	}
 	evt, err := w.call(ctx, &vrwire.Request{Job: &vrwire.Request_Infer{Infer: infer}}, nil, nil)

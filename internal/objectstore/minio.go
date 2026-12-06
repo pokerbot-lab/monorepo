@@ -239,6 +239,33 @@ func (s *Store) CopyVerified(ctx context.Context, source *Store, a ledger.Artifa
 	return s.Verify(ctx, a)
 }
 
+// CopyVerifiedAs preserves a warm-start dependency under its own immutable
+// name. A retry is only accepted if the previously copied bytes still verify.
+func (s *Store) CopyVerifiedAs(ctx context.Context, source *Store, a ledger.Artifact, name string) error {
+	if s.prefix == source.prefix || s.bucket != source.bucket || !segment.MatchString(a.Name) ||
+		!segment.MatchString(name) || a.Bytes <= 0 {
+		return fmt.Errorf("invalid named artifact copy")
+	}
+	dest := a
+	dest.Name = name
+	if _, err := s.client.StatObject(ctx, s.bucket, s.key(name), minio.StatObjectOptions{}); err == nil {
+		return s.Verify(ctx, dest)
+	} else if resp := minio.ToErrorResponse(err); resp.Code != "NoSuchKey" && resp.Code != "NotFound" {
+		return err
+	}
+	if err := source.Verify(ctx, a); err != nil {
+		return err
+	}
+	_, err := s.client.CopyObject(ctx,
+		minio.CopyDestOptions{Bucket: s.bucket, Object: s.key(name), ReplaceMetadata: true,
+			UserMetadata: map[string]string{"sha256": a.Digest}},
+		minio.CopySrcOptions{Bucket: source.bucket, Object: source.key(a.Name)})
+	if err != nil {
+		return err
+	}
+	return s.Verify(ctx, dest)
+}
+
 type Stage struct {
 	upload, index string
 	PutURL        string

@@ -1,0 +1,61 @@
+{
+  "uid": "pokerlab-vr-league",
+  "title": "PokerLab · VR League",
+  "schemaVersion": 41,
+  "version": 3,
+  "time": {"from": "now-6h", "to": "now"},
+  "refresh": "10s",
+  "templating": {"list": [
+    {"name":"league_run","label":"League run","type":"query","datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},
+     "query":{"query":"label_values(pokerlab_vr_league_parent_iteration, run)","refId":"League runs"},"refresh":2,
+     "includeAll":true,"allValue":".*","current":{"text":"All","value":"$__all"}},
+    {"name":"loss_window","label":"Loss smoothing","type":"custom","query":"30s,1m,2m,5m","current":{"text":"2m","value":"2m"}},
+    {"name":"network","label":"Network","type":"custom","query":"A1-R,A1-r,A2-R,A2-r,A3-R,A3-r,Q",
+     "multi":true,"includeAll":true,"current":{"text":"All","value":"$__all"}}
+  ]},
+  "panels": [
+    {"id":8,"type":"stat","title":"Latest fit loss · per network","gridPos":{"x":0,"y":0,"w":24,"h":5},
+     "description":"Last reported loss in the selected time range. During collection and replay, these values come from the most recent fits. See the Loss charts below for the time series.",
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"last_over_time(pokerlab_vr_fit_loss{run=~\"${league_run:regex}\",head=~\"${network:regex}\"}[$__range]) and on(run) last_over_time(pokerlab_vr_league_parent_iteration[$__range])",
+       "legendFormat":"{{head}}","instant":true,"range":false}],
+     "fieldConfig":{"defaults":{"decimals":5}},
+     "options":{"graphMode":"none","colorMode":"none","orientation":"horizontal","textMode":"value_and_name",
+      "wideLayout":false,"reduceOptions":{"calcs":["lastNotNull"],"fields":"","values":false}}},
+    {"id":1,"type":"timeseries","title":"Committed generations and warm-start boundary","gridPos":{"x":0,"y":5,"w":12,"h":7},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_iterations_committed{run=~\"${league_run:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"Committed"},
+      {"refId":"B","expr":"pokerlab_vr_iteration{run=~\"${league_run:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"In flight"},
+      {"refId":"C","expr":"pokerlab_vr_league_parent_iteration{run=~\"${league_run:regex}\"}","legendFormat":"v14 source iteration"}]},
+    {"id":2,"type":"timeseries","title":"Fresh Advantage rows by learner","gridPos":{"x":12,"y":5,"w":12,"h":7},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_league_advantage_rows{run=~\"${league_run:regex}\"}","legendFormat":"{{agent}}"},
+      {"refId":"B","expr":"pokerlab_vr_league_archive_attempts{run=~\"${league_run:regex}\"}","legendFormat":"Attempts with archived opponent"}]},
+    {"id":3,"type":"timeseries","title":"Steps / epochs","gridPos":{"x":0,"y":12,"w":12,"h":8},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_fit_steps{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}} steps"},
+      {"refId":"B","expr":"pokerlab_vr_fit_steps_target{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}} target steps"},
+      {"refId":"C","expr":"pokerlab_vr_fit_epoch{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}} pass"}]},
+    {"id":4,"type":"timeseries","title":"Replay rows · shared Q and Π reservoir","gridPos":{"x":12,"y":12,"w":12,"h":8},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_replay_rows{run=~\"${league_run:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}} live rows"},
+      {"refId":"B","expr":"pokerlab_vr_replay_capacity{run=~\"${league_run:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}} capacity"}]},
+    {"id":5,"type":"timeseries","title":"Gradient norm before clipping","gridPos":{"x":0,"y":20,"w":12,"h":8},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_fit_grad_norm{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and (pokerlab_vr_fit_active == 1) and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}}"}]},
+    {"id":6,"type":"timeseries","title":"Clipped optimizer steps / total","gridPos":{"x":12,"y":20,"w":12,"h":8},
+     "fieldConfig":{"defaults":{"unit":"percentunit","min":0,"max":1}},
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_fit_clipped_fraction{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and on(run) pokerlab_vr_league_parent_iteration","legendFormat":"{{head}}"}]},
+    {"id":7,"type":"timeseries","title":"Loss · $network","gridPos":{"x":0,"y":28,"w":12,"h":8},"repeat":"network","repeatDirection":"h","maxPerRow":2,
+     "description":"Points and moving average during fitting only. Gaps are periods without an active fit for this network.",
+     "datasource":{"type":"prometheus","uid":"pokerlab-vr-prom"},"targets":[
+      {"refId":"A","expr":"pokerlab_vr_fit_loss{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and (pokerlab_vr_fit_active == 1) and on(run) pokerlab_vr_league_parent_iteration",
+       "legendFormat":"Raw loss","range":true,"instant":false},
+      {"refId":"B","expr":"avg_over_time((pokerlab_vr_fit_loss{run=~\"${league_run:regex}\",head=~\"${network:regex}\"} and (pokerlab_vr_fit_active == 1) and on(run) pokerlab_vr_league_parent_iteration)[${loss_window}:5s]) and (pokerlab_vr_fit_active == 1)",
+       "legendFormat":"Moving average","range":true,"instant":false}],
+     "fieldConfig":{"defaults":{"custom":{"lineWidth":2,"spanNulls":false,"showPoints":"always","pointSize":4}},
+                    "overrides":[{"matcher":{"id":"byName","options":"Moving average"},"properties":[
+                     {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}},{"id":"custom.showPoints","value":"never"}]}]}}
+  ]
+}

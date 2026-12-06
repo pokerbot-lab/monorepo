@@ -16,6 +16,8 @@ var ErrHandLimit = errors.New("VR hand exceeded its decision limit")
 type Policy func(context.Context, *wire.Observation) (Distribution, error)
 type Advantage func(context.Context, *wire.Observation) (Values, error)
 type Baseline func(context.Context, poker.BaselineView) (Values, error)
+type SeatPolicy func(context.Context, uint8, *wire.Observation) (Distribution, error)
+type LeagueBaseline func(context.Context, int32, poker.BaselineView) (Values, error)
 
 func PredictivePolicy(cumulative, instant Advantage, iteration int, alpha float64) Policy {
 	return func(ctx context.Context, obs *wire.Observation) (Distribution, error) {
@@ -42,6 +44,32 @@ func PredictivePolicy(cumulative, instant Advantage, iteration int, alpha float6
 type Start struct {
 	Boundary  poker.HandBoundary
 	Traverser int
+	Roster    Roster `json:",omitzero"`
+}
+
+// Zero identifies an eliminated seat. 1..3 are the learners and 4..5 are
+// immutable opponents. The wire code uses three bits per relative seat.
+type Roster [poker.Seats]uint8
+
+func (r Roster) Pack(beneficiary int) (out int32) {
+	for i := range poker.Seats {
+		out |= int32(r[(beneficiary+i)%poker.Seats]) << (3 * i)
+	}
+	return
+}
+
+func (s Start) validRoster() bool {
+	if s.Traverser < 0 || s.Traverser >= poker.Seats || s.Roster[s.Traverser] == 0 || s.Roster[s.Traverser] > 3 {
+		return false
+	}
+	var mask uint8
+	for seat, id := range s.Roster {
+		if id > 5 || (id == 0) != (s.Boundary.Stacks[seat] == 0) || id > 0 && mask&(1<<id) != 0 {
+			return false
+		}
+		mask |= 1 << id
+	}
+	return mask&(1<<4) == 0 || mask&(1<<5) == 0
 }
 
 type AdvantageSample struct {
@@ -85,7 +113,15 @@ type step struct {
 func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
 	epsilon float64, policy Policy, baseline Baseline,
 ) (Episode, error) {
-	if iteration < 1 || maxDecisions < 1 || !finite(epsilon) || epsilon <= 0 || epsilon > 1 || policy == nil {
+	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0)
+}
+
+func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
+	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64,
+) (Episode, error) {
+	if iteration < 1 || maxDecisions < 1 || !finite(epsilon) || epsilon <= 0 || epsilon > 1 ||
+		!finite(importanceCap) || (importanceCap != 0 && importanceCap < 1) ||
+		(policy == nil && (league == nil || critic == nil)) {
 		return Episode{}, fmt.Errorf("invalid VR episode settings")
 	}
 	if err := ctx.Err(); err != nil {
@@ -106,7 +142,11 @@ func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 		}
 		grid, legal := state.Grid()
 		s := step{actor: state.Actor, observation: state.Observation()}
-		s.sigma, err = policy(ctx, s.observation)
+		if league != nil {
+			s.sigma, err = league(ctx, start.Roster[state.Actor], s.observation)
+		} else {
+			s.sigma, err = policy(ctx, s.observation)
+		}
 		if err != nil {
 			return Episode{}, err
 		}
@@ -121,8 +161,12 @@ func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 		if s.critic, ok = state.BaselineObservation(start.Traverser); !ok {
 			return Episode{}, fmt.Errorf("traverser has no baseline view")
 		}
-		if baseline != nil {
-			s.q, err = baseline(ctx, s.critic)
+		if baseline != nil || critic != nil {
+			if critic != nil {
+				s.q, err = critic(ctx, start.Roster.Pack(start.Traverser), s.critic)
+			} else {
+				s.q, err = baseline(ctx, s.critic)
+			}
 			if err != nil {
 				return Episode{}, err
 			}
@@ -154,9 +198,18 @@ func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 			return Episode{}, err
 		}
 		if s.actor == start.Traverser {
+			// Cap the sampled correction only in the supervised label shared
+			// by R/r. The original state value still backs up to the parent.
+			labelMean := mean
+			if importanceCap > 0 && s.xi[s.action] < 1/importanceCap {
+				q, labelMean, err = correctedValues(s.q, s.sigma, s.xi, mask, s.action, child, importanceCap)
+				if err != nil {
+					return Episode{}, err
+				}
+			}
 			for a := range q {
 				if mask&(1<<a) != 0 {
-					q[a] -= mean
+					q[a] -= labelMean
 				}
 			}
 			if err := checkValues(q, mask); err != nil {

@@ -16,6 +16,7 @@ import (
 )
 
 const ShardProtocol = "pokerlab-vr-hand-rows-v1"
+const LeagueShardProtocol = "pokerlab-vr-league-hand-rows-v1"
 
 // Each episode starts with a marker (Step=-1), including hands that settle
 // without a decision. A decision row joins the supervised actor target to a
@@ -44,18 +45,26 @@ type HandRow struct {
 	NextRel     int32     `parquet:"next_relative_actor"`
 }
 
+type leagueHandRow struct {
+	HandRow
+	Lineup int32 `parquet:"lineup"`
+}
+
 type ShardReceipt struct {
-	Protocol  string `json:"protocol"`
-	SHA256    string `json:"sha256"`
-	Bytes     int64  `json:"bytes"`
-	First     int    `json:"first"`
-	Episodes  int    `json:"episodes"`
-	Forced    int    `json:"forced"`
-	Aborted   int    `json:"aborted"`
-	Backfill  int    `json:"backfill"`
-	Advantage int    `json:"advantage"`
-	Strategy  int    `json:"strategy"`
-	Decisions int    `json:"decisions"`
+	Protocol         string `json:"protocol"`
+	SHA256           string `json:"sha256"`
+	Bytes            int64  `json:"bytes"`
+	First            int    `json:"first"`
+	Episodes         int    `json:"episodes"`
+	Forced           int    `json:"forced"`
+	Aborted          int    `json:"aborted"`
+	Backfill         int    `json:"backfill"`
+	Advantage        int    `json:"advantage"`
+	Strategy         int    `json:"strategy"`
+	Decisions        int    `json:"decisions"`
+	LearnerAdvantage [3]int `json:"learner_advantage,omitzero"`
+	LearnerAttempts  [3]int `json:"learner_attempts,omitzero"`
+	ArchiveAttempts  int    `json:"archive_attempts,omitempty"`
 }
 
 type byteCount int64
@@ -72,17 +81,36 @@ func (c Collection) WriteShard(ctx context.Context, dst io.Writer, rules poker.R
 ) (ShardReceipt, error) {
 	h := sha256.New()
 	var size byteCount
-	writer := parquet.NewGenericWriter[HandRow](io.MultiWriter(dst, h, &size),
-		parquet.Compression(&zstd.Codec{}), parquet.MaxRowsPerRowGroup(512))
-	writer.SetKeyValueMetadata("pokerlab_schema", ShardProtocol)
+	sink := io.MultiWriter(dst, h, &size)
+	options := []parquet.WriterOption{parquet.Compression(&zstd.Codec{}), parquet.MaxRowsPerRowGroup(512)}
 	out := ShardReceipt{Protocol: ShardProtocol, First: first}
+	var write func([]HandRow, int32) (int, error)
+	var closeWriter func() error
+	if c.League != nil {
+		out.Protocol = LeagueShardProtocol
+		writer := parquet.NewGenericWriter[leagueHandRow](sink, options...)
+		writer.SetKeyValueMetadata("pokerlab_schema", out.Protocol)
+		write = func(rows []HandRow, lineup int32) (int, error) {
+			records := make([]leagueHandRow, len(rows))
+			for i, row := range rows {
+				records[i] = leagueHandRow{row, lineup}
+			}
+			return writer.Write(records)
+		}
+		closeWriter = writer.Close
+	} else {
+		writer := parquet.NewGenericWriter[HandRow](sink, options...)
+		writer.SetKeyValueMetadata("pokerlab_schema", out.Protocol)
+		write = func(rows []HandRow, _ int32) (int, error) { return writer.Write(rows) }
+		closeWriter = writer.Close
+	}
 	err := c.Episodes(ctx, rules, starts, first, epsilon, policy, baseline, func(index int, episode Episode) error {
 		src := starts[index-first]
 		records, err := handRows(c.Iteration, index, src, episode)
 		if err != nil {
 			return err
 		}
-		n, err := writer.Write(records)
+		n, err := write(records, src.Roster.Pack(src.Traverser))
 		if err != nil {
 			return err
 		}
@@ -99,11 +127,22 @@ func (c Collection) WriteShard(ctx context.Context, dst io.Writer, rules poker.R
 			out.Backfill++
 		}
 		out.Advantage += len(episode.Advantage)
+		if c.League != nil {
+			i := src.Roster[src.Traverser] - 1
+			out.LearnerAdvantage[i] += len(episode.Advantage)
+			out.LearnerAttempts[i]++
+			for _, id := range src.Roster {
+				if id > 3 {
+					out.ArchiveAttempts++
+					break
+				}
+			}
+		}
 		out.Strategy += len(episode.Strategy)
 		out.Decisions += len(episode.Critic)
 		return nil
 	})
-	closeErr := writer.Close()
+	closeErr := closeWriter()
 	if err != nil {
 		return ShardReceipt{}, err
 	}
