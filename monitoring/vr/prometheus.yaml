@@ -4,3 +4,6 @@ scrape_configs:
   - job_name: pokerlab-vr
     static_configs:
       - targets: ["127.0.0.1:8806"]
+  - job_name: pokerlab-pi
+    static_configs:
+      - targets: ["127.0.0.1:8810"]

@@ -6,6 +6,9 @@ import argparse
 import hashlib
 import json
 import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -35,6 +38,45 @@ def time_weights(ages, m):
 def history_lengths(data, ids):
     return np.fromiter((len(Observation.FromString(data.observations[i]).history)//6
                         for i in ids),dtype=np.int32,count=len(ids))
+
+
+class Metrics:
+    """Small local Prometheus endpoint; no dependency and no training-state exposure."""
+
+    def __init__(self, run, port):
+        self.run, self.values, self.lock = run, {}, threading.Lock()
+        self.server = None
+        if port:
+            outer = self
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path != "/metrics":
+                        self.send_error(404)
+                        return
+                    body = outer.render().encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; version=0.0.4")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                def log_message(self, fmt, *args):
+                    return
+            self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            self.server.daemon_threads = True
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def set(self, **values):
+        with self.lock:
+            self.values.update(values)
+
+    def render(self):
+        with self.lock:
+            rows = sorted(self.values.items())
+        return "".join(f'pokerlab_pi_{k}{{run="{self.run}"}} {v}\n' for k, v in rows)
+
+    def close(self):
+        if self.server is not None:
+            self.server.shutdown()
 
 
 def observation_group(observation):
@@ -101,7 +143,7 @@ def validate(model, data, ids, m, device):
 
 
 def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *, loss="mse",
-          one_pass=False, microbatch=0):
+          one_pass=False, microbatch=0, epochs=1, metrics_port=0):
     if microbatch == 0:
         microbatch = min(128,batch)
     payload = manifest.read_bytes()
@@ -110,6 +152,7 @@ def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *
     if (not pooled and teacher not in (1, 2, 3) or min(batch, m["feature_epoch"]) < 1
             or pooled and loss not in ("mse", "ce") or not pooled and one_pass
             or (not one_pass and steps < 1) or not 0 < microbatch <= batch
+            or (one_pass and epochs < 1) or (not one_pass and epochs != 1)
             or m["offset"] < 1 or m["gamma"] != 2 or not m["parts"]):
         raise ValueError("invalid post-migration Π fit")
     signed = dict(format="vr-manual-pi-v2", corpus=hashlib.sha256(payload).hexdigest(),
@@ -143,12 +186,16 @@ def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *
     counts = {str(t): int((data.teacher[ids] == t).sum()) for t in teachers}
     if not all(counts.values()) or val_n and not all((data.teacher[held] == t).any() for t in teachers):
         raise ValueError("missing learner in Pi train/validation split")
-    order = None
     if one_pass:
-        order = np.random.default_rng(seed ^ 0x7F4A7C15).permutation(len(ids))
-        steps = len(ids)//batch
-        if steps < 1:
+        steps_per_epoch = len(ids)//batch
+        if steps_per_epoch < 1:
             raise ValueError("corpus is smaller than one batch")
+    else:
+        steps_per_epoch = steps
+    total_steps = steps_per_epoch*epochs
+    metrics = Metrics(m.get("run",""), metrics_port)
+    metrics.set(epochs=epochs,steps_per_epoch=steps_per_epoch,train_slots=len(ids),
+                validation_rows=len(held),progress=0.)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     arch = Head(**m["head"])
@@ -158,19 +205,31 @@ def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *
     start = 0
     if resume:
         state = torch.load(output, map_location=device, weights_only=True)
-        if (state["spec"] != signed or state["head"] != arch.descriptor() or state["step"] > steps
-                or state.get("train_slots") != len(ids) or state.get("validation_rows") != len(held)):
+        if (state["spec"] != signed or state["head"] != arch.descriptor()
+                or state.get("train_slots") != len(ids) or state.get("validation_rows") != len(held)
+                or (one_pass and (state.get("steps_per_epoch") != steps_per_epoch
+                                  or state.get("epoch",1) > epochs))
+                or state["step"] > total_steps):
             raise ValueError("incompatible Π checkpoint")
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
         start, rng.bit_generator.state = state["step"], state["rng"]
-    for step in range(start+1, steps+1):
-        selected = (ids[order[(step-1)*batch:step*batch]] if one_pass
+    order, order_epoch = None, None
+    loss_total = mse_total = 0.
+    last = time.monotonic()
+    for step in range(start+1, total_steps+1):
+        epoch = (step-1)//steps_per_epoch+1
+        step_in_epoch = (step-1)%steps_per_epoch+1
+        if one_pass and order_epoch != epoch:
+            order = np.random.default_rng(seed ^ (0x7F4A7C15+epoch)).permutation(len(ids))
+            order_epoch = epoch
+        selected = (ids[order[(step_in_epoch-1)*batch:step_in_epoch*batch]] if one_pass
                     else rng.choice(ids, batch, replace=not pooled))
         # Padding to the longest history in a mixed batch dominates CPU time.
         # Sort only within this logical batch; its gradient sum is unchanged.
         selected = selected[np.argsort(history_lengths(data, selected), kind="stable")]
         opt.zero_grad(set_to_none=True)
+        loss_total = mse_total = 0.
         for k in range(0, batch, microbatch):
             sel = selected[k:k+microbatch]
             x = collate([data.observations[i] for i in sel], device)
@@ -185,31 +244,53 @@ def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *
             weight = torch.from_numpy(time_weights(data.ages[sel], m)).to(device)
             if pooled and loss == "ce":
                 errors = cross_entropy_errors(logits.log_softmax(-1), target, x[-1], weight)
+                mse_total += float(paper_pi_errors(logits.softmax(-1), target, x[-1], weight).detach().sum())
             elif pooled:
                 errors = paper_pi_errors(logits.softmax(-1), target, x[-1], weight)
+                mse_total += float(errors.sum())
             else:
                 errors = -weight*(target*logits.log_softmax(-1).masked_fill(~x[-1], 0)).sum(1)
+            loss_total += float(errors.detach().sum())
             (errors.sum()/batch).backward()
         if not pooled:
+            loss_total = loss_total/batch
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+        grad_norm = torch.sqrt(sum((p.grad.detach()**2).sum() for p in model.parameters()
+                                   if p.grad is not None))
         opt.step()
-        if step % 16 == 0 or step == steps:
-            metrics = validate(model.eval(), data, held, m, device) if len(held) and step == steps else None
-            if metrics and pooled:
-                metrics["by_teacher"] = {str(t): validate(model, data, held[data.teacher[held] == t], m, device)
-                                         for t in teachers}
+        now = time.monotonic()
+        metrics.set(global_step=step, epoch=epoch, step_in_epoch=step_in_epoch,
+                    progress=step/total_steps, train_loss=loss_total/batch,
+                    train_loss_mse=mse_total/batch, grad_norm=float(grad_norm),
+                    seconds_per_step=now-last)
+        last = now
+        finished_epoch = one_pass and step_in_epoch == steps_per_epoch
+        if step % 16 == 0 or step == total_steps or finished_epoch:
+            validation = validate(model.eval(), data, held, m, device) if len(held) and (
+                step == total_steps or finished_epoch) else None
+            if validation and pooled:
+                validation["by_teacher"] = {str(t): validate(model, data, held[data.teacher[held] == t], m, device)
+                                             for t in teachers}
+                metrics.set(validation_cross_entropy=validation["cross_entropy"],
+                            validation_paper_loss=validation["paper_loss"],
+                            validation_uniform_ce=validation["uniform_ce"],
+                            validation_top1=validation["top1"],
+                            validation_teacher_entropy=validation["teacher_entropy"])
             model.train()
             with NamedTemporaryFile(dir=output.parent, delete=False) as f:
                 try:
                     torch.save(dict(spec=signed, head=arch.descriptor(), model=model.state_dict(),
-                                    optimizer=opt.state_dict(), step=step, rng=rng.bit_generator.state,
-                                    validation=metrics, train_slots=len(ids), validation_rows=len(held),
+                                    optimizer=opt.state_dict(), step=step, epoch=epoch,
+                                    step_in_epoch=step_in_epoch, steps_per_epoch=steps_per_epoch,
+                                    epochs=epochs, rng=rng.bit_generator.state,
+                                    validation=validation, train_slots=len(ids), validation_rows=len(held),
                                     validation_groups=groups, train_slots_by_teacher=counts), f)
                     f.flush()
                     os.fsync(f.fileno())
                     os.replace(f.name, output)
                 finally:
                     Path(f.name).unlink(missing_ok=True)
+    metrics.close()
 
 
 if __name__ == "__main__":
@@ -230,11 +311,15 @@ if __name__ == "__main__":
     p.add_argument("--batch", type=int, help="logical batch (default: 2048 pooled, 128 diagnostic)")
     p.add_argument("--seed", type=int, default=20261201)
     p.add_argument("--threads", type=int, default=2)
+    p.add_argument("--device", choices=["cpu","cuda"], default="cpu")
+    p.add_argument("--epochs", type=int, default=1, help="pooled no-replacement passes; can be increased on resume")
+    p.add_argument("--metrics-port", type=int, default=0, help="local Prometheus endpoint; 0 disables")
     p.add_argument("--resume", action="store_true")
     a = p.parse_args()
     if not a.one_pass and a.steps is None:
         p.error("--steps is required unless --one-pass is used")
     batch = (2048 if a.pool_learners else 128) if a.batch is None else a.batch
     train(a.manifest, a.output, a.teacher, a.steps or 0, batch, a.seed,
-          configure_device("cpu", a.threads), a.resume, loss=a.loss,
-          one_pass=a.one_pass, microbatch=a.microbatch)
+          configure_device(a.device, a.threads), a.resume, loss=a.loss,
+          one_pass=a.one_pass, microbatch=a.microbatch, epochs=a.epochs,
+          metrics_port=a.metrics_port)

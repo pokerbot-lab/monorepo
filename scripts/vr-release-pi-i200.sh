@@ -12,11 +12,15 @@ run=vr-spin3x4-league-v17-20261204
 work="$2/$run/i00200-pi"
 archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playground-vr}"
 bundle="$archive/$run/i00200-pi"
-microbatch="${PI_MICROBATCH:-1024}"
+microbatch="${PI_MICROBATCH:-512}"
+epochs="${PI_EPOCHS:-1}"
+device="${PI_DEVICE:-cuda}"
+metrics_port="${PI_METRICS_PORT:-8810}"
 mkdir -p "$work"
 exec 9>"$work/lock"
 flock -n 9 || { echo "I200 Pi job already running in $work" >&2; exit 1; }
 cpu=(env -i HOME="$HOME" PATH="$PATH" CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 "$py" -B)
+train=(env -i HOME="$HOME" PATH="$PATH" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 "$py" -B)
 corpus="$work/corpus"
 manifest="$corpus/manifest.json"
 checkpoint="$work/pi-checkpoint.pt"
@@ -39,13 +43,28 @@ seed=$("${cpu[@]}" -c '
 import json,sys
 m=json.load(open(sys.argv[1])); assert (m["format"],m["run"],m["iteration"])==("vr-pi-corpus-v1",sys.argv[2],200)
 print(m["seed"])' "$manifest" "$run")
-if [[ ! -d $bundle ]]; then
+current=0
+if [[ -f $checkpoint ]]; then
+    current=$("${cpu[@]}" -c '
+import sys,torch
+s=torch.load(sys.argv[1],map_location="cpu",weights_only=True)
+print(s["epoch"] if s.get("step_in_epoch")==s.get("steps_per_epoch") else s["epoch"]-1)' "$checkpoint")
+fi
+if (( current < epochs )); then
     resume=()
-    [[ ! -f $checkpoint ]] || resume=(--resume)
-    nice -n 10 "${cpu[@]}" -m neural_agent.vr.pi_fit "$manifest" "$checkpoint" \
-        --pool-learners --one-pass --loss ce --microbatch "$microbatch" \
+    (( current == 0 )) || resume=(--resume)
+    nice -n 10 "${train[@]}" -m neural_agent.vr.pi_fit "$manifest" "$checkpoint" \
+        --pool-learners --one-pass --loss ce --microbatch "$microbatch" --epochs "$epochs" \
+        --device "$device" --metrics-port "$metrics_port" \
         --seed "$seed" --batch 2048 --threads 2 "${resume[@]}"
 fi
-nice -n 10 "${cpu[@]}" -m neural_agent.vr.pi_release export "$manifest" "$checkpoint" "$bundle" \
+epoch=$("${cpu[@]}" -c '
+import sys,torch
+s=torch.load(sys.argv[1],map_location="cpu",weights_only=True);print(s["epoch"])' "$checkpoint")
+bundle_epoch="$archive/$run/i00200-pi-e$epoch"
+latest="$archive/$run/i00200-pi"
+nice -n 10 "${cpu[@]}" -m neural_agent.vr.pi_release export "$manifest" "$checkpoint" "$bundle_epoch" \
     --run "$run" --iteration 200
-echo "Released pooled Pi: $bundle"
+rm -rf "$latest"
+cp -a "$bundle_epoch" "$latest"
+echo "Released pooled Pi epoch $epoch: $bundle_epoch (latest: $latest)"

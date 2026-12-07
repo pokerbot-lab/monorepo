@@ -59,8 +59,8 @@ def publish(manifest, checkpoint, out, run, iteration):
             or spec["loss"]!="time-weighted-legal-cross-entropy" or spec["optimizer"]!="Adam"
             or spec["learning_rate"]!=1e-3 or spec["batch"]!=m["batch"]
             or spec["corpus"]!=sha(manifest) or spec["seed"]!=m["seed"]
-            or (not spec.get("one_pass") and state["step"]!=m["steps"])
-            or (spec.get("one_pass") and state["step"]>m["steps"])
+            or state.get("step")!=state.get("epoch",0)*state.get("steps_per_epoch",0)
+            or state.get("step_in_epoch")!=state.get("steps_per_epoch")
             or state["head"]!=m["head"]):
         raise ValueError("wrong run, cutoff, objective, corpus, architecture or incomplete checkpoint")
     val=state.get("validation")
@@ -72,7 +72,9 @@ def publish(manifest, checkpoint, out, run, iteration):
     meta=dict(bundle="pokerlab-vr-pi-v1",head="vr-pi",run=run,iteration=iteration,
               policy_iteration=iteration+m["offset"]+1,teachers=[1,2,3],
               feature_epoch=m["feature_epoch"],offset=m["offset"],gamma=m["gamma"],
-              steps=state["step"],seed=spec["seed"],batch=spec["batch"],microbatch=spec["microbatch"],
+              steps=state["step"],epoch=state["epoch"],epochs=state.get("epochs",state["epoch"]),
+              steps_per_epoch=state["steps_per_epoch"],
+              seed=spec["seed"],batch=spec["batch"],microbatch=spec["microbatch"],
               loss=spec["loss"],optimizer=spec["optimizer"],learning_rate=spec["learning_rate"],
               head_shape=m["head"],train_slots=state["train_slots"],
               validation_rows=state["validation_rows"],validation_groups=state["validation_groups"],
