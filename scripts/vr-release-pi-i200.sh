@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One offline policy. Invoke from a checkout on the coordinator host.
+# One offline pooled Pi. Invoke from a checkout on the coordinator host.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
@@ -10,6 +10,9 @@ if [[ ${1:-} == --wait ]]; then wait_for_commit=1; shift; fi
 py=$1
 run=vr-spin3x4-league-v17-20261204
 work="$2/$run/i00200-pi"
+archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playground-vr}"
+bundle="$archive/$run/i00200-pi"
+microbatch="${PI_MICROBATCH:-1024}"
 mkdir -p "$work"
 exec 9>"$work/lock"
 flock -n 9 || { echo "I200 Pi job already running in $work" >&2; exit 1; }
@@ -17,7 +20,6 @@ cpu=(env -i HOME="$HOME" PATH="$PATH" CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS
 corpus="$work/corpus"
 manifest="$corpus/manifest.json"
 checkpoint="$work/pi-checkpoint.pt"
-bundle="$work/release"
 if [[ ! -f $manifest ]]; then
     if ((wait_for_commit)); then
         while :; do
@@ -33,15 +35,17 @@ if [[ ! -f $manifest ]]; then
         exec "$work/vr-pi-snapshot" -run "$run" -iteration 200 -out "$corpus"
     )
 fi
-read -r steps seed < <("${cpu[@]}" -c '
+seed=$("${cpu[@]}" -c '
 import json,sys
 m=json.load(open(sys.argv[1])); assert (m["format"],m["run"],m["iteration"])==("vr-pi-corpus-v1",sys.argv[2],200)
-print(m["steps"],m["seed"])' "$manifest" "$run")
+print(m["seed"])' "$manifest" "$run")
 if [[ ! -d $bundle ]]; then
     resume=()
     [[ ! -f $checkpoint ]] || resume=(--resume)
     nice -n 10 "${cpu[@]}" -m neural_agent.vr.pi_fit "$manifest" "$checkpoint" \
-        --pool-learners --steps "$steps" --seed "$seed" --batch 2048 --threads 2 "${resume[@]}"
+        --pool-learners --one-pass --loss ce --microbatch "$microbatch" \
+        --seed "$seed" --batch 2048 --threads 2 "${resume[@]}"
 fi
-"${cpu[@]}" -m neural_agent.vr.pi_release export "$manifest" "$checkpoint" "$bundle" --run "$run" --iteration 200
+nice -n 10 "${cpu[@]}" -m neural_agent.vr.pi_release export "$manifest" "$checkpoint" "$bundle" \
+    --run "$run" --iteration 200
 echo "Released pooled Pi: $bundle"

@@ -53,7 +53,7 @@ func snapshot(ctx context.Context, run string, iteration int, out string, descri
 	}
 	m := map[string]any{"format": "vr-pi-corpus-v1", "run": run, "iteration": iteration, "plan_sha256": g.PlanSHA, "rules": json.RawMessage(row.Rules),
 		"feature_epoch": p.FeatureEpoch, "epoch_seen": g.PiSeen - p.LifetimeAtReset, "capacity": g.Config.Recipe.PiCapacity,
-		"offset": g.Config.League.Offset, "gamma": g.Config.Recipe.Gamma, "steps": h.Steps, "batch": g.Config.PiBatch, "seed": g.Config.Seed, "validation_slots": 4096,
+		"offset": g.Config.League.Offset, "gamma": g.Config.Recipe.Gamma, "steps": h.Steps, "batch": g.Config.PiBatch, "seed": g.Config.Seed, "validation_slots": 200000,
 		"head": map[string]any{"width": h.Width, "blocks": h.Blocks, "ffn": h.FFN, "min_parameters": h.MinParameters, "max_parameters": h.MaxParameters, "hand_features": true}, "parts": parts}
 	if describe {
 		fmt.Printf("%s I%d: epoch I%d, %d parts, %d bytes, %d steps for pooled Pi\n", run, iteration, p.FeatureEpoch, len(parts), size, h.Steps)
