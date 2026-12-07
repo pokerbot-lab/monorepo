@@ -26,6 +26,7 @@ type HeadWatch struct {
 	From, Workers, Quick, Deep, Every int
 	Seed                              uint64
 	Reference                         SnapshotID
+	References                        []SnapshotID
 	league                            bool
 }
 
@@ -52,6 +53,14 @@ func WatchHeads(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch)
 		w.Deep < 2 || w.Deep > 100000 || w.Every < 1 ||
 		(w.Reference.Run != "" && !strings.HasPrefix(w.Reference.Run, "bot:")) != (w.Reference.Iteration > 0) {
 		return fmt.Errorf("invalid head watch configuration")
+	}
+	for _, ref := range w.References {
+		if ref.Run == "" || !strings.HasPrefix(ref.Run, "bot:") && ref.Iteration <= 0 {
+			return fmt.Errorf("invalid head watch reference")
+		}
+		if _, ok := vr.BotKind(ref.Run); !ok && !strings.HasPrefix(ref.Run, "bot:") {
+			return fmt.Errorf("unknown head watch reference")
+		}
 	}
 	if err := os.MkdirAll(w.Directory, 0700); err != nil {
 		return err
@@ -166,12 +175,25 @@ func auditHeadTasks(ctx context.Context, b *Broker, dsn, bucket string, w HeadWa
 func auditLearnerTasks(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch, iteration, agent int) error {
 	opt := HeadAuditOptions{Run: w.Run, Iteration: iteration, Blocks: w.Quick, Workers: w.Workers, Seed: w.Seed, Agent: agent}
 	options := []HeadAuditOptions{opt}
+	if len(w.References) > 0 {
+		// One cheap rotating bot per iteration; deep runs cover every bot.
+		rotating := opt
+		rotating.Reference = w.References[iteration%len(w.References)]
+		options = append(options, rotating)
+	}
 	if iteration%w.Every == 0 {
-		opt.Tournament, opt.Blocks = true, w.Deep
-		options = append(options, opt)
+		deep := opt
+		deep.Tournament, deep.Blocks = true, w.Deep
+		options = append(options, deep)
+		for _, ref := range w.References {
+			withRef := deep
+			withRef.Reference = ref
+			options = append(options, withRef)
+		}
 		if w.Reference.Run != "" {
-			opt.Reference = w.Reference
-			options = append(options, opt)
+			withRef := deep
+			withRef.Reference = w.Reference
+			options = append(options, withRef)
 		}
 	}
 	for _, opt := range options {

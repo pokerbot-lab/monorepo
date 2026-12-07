@@ -169,6 +169,11 @@ func headArena(args []string, out io.Writer, watch bool) error {
 	addr := f.String("worker", "127.0.0.1:8803", "audit-only gRPC worker broker")
 	tls := workerFlags(f)
 	w := vrrun.HeadWatch{}
+	var references []vrrun.SnapshotID
+	f.Func("reference-bot", "scripted bot reference for watch-heads; repeat per bot (bot:nit-strict)", func(value string) error {
+		references = append(references, vrrun.SnapshotID{Run: value})
+		return nil
+	})
 	var admin *string
 	if watch {
 		f.IntVar(&w.From, "from", 0, "first iteration to measure (required)")
@@ -232,6 +237,7 @@ func headArena(args []string, out io.Writer, watch bool) error {
 		log.Printf("VR head arena admin at http://%s", ln.Addr())
 	}
 	w.Run, w.Workers, w.Seed, w.Reference = opt.Run, opt.Workers, opt.Seed, opt.Reference
+	w.References = references
 	err = vrrun.WatchHeads(ctx, b, dsn, bucket, w)
 	if ctx.Err() != nil {
 		return nil
