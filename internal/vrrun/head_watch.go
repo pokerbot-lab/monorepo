@@ -50,7 +50,7 @@ func WatchHeads(ctx context.Context, b *Broker, dsn, bucket string, w HeadWatch)
 	if !runIDPattern.MatchString(w.Run) || dsn == "" || w.Directory == "" || w.From < 1 ||
 		w.Workers < 1 || w.Workers > 1024 || w.Quick < 2 || w.Quick > 100000 ||
 		w.Deep < 2 || w.Deep > 100000 || w.Every < 1 ||
-		(w.Reference.Run != "") != (w.Reference.Iteration > 0) {
+		(w.Reference.Run != "" && !strings.HasPrefix(w.Reference.Run, "bot:")) != (w.Reference.Iteration > 0) {
 		return fmt.Errorf("invalid head watch configuration")
 	}
 	if err := os.MkdirAll(w.Directory, 0700); err != nil {
@@ -180,7 +180,11 @@ func auditLearnerTasks(ctx context.Context, b *Broker, dsn, bucket string, w Hea
 			mode = "tournament"
 		}
 		if opt.Reference.Run != "" {
-			ref = fmt.Sprintf("%s-i%05d", opt.Reference.Run, opt.Reference.Iteration)
+			if strings.HasPrefix(opt.Reference.Run, "bot:") {
+				ref = opt.Reference.Run
+			} else {
+				ref = fmt.Sprintf("%s-i%05d", opt.Reference.Run, opt.Reference.Iteration)
+			}
 		}
 		path := filepath.Join(w.Directory, fmt.Sprintf("%s-i%05d%s-%s-%s-s%d-b%d.json",
 			w.Run, iteration, agentSuffix(agent), mode, ref, opt.Seed, opt.Blocks))

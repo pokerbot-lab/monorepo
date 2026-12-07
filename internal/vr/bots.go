@@ -3,6 +3,7 @@ package vr
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
@@ -11,6 +12,24 @@ import (
 // Scripted opponents are public-information policies. They are deliberately
 // weak and diverse; the league uses them as a population, never as a target.
 const ScriptedBots = 5
+
+// BotKind maps the stable arena/plan name to the scripted policy.
+func BotKind(name string) (uint8, bool) {
+	switch strings.TrimPrefix(name, "bot:") {
+	case "nit-strict":
+		return 1, true
+	case "station-anypair":
+		return 2, true
+	case "maniac-push":
+		return 3, true
+	case "pf-standard":
+		return 4, true
+	case "gto-bluff":
+		return 5, true
+	default:
+		return 0, false
+	}
+}
 
 type BotPolicy func(context.Context, uint8, *wire.Observation) (Distribution, error)
 

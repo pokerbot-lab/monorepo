@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"pokerlab/internal/ledger"
@@ -173,7 +174,7 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 	var out HeadAuditReport
 	if b.protocol != vr.Protocol+"-audit" || !runIDPattern.MatchString(opt.Run) || opt.Iteration < 0 ||
 		opt.Blocks < 2 || opt.Blocks > 100000 || opt.Workers < 1 || opt.Workers > 1024 ||
-		(opt.Reference.Run != "") != (opt.Reference.Iteration > 0) {
+		(opt.Reference.Run != "" && !strings.HasPrefix(opt.Reference.Run, "bot:")) != (opt.Reference.Iteration > 0) {
 		return out, fmt.Errorf("invalid VR head arena configuration")
 	}
 	pair, err := readSealedLearner(ctx, dsn, bucket, opt.Run, opt.Iteration, opt.Agent)
@@ -182,7 +183,15 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 	}
 	g, job := &pair.g, &pair.job
 	ref := opt.Reference
-	if ref.Run == "" {
+	botKind := uint8(0)
+	if strings.HasPrefix(ref.Run, "bot:") {
+		var ok bool
+		botKind, ok = vr.BotKind(ref.Run)
+		if !ok {
+			return out, fmt.Errorf("unknown scripted opponent %q", ref.Run)
+		}
+		ref.Iteration, ref.SHA256 = 0, ""
+	} else if ref.Run == "" {
 		ref.Run = "fixed-grid-v1"
 	} else {
 		ref, job.Reference, err = referenceArchive(ctx, dsn, bucket, ref)
@@ -210,7 +219,11 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 		}
 	}
 	opponent := fixedGrid
-	if job.Reference != nil {
+	if botKind != 0 {
+		opponent = func(ctx context.Context, obs *wire.Observation) (vr.Distribution, error) {
+			return vr.ScriptedBot(ctx, botKind, obs)
+		}
+	} else if job.Reference != nil {
 		opponent = func(ctx context.Context, obs *wire.Observation) (vr.Distribution, error) {
 			scores, err := predict(ctx, "reference", obs, -1)
 			return vr.Distribution(scores), err

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -190,7 +191,7 @@ func headArena(args []string, out io.Writer, watch bool) error {
 		return err
 	}
 	if f.NArg() != 0 || opt.Run == "" || watch && (w.From < 1 || w.Directory == "") ||
-		(opt.Reference.Run != "") != (opt.Reference.Iteration > 0) {
+		(opt.Reference.Run != "" && !strings.HasPrefix(opt.Reference.Run, "bot:")) != (opt.Reference.Iteration > 0) {
 		return fmt.Errorf("invalid %s arguments", name)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
