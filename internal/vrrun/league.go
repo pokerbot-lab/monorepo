@@ -21,7 +21,8 @@ const (
 	leagueInstantVersion    = 18
 	leagueCumulativeVersion = 19
 	leagueFeatureVersion    = 20
-	leagueOpenShoveVersion  = 21
+	leagueWidthVersion      = 21
+	leagueExploreVersion    = 22
 	leagueCumulativeLR      = 7.5e-5
 	leagueCriticParameters  = 729857
 	leagueImportanceCap     = 5.0
@@ -50,7 +51,7 @@ type LeaguePlan struct {
 var leagueBaseRoles = [...]string{"R", "r", "Q"}
 
 func leagueProfile(version int) bool {
-	return version >= leagueClippedVersion && version <= leagueOpenShoveVersion
+	return version >= leagueClippedVersion && version <= leagueExploreVersion
 }
 
 func clippedEpochs() AdvantageEpochs { return AdvantageEpochs{R: 8, Instant: 4} }
@@ -78,11 +79,25 @@ func (p Plan) withRetunedCumulative() Plan {
 }
 
 func proposedIterationPlan(rt Runtime, previous Plan, iteration int) ([]byte, error) {
-	if rt.LeagueOpenShoveFrom > 0 && iteration >= rt.LeagueOpenShoveFrom && previous.Version < leagueOpenShoveVersion {
-		if previous.Version != leagueFeatureVersion || iteration != rt.LeagueOpenShoveFrom {
-			return nil, fmt.Errorf("open-shove labels require an unfrozen revision-20 boundary at I%d", rt.LeagueOpenShoveFrom)
+	if rt.LeagueExploreRestoreFrom > 0 && iteration >= rt.LeagueExploreRestoreFrom && previous.Version < leagueExploreVersion {
+		if previous.Version != leagueWidthVersion || iteration != rt.LeagueExploreRestoreFrom {
+			return nil, fmt.Errorf("exploration restore requires an unfrozen revision-21 boundary at I%d", rt.LeagueExploreRestoreFrom)
 		}
-		return json.Marshal(previous.withOpenShove())
+		next := previous.withRestoredExploration()
+		if err := next.validate(previous); err != nil {
+			return nil, err
+		}
+		return json.Marshal(next)
+	}
+	if rt.LeagueResizeFrom > 0 && iteration >= rt.LeagueResizeFrom && previous.Version < leagueWidthVersion {
+		if previous.Version != leagueFeatureVersion || iteration != rt.LeagueResizeFrom {
+			return nil, fmt.Errorf("width expansion requires an unfrozen revision-20 boundary at I%d", rt.LeagueResizeFrom)
+		}
+		next := previous.withWidenedHeads()
+		if err := next.validate(previous); err != nil {
+			return nil, err
+		}
+		return json.Marshal(next)
 	}
 	if rt.LeagueFeatureFrom > 0 && iteration >= rt.LeagueFeatureFrom && previous.Version < leagueFeatureVersion {
 		if previous.Version != leagueCumulativeVersion || iteration != rt.LeagueFeatureFrom {
@@ -121,8 +136,22 @@ func leagueShape(b vr.HeadBudget, lineup bool) *vrwire.Head {
 
 const handFeatureCount = 34
 
-func (p Plan) withOpenShove() Plan {
-	p.Version = leagueOpenShoveVersion
+func (p Plan) withWidenedHeads() Plan {
+	p.Version = leagueWidthVersion
+	p.AdvantageEpochs.R, p.AdvantageEpochs.Instant = 4, 5
+	p.League.Exploration = [3]float64{.3, .3, .3}
+	p.Recipe.R = vr.HeadBudget{Steps: p.Recipe.R.Steps, Width: 256, Blocks: 3, FFN: 512,
+		MinParameters: 1891073, MaxParameters: 1891073}
+	p.Recipe.Instant = vr.HeadBudget{Steps: p.Recipe.Instant.Steps, Width: 192, Blocks: 2, FFN: 384,
+		MinParameters: 777217, MaxParameters: 777217}
+	p.Recipe.Q = vr.HeadBudget{Steps: p.Recipe.Q.Steps, Width: 256, Blocks: 3, FFN: 512,
+		MinParameters: 2080769, MaxParameters: 2080769}
+	return p
+}
+
+func (p Plan) withRestoredExploration() Plan {
+	p.Version = leagueExploreVersion
+	p.League.Exploration = clippedExploration()
 	return p
 }
 
@@ -289,17 +318,23 @@ func (l LeaguePlan) predecessor(p Plan, prev Generation, t, agent int, role stri
 	return ref
 }
 
+func leagueArchiveShape(role string) *vrwire.Head {
+	switch role {
+	case "R":
+		return &vrwire.Head{Width: 128, Blocks: 3, Ffn: 512, MinParameters: 679809, MaxParameters: 679809}
+	case "r":
+		return &vrwire.Head{Width: 96, Blocks: 2, Ffn: 384, MinParameters: 275137, MaxParameters: 275137}
+	default:
+		panic("unknown archive role")
+	}
+}
+
 func (l LeaguePlan) archiveRefs(p Plan) (refs []leagueModelRef) {
 	for j, ref := range l.Opponents {
 		for i, role := range leagueBaseRoles[:2] {
 			a := ref.Weights[i]
 			a.Name = opponentName(j+4, role)
-			h := leagueShape(budget(p.Recipe, role), false)
-			if p.Version >= leagueFeatureVersion {
-				h.MinParameters -= handFeatureCount * h.Width
-				h.MaxParameters -= handFeatureCount * h.Width
-			}
-			refs = append(refs, leagueModelRef{a, role, j + 4, ref.Iteration, h})
+			refs = append(refs, leagueModelRef{a, role, j + 4, ref.Iteration, leagueArchiveShape(role)})
 		}
 	}
 	return refs
@@ -371,6 +406,49 @@ func (s store) migrateActors(ctx context.Context, w *Worker, p Plan, prev Genera
 			}
 			out[name] = task.Artifact
 		}
+	}
+	return out, nil
+}
+
+func (s store) migrateWidths(ctx context.Context, w *Worker, p Plan, prev Generation, version, prefix string) (map[string]ledger.Artifact, error) {
+	out := make(map[string]ledger.Artifact)
+	type head struct {
+		name  string
+		role  string
+		agent int
+	}
+	heads := []head{{"Q", "Q", 0}}
+	for agent := 1; agent <= 3; agent++ {
+		heads = append(heads, head{learnerHead(agent, "R"), "R", agent}, head{learnerHead(agent, "r"), "r", agent})
+	}
+	for _, h := range heads {
+		parent := prev.Weights[h.name]
+		prior := prev.Fits[h.name]
+		steps := prior.GetAdamSteps()
+		if steps < 1 || prior.GetSha256() != parent.Digest {
+			return nil, fmt.Errorf("invalid width migration parent %s", h.name)
+		}
+		dst := p.learnerShape(h.role)
+		task, err := s.workerTask(ctx, w, prefix+"-migrate-"+h.name, "pt",
+			inputPlan{version, prev.Iteration + 1, "width-migration/" + h.name, []ledger.Artifact{parent}, 0, int(steps)}, 0, 0,
+			func(io stages) (*vrwire.Request, error) {
+				link, err := s.download(ctx, parent)
+				if err != nil {
+					return nil, err
+				}
+				job := &vrwire.MigrateHead{Source: &vrwire.Weights{Role: h.role, Agent: int32(h.agent), Iteration: int32(prev.Iteration), Shape: prev.Config.learnerShape(h.role), File: link},
+					Destination: dst, Upload: io.output, AdamSteps: int64(steps), Adamw: p.Optimizer.forRole(h.role), LearningRate: p.Optimizer.rate(h.role)}
+				return &vrwire.Request{Job: &vrwire.Request_MigrateHead{MigrateHead: job}}, nil
+			}, nil, func(r *vrwire.Result) error {
+				if r.AdamSteps != steps || r.Parameters != int64(dst.MinParameters) {
+					return fmt.Errorf("incorrect width migration receipt for %s", h.name)
+				}
+				return nil
+			})
+		if err != nil {
+			return nil, err
+		}
+		out[h.name] = task.Artifact
 	}
 	return out, nil
 }

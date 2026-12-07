@@ -51,15 +51,16 @@ type Plan struct {
 }
 
 type Runtime struct {
-	Workers, InferenceBatch int
-	Scratch                 string
-	Monitor                 *Monitor
-	LeagueInstantFrom       int
-	LeagueCumulativeFrom    int
-	LeagueFeatureFrom       int
-	LeagueOpenShoveFrom     int
-	Parent                  string
-	ParentIteration         int
+	Workers, InferenceBatch  int
+	Scratch                  string
+	Monitor                  *Monitor
+	LeagueInstantFrom        int
+	LeagueCumulativeFrom     int
+	LeagueFeatureFrom        int
+	LeagueResizeFrom         int
+	LeagueExploreRestoreFrom int
+	Parent                   string
+	ParentIteration          int
 }
 
 type Generation struct {
@@ -109,7 +110,8 @@ func (p Plan) validate(previous Plan) error {
 	if previous.Version == leagueClippedVersion && p == previous.withRetunedInstant() ||
 		previous.Version == leagueInstantVersion && p == previous.withRetunedCumulative() ||
 		previous.Version == leagueCumulativeVersion && p == previous.withHandFeatures() ||
-		previous.Version == leagueFeatureVersion && p == previous.withOpenShove() {
+		previous.Version == leagueFeatureVersion && p == previous.withWidenedHeads() ||
+		previous.Version == leagueWidthVersion && p == previous.withRestoredExploration() {
 		return p.validateAdvantageEpochs()
 	}
 	return fmt.Errorf("unsupported change to the frozen VR plan")
@@ -130,11 +132,15 @@ func descriptor(rules poker.Rules, plan Plan) (string, error) {
 // Run starts or resumes an explicitly named independent training run.
 // Dependency receipts always come from this run's committed checkpoints.
 func Run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, rules poker.Rules, seed uint64, rt Runtime) error {
-	if rt.LeagueOpenShoveFrom != 0 && (!resume || rt.LeagueOpenShoveFrom < 2 || rt.LeagueOpenShoveFrom <= rt.LeagueFeatureFrom) {
-		return fmt.Errorf("--league-open-shove-from requires --resume and an unfrozen revision-20 boundary")
-	}
 	if rt.LeagueFeatureFrom != 0 && (!resume || rt.LeagueFeatureFrom < 2 || rt.LeagueFeatureFrom <= rt.LeagueCumulativeFrom) {
 		return fmt.Errorf("--league-features-from requires --resume and an unfrozen revision-19 boundary")
+	}
+	if rt.LeagueResizeFrom != 0 && (!resume || rt.LeagueResizeFrom < 2 ||
+		rt.LeagueFeatureFrom != 0 && rt.LeagueResizeFrom <= rt.LeagueFeatureFrom) {
+		return fmt.Errorf("--league-resize-from requires --resume and an unfrozen boundary after revision 20")
+	}
+	if rt.LeagueExploreRestoreFrom != 0 && (!resume || rt.LeagueExploreRestoreFrom <= rt.LeagueResizeFrom) {
+		return fmt.Errorf("--league-explore-restore-from requires --resume after the width boundary")
 	}
 	if rt.LeagueCumulativeFrom != 0 && (!resume || rt.LeagueCumulativeFrom < 2 || rt.LeagueCumulativeFrom <= rt.LeagueInstantFrom) {
 		return fmt.Errorf("--league-cumulative-from requires --resume and an unfrozen boundary after the r revision")
@@ -283,11 +289,14 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if err := json.Unmarshal(rawPlan, &persisted); err != nil {
 			return err
 		}
-		if rt.LeagueOpenShoveFrom > 0 && (t >= rt.LeagueOpenShoveFrom) != (persisted.Version == leagueOpenShoveVersion) {
-			return fmt.Errorf("frozen plan at I%d does not match the open-shove boundary I%d", t, rt.LeagueOpenShoveFrom)
-		}
 		if rt.LeagueFeatureFrom > 0 && (t >= rt.LeagueFeatureFrom) != (persisted.Version >= leagueFeatureVersion) {
 			return fmt.Errorf("frozen plan at I%d does not match the feature boundary I%d", t, rt.LeagueFeatureFrom)
+		}
+		if rt.LeagueResizeFrom > 0 && (t >= rt.LeagueResizeFrom) != (persisted.Version >= leagueWidthVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the width boundary I%d", t, rt.LeagueResizeFrom)
+		}
+		if rt.LeagueExploreRestoreFrom > 0 && (t >= rt.LeagueExploreRestoreFrom) != (persisted.Version >= leagueExploreVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the exploration boundary I%d", t, rt.LeagueExploreRestoreFrom)
 		}
 		if rt.LeagueCumulativeFrom > 0 && (t >= rt.LeagueCumulativeFrom) != (persisted.Version >= leagueCumulativeVersion) {
 			return fmt.Errorf("frozen plan at I%d does not match the cumulative revision boundary I%d", t, rt.LeagueCumulativeFrom)
@@ -300,8 +309,10 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 				return err
 			}
 			current = persisted
-			if current.Version == leagueOpenShoveVersion {
-				log.Printf("vr %s iteration=%d config_revision=%d exact_open_shove", id, t, current.Version)
+			if current.Version == leagueExploreVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d epsilon_restored", id, t, current.Version)
+			} else if current.Version == leagueWidthVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d width=R256/r192/Q256 epochs=4/5 epsilon=0.3", id, t, current.Version)
 			} else if current.Version == leagueFeatureVersion {
 				log.Printf("vr %s iteration=%d config_revision=%d hand_features_v1 exact_terminal fresh_pi_epoch", id, t, current.Version)
 			} else if current.Version == leagueCumulativeVersion {
@@ -473,7 +484,15 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		if !w.handFeatures {
 			return g, fmt.Errorf("revision 20 requires hand feature and Pi epoch support")
 		}
-		if prev.Config.Version == leagueCumulativeVersion {
+		if p.Version == leagueWidthVersion && prev.Config.Version == leagueFeatureVersion {
+			rt.Monitor.phase("widening R/r/Q weights and AdamW")
+			var err error
+			g.Migrated, err = s.migrateWidths(ctx, w, p, prev, version, prefix)
+			if err != nil {
+				return g, err
+			}
+			prev = g.migrationInputs(prev)
+		} else if p.Version == leagueFeatureVersion && prev.Config.Version == leagueCumulativeVersion {
 			rt.Monitor.phase("migrating actor weights and AdamW")
 			var err error
 			g.Migrated, err = s.migrateActors(ctx, w, p, prev, version, prefix)
@@ -540,7 +559,6 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		c.Exploration, c.Archives = p.League.Exploration, len(p.League.Opponents)
 		c.AdvantageISCap = p.League.AdvantageISCap
 		c.ExactTerminal = p.Version >= leagueFeatureVersion
-		c.ExactOpenShove = p.Version == leagueOpenShoveVersion
 	}
 	var starts []vr.ScheduledStart
 	rt.Monitor.phase("public starts")

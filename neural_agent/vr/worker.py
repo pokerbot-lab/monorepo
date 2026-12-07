@@ -212,13 +212,15 @@ class Worker:
                              q_seen=buffers.q.seen)
 
     def migrate_head(self, job):
-        from .migration import migrate_actor
+        from .migration import migrate_actor, migrate_width
         w = job.source
+        old, new = _head(w.shape), _head(job.destination)
         with self.cache.fetch(w.file, cancel=self.cancel) as source, self._artifact("migrated.pt") as dest:
             opt = job.adamw
-            n = migrate_actor(source, dest, w.role, w.iteration, _head(w.shape), _head(job.destination),
-                              job.adam_steps, job.learning_rate, AdamWSettings(
-                                  opt.beta1, opt.beta2, opt.epsilon, opt.decay, opt.max_norm))
+            fn = migrate_width if w.role in ("R", "r", "Q") and new.width != old.width else migrate_actor
+            n = fn(source, dest, w.role, w.iteration, old, new,
+                   job.adam_steps, job.learning_rate, AdamWSettings(
+                       opt.beta1, opt.beta2, opt.epsilon, opt.decay, opt.max_norm))
             return pb.Result(sha256=self._upload(dest, job.upload), parameters=n, adam_steps=job.adam_steps)
 
     def prepare_pi(self, job):

@@ -110,7 +110,14 @@ func (p Plan) validateAdvantageEpochs() error {
 	if p.Version >= leagueCumulativeVersion {
 		want.R, lr = 6, leagueCumulativeLR
 	}
-	if e != want || p.Optimizer.CumulativeLR != lr || p.Optimizer.InstantDecay != decay || p.League.Exploration != clippedExploration() ||
+	if p.Version >= leagueWidthVersion {
+		want.R, want.Instant = 4, 5
+	}
+	exploration := clippedExploration()
+	if p.Version == leagueWidthVersion {
+		exploration = [3]float64{.3, .3, .3}
+	}
+	if e != want || p.Optimizer.CumulativeLR != lr || p.Optimizer.InstantDecay != decay || p.League.Exploration != exploration ||
 		p.League.AdvantageISCap != leagueImportanceCap || p.League.RTargetCap != leagueRTargetCap {
 		return fmt.Errorf("invalid clipped league profile v%d", p.Version)
 	}

@@ -294,7 +294,8 @@ func train(args []string) error {
 	leagueInstantFrom := f.Int("league-r-retune-from", 0, "on v17 resume, apply r decay 1e-4 and eight epochs from this unfrozen iteration")
 	leagueCumulativeFrom := f.Int("league-cumulative-from", 0, "on revision-18 resume, apply cumulative LR 7.5e-5 and six epochs from this unfrozen iteration")
 	leagueFeatureFrom := f.Int("league-features-from", 0, "on revision-19 resume, migrate actors, reset Pi replay and enable exact terminal advantages at this boundary")
-	leagueOpenShoveFrom := f.Int("league-open-shove-from", 0, "on revision-20 resume, enable exact HU preflop open-shove labels at this boundary")
+	leagueResizeFrom := f.Int("league-resize-from", 0, "on revision-20 resume, exactly widen R/Q to 256, r to 192 and set R/r epochs 4/5 at this boundary")
+	leagueExploreRestoreFrom := f.Int("league-explore-restore-from", 0, "after ten revision-21 iterations, restore epsilon to 0.1 at this boundary")
 	parent := f.String("league-parent", "", "immutable v14 source run (league creation only)")
 	parentIteration := f.Int("league-iteration", 0, "explicit committed warm-start generation")
 	tls := workerFlags(f)
@@ -352,7 +353,7 @@ func train(args []string) error {
 	}
 	return vrrun.Run(ctx, b, os.Getenv("POKERLAB_POSTGRES_DSN"), objectstore.Bucket(), *id, *resume,
 		rules, *seed, vrrun.Runtime{Workers: *workers, InferenceBatch: *batch, Scratch: *scratch, Monitor: monitor,
-			LeagueInstantFrom: *leagueInstantFrom, LeagueCumulativeFrom: *leagueCumulativeFrom, LeagueFeatureFrom: *leagueFeatureFrom, LeagueOpenShoveFrom: *leagueOpenShoveFrom, Parent: *parent, ParentIteration: *parentIteration})
+			LeagueInstantFrom: *leagueInstantFrom, LeagueCumulativeFrom: *leagueCumulativeFrom, LeagueFeatureFrom: *leagueFeatureFrom, LeagueResizeFrom: *leagueResizeFrom, LeagueExploreRestoreFrom: *leagueExploreRestoreFrom, Parent: *parent, ParentIteration: *parentIteration})
 }
 
 func workerFlags(f *flag.FlagSet) *workertls.Files {

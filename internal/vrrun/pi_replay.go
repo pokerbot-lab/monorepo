@@ -49,7 +49,7 @@ func (p *piReplay) rows(seen int64, capacity int) int64 {
 
 func (s store) preparePi(ctx context.Context, w *Worker, g, prev *Generation, raw []ledger.Artifact, prefix string) (*piReplay, error) {
 	var replay piReplay
-	if g.Config.Version == leagueFeatureVersion && prev.Config.Version == leagueCumulativeVersion {
+	if g.Config.Version >= leagueFeatureVersion && prev.Config.Version < leagueFeatureVersion {
 		replay.FeatureEpoch, replay.LifetimeAtReset = g.Iteration, prev.PiSeen
 	} else if prev.PiReplay != nil {
 		replay = *prev.PiReplay
