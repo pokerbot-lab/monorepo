@@ -14,9 +14,12 @@ type Collection struct {
 	Iteration, Workers                     int
 	MaxHands, MaxActions, MaxHandDecisions int
 	League                                 SeatPolicy
+	Bot                                    SeatPolicy
 	Critic                                 LeagueBaseline
 	Exploration                            [3]float64
 	Archives                               int
+	Bots                                   int
+	BotPercent, ArchivePercent             int
 	AdvantageISCap                         float64 // Optional cap in traverser labels, never in the value backup.
 	ExactTerminal                          bool
 }
@@ -58,28 +61,48 @@ func (c Collection) CollectSources(ctx context.Context, rules poker.Rules, n, na
 }
 
 func (c Collection) collectLeague(ctx context.Context, rules poker.Rules, n int, pool *StartPool) error {
-	if c.Archives < 0 || c.Archives > 2 {
-		return fmt.Errorf("invalid league archive count")
+	if c.Archives < 0 || c.Archives > 2 || c.Bots < 0 || c.Bots > ScriptedBots ||
+		c.BotPercent < 0 || c.ArchivePercent < 0 || c.BotPercent+c.ArchivePercent > 100 {
+		return fmt.Errorf("invalid league opponent population")
 	}
 	type source struct {
 		hands  []poker.HandBoundary
 		roster Roster
+		bots   [poker.Seats]uint8
 	}
 	return ordered(ctx, n, c.Workers, func(ctx context.Context, i int) (source, error) {
 		rng := poker.RNG(poker.Seed(c.Seed, 9015, uint64(c.Iteration), uint64(i)))
 		roster := Roster{1, 2, 3}
 		rng.Shuffle(len(roster), func(i, j int) { roster[i], roster[j] = roster[j], roster[i] })
-		if c.Archives != 0 && i%4 == 0 {
-			roster[rng.IntN(poker.Seats)] = uint8(4 + rng.IntN(c.Archives))
+		bots := [poker.Seats]uint8{}
+		if c.BotPercent+c.ArchivePercent == 0 {
+			if c.Archives != 0 && i%4 == 0 {
+				roster[rng.IntN(poker.Seats)] = uint8(4 + rng.IntN(c.Archives))
+			}
+		} else {
+			bucket := i % 100
+			seat := rng.IntN(poker.Seats)
+			selfEnd := 100 - c.BotPercent - c.ArchivePercent
+			if bucket < selfEnd {
+				// pure league self-play
+			} else if bucket < selfEnd+c.BotPercent && c.Bots > 0 {
+				roster[seat] = 4
+				bots[seat] = uint8(1 + rng.IntN(c.Bots))
+			} else if c.Archives > 0 {
+				roster[seat] = uint8(4 + rng.IntN(c.Archives))
+			}
 		}
 		seed := poker.Seed(c.Seed, 9012, uint64(c.Iteration), uint64(i))
 		hands, err := collectTournament(ctx, rules, seed, c.MaxHands, c.MaxActions, func(ctx context.Context, s poker.State) (Distribution, error) {
+			if bots[s.Actor] != 0 {
+				return c.Bot(ctx, bots[s.Actor], s.Observation())
+			}
 			return c.League(ctx, roster[s.Actor], s.Observation())
 		})
-		return source{hands, roster}, err
+		return source{hands, roster, bots}, err
 	}, func(_ int, rows source) error {
 		for _, b := range rows.hands {
-			if err := pool.add(b, rows.roster); err != nil {
+			if err := pool.addWithBots(b, rows.roster, rows.bots); err != nil {
 				return err
 			}
 		}
@@ -107,7 +130,7 @@ func (c Collection) Episodes(ctx context.Context, rules poker.Rules, starts []Sc
 			eps = c.Exploration[id-1]
 		}
 		ep, err := sampleEpisode(ctx, rules, start, seed, c.Iteration, c.MaxHandDecisions, eps,
-			policy, baseline, c.League, c.Critic, c.AdvantageISCap, c.ExactTerminal)
+			policy, baseline, c.League, c.Bot, c.Critic, c.AdvantageISCap, c.ExactTerminal)
 		if errors.Is(err, ErrHandLimit) {
 			// Count the scheduled attempt, but never replace it with a hand
 			// selected for having shorter or more convenient play.

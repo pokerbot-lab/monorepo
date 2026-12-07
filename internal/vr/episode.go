@@ -45,6 +45,8 @@ type Start struct {
 	Boundary  poker.HandBoundary
 	Traverser int
 	Roster    Roster `json:",omitzero"`
+	// Bots maps a seat to a scripted opponent; zero means a neural league seat.
+	Bots [poker.Seats]uint8 `json:"bots,omitzero"`
 }
 
 // Zero identifies an eliminated seat. 1..3 are the learners and 4..5 are
@@ -64,7 +66,8 @@ func (s Start) validRoster() bool {
 	}
 	var mask uint8
 	for seat, id := range s.Roster {
-		if id > 5 || (id == 0) != (s.Boundary.Stacks[seat] == 0) || id > 0 && mask&(1<<id) != 0 {
+		if id > 5 || (id == 0) != (s.Boundary.Stacks[seat] == 0) || id > 0 && mask&(1<<id) != 0 ||
+			s.Bots[seat] > ScriptedBots || s.Bots[seat] != 0 && id != 4 {
 			return false
 		}
 		mask |= 1 << id
@@ -115,11 +118,11 @@ type step struct {
 func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
 	epsilon float64, policy Policy, baseline Baseline,
 ) (Episode, error) {
-	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0, false)
+	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, nil, 0, false)
 }
 
 func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
-	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64, exactTerminal bool,
+	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, bot SeatPolicy, critic LeagueBaseline, importanceCap float64, exactTerminal bool,
 ) (Episode, error) {
 	if iteration < 1 || maxDecisions < 1 || !finite(epsilon) || epsilon <= 0 || epsilon > 1 ||
 		!finite(importanceCap) || (importanceCap != 0 && importanceCap < 1) ||
@@ -144,7 +147,12 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 		}
 		grid, legal := state.Grid()
 		s := step{actor: state.Actor, observation: state.Observation()}
-		if league != nil {
+		if start.Bots[state.Actor] != 0 {
+			if bot == nil {
+				return Episode{}, fmt.Errorf("missing scripted opponent")
+			}
+			s.sigma, err = bot(ctx, start.Bots[state.Actor], s.observation)
+		} else if league != nil {
 			s.sigma, err = league(ctx, start.Roster[state.Actor], s.observation)
 		} else {
 			s.sigma, err = policy(ctx, s.observation)

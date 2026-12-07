@@ -117,6 +117,15 @@ func (p Plan) validateAdvantageEpochs() error {
 	if p.Version == leagueWidthVersion {
 		exploration = [3]float64{.3, .3, .3}
 	}
+	if p.Version >= leagueExploreVersion {
+		exploration = [3]float64{.2, .2, .2}
+	}
+	if p.Version == leagueWidthVersion && (p.League.Bots != 0 || p.League.BotPercent != 0 || p.League.ArchivePercent != 0) {
+		return fmt.Errorf("revision 21 has no scripted population")
+	}
+	if p.Version == leagueExploreVersion && (p.League.Bots != 5 || p.League.BotPercent != 20 || p.League.ArchivePercent != 10 || p.League.Exploration != ([3]float64{.2, .2, .2})) {
+		return fmt.Errorf("invalid scripted population profile")
+	}
 	if e != want || p.Optimizer.CumulativeLR != lr || p.Optimizer.InstantDecay != decay || p.League.Exploration != exploration ||
 		p.League.AdvantageISCap != leagueImportanceCap || p.League.RTargetCap != leagueRTargetCap {
 		return fmt.Errorf("invalid clipped league profile v%d", p.Version)

@@ -39,7 +39,7 @@ func TestExactTerminalReplaysProductionDealsWithoutChangingTrajectory(t *testing
 				p[a] = 1
 				return p, nil
 			}
-			ep, err := sampleEpisode(t.Context(), rules, start, seed, 124, 128, 1e-12, pi, nil, nil, nil, 5, enabled)
+			ep, err := sampleEpisode(t.Context(), rules, start, seed, 124, 128, 1e-12, pi, nil, nil, nil, nil, 5, enabled)
 			if err != nil || n != len(c.actions) {
 				t.Fatalf("I124/%d: %v", c.id, err)
 			}
@@ -77,7 +77,7 @@ func TestRiverEstimatorDoesNotRelabelPreflop(t *testing.T) {
 			return
 		}
 		play := func(on bool) Episode {
-			out, err := sampleEpisode(t.Context(), rules, start, 77, 5, 128, 1e-12, pi, nil, nil, nil, 5, on)
+			out, err := sampleEpisode(t.Context(), rules, start, 77, 5, 128, 1e-12, pi, nil, nil, nil, nil, 5, on)
 			if err != nil {
 				t.Fatal(err)
 			}

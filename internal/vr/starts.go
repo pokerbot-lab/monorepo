@@ -108,6 +108,7 @@ type reservoir struct {
 type sourceOpening struct {
 	boundary poker.HandBoundary
 	roster   Roster
+	bots     [poker.Seats]uint8
 }
 
 func (r *reservoir) add(b sourceOpening) {
@@ -148,19 +149,23 @@ func NewStartPool(rules poker.Rules, seed uint64, naturalCapacity, protectedCapa
 }
 
 func (p *StartPool) Add(b poker.HandBoundary) error {
-	return p.add(b, Roster{})
+	return p.addWithBots(b, Roster{}, [poker.Seats]uint8{})
 }
 
 func (p *StartPool) add(b poker.HandBoundary, roster Roster) error {
+	return p.addWithBots(b, roster, [poker.Seats]uint8{})
+}
+
+func (p *StartPool) addWithBots(b poker.HandBoundary, roster Roster, bots [poker.Seats]uint8) error {
 	if !b.Valid(p.rules, b.Button) {
 		return fmt.Errorf("invalid public VR start")
 	}
 	for seat, stack := range b.Stacks {
 		if stack == 0 {
-			roster[seat] = 0
+			roster[seat], bots[seat] = 0, 0
 		}
 	}
-	row := sourceOpening{b, roster}
+	row := sourceOpening{b, roster, bots}
 	p.reservoirs[Natural].add(row)
 	if b.Active() == 2 {
 		p.reservoirs[InheritedHU].add(row)
@@ -241,7 +246,7 @@ func (p *StartPool) Schedule(count, protected int, seed uint64) ([]ScheduledStar
 			focal = eligible[rotations[n]%count]
 		}
 		rotations[n]++
-		out[i] = ScheduledStart{Start{Boundary: b, Traverser: focal, Roster: row.roster}, class, requested}
+		out[i] = ScheduledStart{Start{Boundary: b, Traverser: focal, Roster: row.roster, Bots: row.bots}, class, requested}
 	}
 	return out, nil
 }
@@ -310,7 +315,7 @@ func (p *StartPool) ScheduleLeague(perLearner, protected int, seed uint64) ([]Sc
 			c := eligible[rngs[learner][class].IntN(len(eligible))]
 			opening := p.reservoirs[class].rows[c.row]
 			out = append(out, ScheduledStart{
-				Start: Start{Boundary: opening.boundary, Traverser: c.seat, Roster: opening.roster},
+				Start: Start{Boundary: opening.boundary, Traverser: c.seat, Roster: opening.roster, Bots: opening.bots},
 				Class: class, Requested: requested,
 			})
 		}

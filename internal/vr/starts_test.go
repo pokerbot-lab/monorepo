@@ -102,10 +102,10 @@ func TestLeagueScheduleSealsExactQuotasWithoutChangingLiveRosters(t *testing.T) 
 		t.Fatal(err)
 	}
 	openings := []sourceOpening{
-		{poker.HandBoundary{Hand: 1, Button: 2, Stacks: [3]int{500, 500, 500}}, Roster{1, 2, 3}},
-		{poker.HandBoundary{Hand: 2, Button: 0, Clock: 24, Stacks: [3]int{20, 750, 730}}, Roster{2, 1, 5}},
-		{poker.HandBoundary{Hand: 5, Button: 1, Clock: 140, Stacks: [3]int{0, 800, 700}}, Roster{1, 3, 2}},
-		{poker.HandBoundary{Hand: 32, Button: 0, Clock: 4800, Stacks: [3]int{5, 0, 1495}}, Roster{4, 2, 1}},
+		{poker.HandBoundary{Hand: 1, Button: 2, Stacks: [3]int{500, 500, 500}}, Roster{1, 2, 3}, [poker.Seats]uint8{}},
+		{poker.HandBoundary{Hand: 2, Button: 0, Clock: 24, Stacks: [3]int{20, 750, 730}}, Roster{2, 1, 5}, [poker.Seats]uint8{}},
+		{poker.HandBoundary{Hand: 5, Button: 1, Clock: 140, Stacks: [3]int{0, 800, 700}}, Roster{1, 3, 2}, [poker.Seats]uint8{}},
+		{poker.HandBoundary{Hand: 32, Button: 0, Clock: 4800, Stacks: [3]int{5, 0, 1495}}, Roster{4, 2, 1}, [poker.Seats]uint8{}},
 	}
 	want := make(map[poker.HandBoundary]Roster)
 	for _, row := range openings {

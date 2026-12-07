@@ -46,6 +46,9 @@ type LeaguePlan struct {
 	AttemptsPerLearner int     `json:",omitempty"`
 	AdvantageISCap     float64 `json:",omitempty"`
 	RTargetCap         float64 `json:",omitempty"`
+	Bots               int     `json:",omitempty"`
+	BotPercent         int     `json:",omitempty"`
+	ArchivePercent     int     `json:",omitempty"`
 }
 
 var leagueBaseRoles = [...]string{"R", "r", "Q"}
@@ -81,9 +84,9 @@ func (p Plan) withRetunedCumulative() Plan {
 func proposedIterationPlan(rt Runtime, previous Plan, iteration int) ([]byte, error) {
 	if rt.LeagueExploreRestoreFrom > 0 && iteration >= rt.LeagueExploreRestoreFrom && previous.Version < leagueExploreVersion {
 		if previous.Version != leagueWidthVersion || iteration != rt.LeagueExploreRestoreFrom {
-			return nil, fmt.Errorf("exploration restore requires an unfrozen revision-21 boundary at I%d", rt.LeagueExploreRestoreFrom)
+			return nil, fmt.Errorf("population revision requires an unfrozen revision-21 boundary at I%d", rt.LeagueExploreRestoreFrom)
 		}
-		next := previous.withRestoredExploration()
+		next := previous.withPopulation()
 		if err := next.validate(previous); err != nil {
 			return nil, err
 		}
@@ -149,9 +152,10 @@ func (p Plan) withWidenedHeads() Plan {
 	return p
 }
 
-func (p Plan) withRestoredExploration() Plan {
+func (p Plan) withPopulation() Plan {
 	p.Version = leagueExploreVersion
-	p.League.Exploration = clippedExploration()
+	p.League.Exploration = [3]float64{.2, .2, .2}
+	p.League.Bots, p.League.BotPercent, p.League.ArchivePercent = 5, 20, 10
 	return p
 }
 
