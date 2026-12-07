@@ -290,6 +290,8 @@ def train(manifest, output, teacher, steps, batch, seed, device, resume=False, *
                     os.replace(f.name, output)
                 finally:
                     Path(f.name).unlink(missing_ok=True)
+    # Give a 5s Prometheus scrape at least two chances to see final validation.
+    time.sleep(10)
     metrics.close()
 
 
