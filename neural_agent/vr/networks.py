@@ -7,12 +7,36 @@ from torch.utils.checkpoint import checkpoint
 from .hand_features import HandFeatures, FEATURES
 
 
+def hu_call_fraction(g: torch.Tensor, seats: torch.Tensor, actor: torch.Tensor,
+                     add: torch.Tensor, legal: torch.Tensor) -> torch.Tensor:
+    """Only slot 1 changes, at a two-seat terminal response to an all-in."""
+    paid = seats[:, :, 1]
+    allin = seats[:, :, 3] == 2
+    own = paid.gather(1, actor[:, None])
+    excess = ((paid * allin).sum(1, keepdim=True) - own - add[:, 1:2]).clamp_min(0)
+    hu = ((g[:, 1] == 2) & (seats[:, :, 3] == 0).any(1) & allin.any(1)
+          & legal[:, 0] & legal[:, 1] & ~legal[:, 2:].any(1))
+    pot = g[:, 8:9] + add
+    denom = torch.cat((pot[:, :1], pot[:, 1:2] - excess * hu[:, None], pot[:, 2:]), dim=1)
+    return add / denom.clamp_min(1)
+
+
+def canonical_hu_actor(g: torch.Tensor, events: torch.Tensor):
+    """Actor remains at 0. Put the live opponent at 1 in inherited HU only."""
+    swap = (g[:, 1] == 2) & (g[:, 23] == 0) & (g[:, 27] != 0)
+    flip_pos = torch.remainder(-g[:, 12:15], 3)
+    new_g = torch.cat((g[:, :12], flip_pos, g[:, 15:20], g[:, 24:28], g[:, 20:24], g[:, 28:]), 1)
+    seat = torch.where(swap[:, None], torch.remainder(-events[:, :, 0], 3), events[:, :, 0])
+    return torch.where(swap[:, None], new_g, g), torch.cat((seat.unsqueeze(2), events[:, :, 1:]), 2)
+
+
 class TableEncoder(nn.Module):
     """Public betting history, one private hand, and actor-aware action sizes."""
 
     def __init__(self, width, blocks, ffn):
         super().__init__()
         self.width = width
+        self.effective_hu_price = False
         self.recompute_long_attention = False
         self.card_id = nn.Embedding(53, width, padding_idx=0)
         self.rank = nn.Embedding(14, width, padding_idx=0)
@@ -63,8 +87,10 @@ class TableEncoder(nn.Module):
         zero = torch.zeros_like(stack)
         to = torch.cat((zero, zero, g[:, 28:32]), dim=1).masked_fill(~legal, 0)
         add = torch.cat((zero, g[:, 9:10], (g[:, 28:32] - paid).clamp_min(0)), dim=1).masked_fill(~legal, 0)
+        fraction = (hu_call_fraction(g, seats, actor, add, legal) if self.effective_hu_price
+                    else add / (g[:, 8:9] + add).clamp_min(1))
         features = torch.stack((
-            torch.log1p(add / bb), torch.log1p(to / bb), add / (g[:, 8:9] + add).clamp_min(1),
+            torch.log1p(add / bb), torch.log1p(to / bb), fraction,
             add / total, (stack - add).clamp_min(0) / total, legal.to(g.dtype),
         ), dim=-1)
         action_tokens = self.action(features) + self.slot(torch.arange(6, device=g.device))
@@ -120,6 +146,7 @@ class DecisionHead(ActionHead):
 class FeatureDecisionHead(ActionHead):
     def __init__(self, width, blocks, ffn):
         super().__init__(width, blocks, ffn)
+        self.canonical_hu = False
         self.features = HandFeatures()
         self.feature_projection = nn.Linear(FEATURES, width, bias=False)
         nn.init.zeros_(self.feature_projection.weight)
@@ -130,6 +157,8 @@ class FeatureDecisionHead(ActionHead):
 
     def feature_logits(self, cards: torch.Tensor, g: torch.Tensor, events: torch.Tensor,
                        padding: torch.Tensor, legal: torch.Tensor, features: torch.Tensor) -> torch.Tensor:
+        if self.canonical_hu:
+            g, events = canonical_hu_actor(g, events)
         actor = torch.zeros(g.size(0), dtype=torch.long, device=g.device)
         context = self.feature_projection(features.float())
         x = self.encoder(cards, g, events, padding, legal, actor, context)

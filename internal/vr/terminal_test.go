@@ -39,7 +39,7 @@ func TestExactTerminalReplaysProductionDealsWithoutChangingTrajectory(t *testing
 				p[a] = 1
 				return p, nil
 			}
-			ep, err := sampleEpisode(t.Context(), rules, start, seed, 124, 128, 1e-12, pi, nil, nil, nil, 5, enabled, false)
+			ep, err := sampleEpisode(t.Context(), rules, start, seed, 124, 128, 1e-12, pi, nil, nil, nil, 5, enabled)
 			if err != nil || n != len(c.actions) {
 				t.Fatalf("I124/%d: %v", c.id, err)
 			}
@@ -64,7 +64,7 @@ func TestExactTerminalReplaysProductionDealsWithoutChangingTrajectory(t *testing
 	}
 }
 
-func TestPreflopLabelOnlyAtTraverserBB(t *testing.T) {
+func TestRiverEstimatorDoesNotRelabelPreflop(t *testing.T) {
 	rules := testRules(t)
 	for hero := 0; hero < 2; hero++ {
 		start := Start{Boundary: poker.HandBoundary{Hand: 15, Clock: 230, Button: 0, Stacks: [3]int{980, 520, 0}}, Traverser: hero}
@@ -77,32 +77,13 @@ func TestPreflopLabelOnlyAtTraverserBB(t *testing.T) {
 			return
 		}
 		play := func(on bool) Episode {
-			out, err := sampleEpisode(t.Context(), rules, start, 77, 5, 128, 1e-12, pi, nil, nil, nil, 5, true, on)
+			out, err := sampleEpisode(t.Context(), rules, start, 77, 5, 128, 1e-12, pi, nil, nil, nil, 5, on)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return out
 		}
 		a, b := play(false), play(true)
-		if hero == 0 {
-			if !reflect.DeepEqual(a, b) {
-				t.Fatal("changed the SB traverser's upstream value")
-			}
-			continue
-		}
-		if b.ExactOpenShove != 1 || b.ExactTerminal != 0 || len(b.Advantage) != 1 || len(b.Critic) != 2 {
-			t.Fatal("wrong number of labels or played actions")
-		}
-		state, _ := start.Boundary.Redeal(rules, hero, poker.Seed(77, 1))
-		g, _ := state.Grid()
-		state, _ = state.NextInHand(g[5])
-		d, _ := state.OpenShoveDelta()
-		y := b.Advantage[0].Target
-		if !closeTo(y[0], -.3*d/1500) || !closeTo(y[1], .7*d/1500) {
-			t.Fatalf("wrong centered advantage %v", y)
-		}
-		b.ExactOpenShove = 0
-		b.Advantage = a.Advantage
 		if !reflect.DeepEqual(a, b) {
 			t.Fatal("changed the played trajectory")
 		}

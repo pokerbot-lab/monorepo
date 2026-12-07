@@ -65,7 +65,6 @@ type ShardReceipt struct {
 	LearnerAdvantage [3]int `json:"learner_advantage,omitzero"`
 	LearnerAttempts  [3]int `json:"learner_attempts,omitzero"`
 	ExactTerminal    [3]int `json:"exact_terminal,omitzero"`
-	ExactOpenShove   [3]int `json:"exact_open_shove,omitzero"`
 	ArchiveAttempts  int    `json:"archive_attempts,omitempty"`
 }
 
@@ -133,7 +132,6 @@ func (c Collection) WriteShard(ctx context.Context, dst io.Writer, rules poker.R
 			i := src.Roster[src.Traverser] - 1
 			out.LearnerAdvantage[i] += len(episode.Advantage)
 			out.ExactTerminal[i] += episode.ExactTerminal
-			out.ExactOpenShove[i] += episode.ExactOpenShove
 			out.LearnerAttempts[i]++
 			for _, id := range src.Roster {
 				if id > 3 {

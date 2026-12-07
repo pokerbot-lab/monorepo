@@ -36,14 +36,13 @@ type holdoutRow struct {
 }
 
 type learnerHoldout struct {
-	ExactTerminal  int               `json:"exact_terminal,omitempty"`
-	ExactOpenShove int               `json:"exact_open_shove,omitempty"`
-	Attempts       int               `json:"attempts"`
-	Forced         int               `json:"forced"`
-	Aborted        int               `json:"aborted"`
-	Rows           []holdoutRow      `json:"rows"`
-	Before         []*vrwire.Weights `json:"before"`
-	After          []*vrwire.Weights `json:"after"`
+	ExactTerminal int               `json:"exact_terminal,omitempty"`
+	Attempts      int               `json:"attempts"`
+	Forced        int               `json:"forced"`
+	Aborted       int               `json:"aborted"`
+	Rows          []holdoutRow      `json:"rows"`
+	Before        []*vrwire.Weights `json:"before"`
+	After         []*vrwire.Weights `json:"after"`
 }
 
 type holdoutPilot struct {
@@ -186,7 +185,7 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			return err
 		}
 		c := vr.Collection{Seed: poker.Seed(opt.Seed, 62102, p.Seed), Iteration: g.Iteration, Workers: opt.Roots,
-			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration, ExactTerminal: p.Version >= leagueFeatureVersion, ExactOpenShove: p.Version == leagueOpenShoveVersion}
+			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration, ExactTerminal: p.Version >= leagueFeatureVersion}
 		// In v17, use the same frozen behavior but score both fits against
 		// independent, uncapped advantages, not the clipped fit objective.
 		c.League, c.Critic = leagueInference(ctx, w, min(opt.Roots, 128), opt.Roots, p.Recipe.Alpha)
@@ -196,7 +195,6 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			id := a.Attempts
 			a.Attempts++
 			a.ExactTerminal += ep.ExactTerminal
-			a.ExactOpenShove += ep.ExactOpenShove
 			if ep.Aborted {
 				a.Aborted++
 			} else if len(ep.Critic) == 0 {

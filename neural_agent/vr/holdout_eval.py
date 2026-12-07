@@ -131,7 +131,6 @@ def evaluate(job, cache, device):
         episodes = np.asarray([i for i, _, _ in rows])
         a = {k: item[k] for k in ("attempts", "forced", "aborted")}
         a["exact_terminal"] = item.get("exact_terminal", 0)
-        a["exact_open_shove"] = item.get("exact_open_shove", 0)
         a.update(agent=agent, rows=len(rows), acting=int(len(np.unique(episodes))))
         for role in ("R", "r"):
             initial, fitted = (weight(cache, head[k][role], device) for k in ("before", "after"))

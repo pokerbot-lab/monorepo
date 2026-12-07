@@ -22,6 +22,13 @@ def opening_key(o):
     return tuple(o.globals[:12]) + (o.globals[16]+o.globals[17],)
 
 
+def hu_deal_key(o):
+    """Same public HU deal from either side of the opening shove (ignore cards/seats)."""
+    g = o.globals
+    sb = 16+4*g[13]
+    return (g[2],g[3],g[4],g[7],g[sb]+g[sb+1])
+
+
 def positions(root, manifest, used):
     result = {}
     for ref in manifest:
@@ -103,13 +110,19 @@ def policy(models, obs, action):
     return np.array(acc,dtype=float)
 
 
-def prepare(root):
+def prepare(root, exclude_panels=()):
     dev = configure_device("cpu",2)
     train = json.loads((root/"manifest.json").read_bytes())
     hold = json.loads((root/"holdout-manifest.json").read_bytes())
     assert train["iteration"] < hold["iteration"]
     used = positions(root,train["train"],None)
     bank = positions(root,hold["eval"],used)
+    if exclude_panels:
+        exclude = set()
+        for path in exclude_panels:
+            with np.load(path,allow_pickle=False) as data:
+                exclude.update(hu_deal_key(Observation.FromString(bytes.fromhex(h))) for h in data["observations"])
+        bank = {k:v for k,v in bank.items() if hu_deal_key(v[1]) not in exclude}
     keys = random.Random(20270104).sample(sorted(bank), min(len(bank),384))
     if len(keys)<100:
         raise ValueError("too few disjoint public starts")
@@ -140,15 +153,19 @@ def prepare(root):
     print(f"{len(keys)} fresh starts; eligible vs A1/A2/A3: {(norms[:,:,0]>=.02).sum(1)}",flush=True)
 
 
-def score(root):
+def score(root, candidate="exact", agent=None):
     configure_device("cpu",2)
     with np.load(root/"audit.npz",allow_pickle=False) as data:
         w,ev=data["weights"],data["ev"]
         obs=[Observation.FromString(bytes.fromhex(x)) for x in data["observations"]]
-    names=("control","exact")
-    p=[policy([torch.jit.load(root/f"{s}-a{a}.pt",map_location="cpu").eval() for a in (1,2,3)],obs,1) for s in names]
+    names=("control",candidate)
+    agents=(1,2,3) if agent is None else (agent,)
+    p=[dict(zip(agents,policy([torch.jit.load(root/f"{s}-a{a}.pt",map_location="cpu").eval()
+                               for a in agents],obs,1))) for s in names]
     units,den,loss=[],[],[]
-    for a,o in itertools.permutations(range(3),2):
+    pairs=[(a,b) for a,b in itertools.permutations((1,2,3),2) if a in agents]
+    for a,b in pairs:
+        o=b-1
         d=p[1][a]-p[0][a]
         # Positive for an improvement; positive loss deltas indicate harm.
         units.append([(w[o]*v).sum(1) for v in (ev[o]*d,np.maximum(-ev[o],0)*d,-np.maximum(ev[o],0)*d)])
@@ -162,19 +179,32 @@ def score(root):
     excess=np.array([v.globals[17+4*v.globals[13]] > v.globals[17]+v.globals[9] for v in obs])
     groups={}
     for label,valid in [("unmatched_chips",excess),("no_unmatched_chips",~excess)]:
-        groups[label]=dict(starts=int(valid.sum()),mean=(u[:,:,valid].sum(2)/den[:,None,valid].sum(2)).mean(0).tolist())
-    return dict(starts=n,columns=["gain_bb_per_faced_shove","extra_bad_call_loss","extra_missed_call_loss"],
-                pairs=list(itertools.permutations((1,2,3),2)),by_pair=point.tolist(),
+        ng=int(valid.sum())
+        if not ng or (den[:,valid].sum(1)==0).any():
+            groups[label]=dict(starts=ng)
+            continue
+        draws=np.random.default_rng(20270107).multinomial(ng,np.full(ng,1/ng),size=5000)
+        ds=den[:,valid]@draws.T
+        draws=draws[(ds>0).all(0)]
+        sub=((u[:,:,valid]@draws.T)/(den[:,valid]@draws.T)[:,None,:]).mean(0)
+        groups[label]=dict(starts=ng,mean=(u[:,:,valid].sum(2)/den[:,None,valid].sum(2)).mean(0).tolist(),
+                           opening_ci95=np.quantile(sub,[.025,.975],axis=1).T.tolist())
+    totals_key = "baseline_and_exact_total_loss" if candidate == "exact" else "control_and_candidate_total_loss"
+    return dict(candidate=candidate,starts=n,columns=["gain_bb_per_faced_shove","extra_bad_call_loss","extra_missed_call_loss"],
+                pairs=pairs,by_pair=point.tolist(),
                 mean=point.mean(0).tolist(),opening_ci95=np.quantile(boot,[.025,.975],axis=1).T.tolist(),
-                baseline_and_exact_total_loss=np.mean(loss,axis=0).tolist(),groups=groups)
+                groups=groups,**{totals_key:np.mean(loss,axis=0).tolist()})
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("stage",choices=["prepare","score"])
     p.add_argument("root",type=Path)
+    p.add_argument("--candidate",choices=["exact","price","seat","equity","weighted"],default="exact")
+    p.add_argument("--agent",type=int,choices=[1,2,3])
+    p.add_argument("--exclude-panel",type=Path,action="append",default=[])
     a=p.parse_args()
     if a.stage=="prepare":
-        prepare(a.root)
+        prepare(a.root,a.exclude_panel)
     else:
-        print(json.dumps(score(a.root),indent=2,allow_nan=False))
+        print(json.dumps(score(a.root,a.candidate,a.agent),indent=2,allow_nan=False))

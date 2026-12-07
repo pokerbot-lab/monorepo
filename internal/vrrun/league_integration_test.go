@@ -94,7 +94,6 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			rt.LeagueInstantFrom = 2 // Also exercise the r decay transition with signed inputs.
 			rt.LeagueCumulativeFrom = 3
 			rt.LeagueFeatureFrom = 4
-			rt.LeagueOpenShoveFrom = 5
 		}
 		b := NewBroker()
 		var armed atomic.Bool
@@ -153,7 +152,6 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			rt.LeagueInstantFrom = 0
 			rt.LeagueCumulativeFrom = 0
 			rt.LeagueFeatureFrom = 0
-			rt.LeagueOpenShoveFrom = 0
 			// This route must work using only the descriptor and copied
 			// dependencies, not the original CLI parent arguments.
 			if err := Run(ctx, b, dsn, bucket, id, true, rules, plan.Seed, rt); err != nil {
@@ -207,9 +205,6 @@ func TestLeagueWarmStartSignedAndExactRestart(t *testing.T) {
 			if g.PiReplay.Parts[len(g.PiReplay.Parts)-1].Digest != b[j].PiReplay.Parts[len(b[j].PiReplay.Parts)-1].Digest {
 				t.Fatal("feature replay diverged after restart")
 			}
-		}
-		if j >= 4 {
-			want = want.withOpenShove()
 		}
 		if g.Config != want || attempts != [3]int{quota, quota, quota} {
 			t.Fatalf("unsealed per-learner budget at I%d: %v", g.Iteration, attempts)

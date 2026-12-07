@@ -126,7 +126,6 @@ func (m *Monitor) shard(row vr.ShardReceipt) {
 			p.Shard.LearnerAttempts[i] += row.LearnerAttempts[i]
 			p.Shard.LearnerAdvantage[i] += row.LearnerAdvantage[i]
 			p.Shard.ExactTerminal[i] += row.ExactTerminal[i]
-			p.Shard.ExactOpenShove[i] += row.ExactOpenShove[i]
 		}
 		p.Shard.ArchiveAttempts += row.ArchiveAttempts
 	})

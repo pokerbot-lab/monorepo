@@ -119,7 +119,7 @@ func TestImportanceCapChangesLabelsWithoutChangingTrajectoryOrBackup(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		capped, err := sampleEpisode(t.Context(), rules, start, seed, 29, 128, .1, policy, baseline, nil, nil, 5, false, false)
+		capped, err := sampleEpisode(t.Context(), rules, start, seed, 29, 128, .1, policy, baseline, nil, nil, 5, false)
 		if err != nil {
 			t.Fatal(err)
 		}

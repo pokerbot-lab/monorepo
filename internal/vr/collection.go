@@ -19,7 +19,6 @@ type Collection struct {
 	Archives                               int
 	AdvantageISCap                         float64 // Optional cap in traverser labels, never in the value backup.
 	ExactTerminal                          bool
-	ExactOpenShove                         bool
 }
 
 func (c Collection) valid() bool {
@@ -108,7 +107,7 @@ func (c Collection) Episodes(ctx context.Context, rules poker.Rules, starts []Sc
 			eps = c.Exploration[id-1]
 		}
 		ep, err := sampleEpisode(ctx, rules, start, seed, c.Iteration, c.MaxHandDecisions, eps,
-			policy, baseline, c.League, c.Critic, c.AdvantageISCap, c.ExactTerminal, c.ExactOpenShove)
+			policy, baseline, c.League, c.Critic, c.AdvantageISCap, c.ExactTerminal)
 		if errors.Is(err, ErrHandLimit) {
 			// Count the scheduled attempt, but never replace it with a hand
 			// selected for having shorter or more convenient play.

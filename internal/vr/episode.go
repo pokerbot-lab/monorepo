@@ -93,13 +93,12 @@ type CriticSample struct {
 }
 
 type Episode struct {
-	ExactTerminal  int
-	ExactOpenShove int
-	Advantage      []AdvantageSample
-	Strategy       []StrategySample
-	Critic         []CriticSample
-	Payoff         [poker.Seats]float64
-	Aborted        bool // Set only by collection, with no training rows or payoff.
+	ExactTerminal int
+	Advantage     []AdvantageSample
+	Strategy      []StrategySample
+	Critic        []CriticSample
+	Payoff        [poker.Seats]float64
+	Aborted       bool // Set only by collection, with no training rows or payoff.
 }
 
 type step struct {
@@ -116,11 +115,11 @@ type step struct {
 func SampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
 	epsilon float64, policy Policy, baseline Baseline,
 ) (Episode, error) {
-	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0, false, false)
+	return sampleEpisode(ctx, rules, start, seed, iteration, maxDecisions, epsilon, policy, baseline, nil, nil, 0, false)
 }
 
 func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uint64, iteration, maxDecisions int,
-	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64, exactTerminal, exactOpenShove bool,
+	epsilon float64, policy Policy, baseline Baseline, league SeatPolicy, critic LeagueBaseline, importanceCap float64, exactTerminal bool,
 ) (Episode, error) {
 	if iteration < 1 || maxDecisions < 1 || !finite(epsilon) || epsilon <= 0 || epsilon > 1 ||
 		!finite(importanceCap) || (importanceCap != 0 && importanceCap < 1) ||
@@ -184,13 +183,6 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 				return Episode{}, err
 			}
 		}
-		if exactOpenShove && s.actor == start.Traverser && legal == 3 && start.Boundary.Active() == 2 {
-			if delta, ok := state.OpenShoveDelta(); ok {
-				// Relative to folding: subtracting a common payoff has no
-				// effect on the centered target. Never replace the TD backup.
-				s.exact = &Values{0, delta / float64(rules.TotalChips())}
-			}
-		}
 		state, err = state.NextInHand(grid[s.action])
 		if err != nil {
 			return Episode{}, err
@@ -220,11 +212,7 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 			if s.exact != nil {
 				q = *s.exact
 				labelMean = q[0]*s.sigma[0] + q[1]*s.sigma[1]
-				if s.observation.Globals[0] == 0 {
-					out.ExactOpenShove++
-				} else {
-					out.ExactTerminal++
-				}
+				out.ExactTerminal++
 			} else if importanceCap > 0 && s.xi[s.action] < 1/importanceCap {
 				q, labelMean, err = correctedValues(s.q, s.sigma, s.xi, mask, s.action, child, importanceCap)
 				if err != nil {
