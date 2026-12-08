@@ -20,12 +20,12 @@ import (
 )
 
 type oracle struct {
-	cmd        *exec.Cmd
-	in         *bufio.Writer
-	out        *bufio.Scanner
-	mu         sync.Mutex
-	cache      map[string][6]float32
-	hits, sent int
+	cmd                 *exec.Cmd
+	in                  *bufio.Writer
+	out                 *bufio.Scanner
+	mu                  sync.Mutex
+	cache               map[string][6]float32
+	hits, sent, batches int
 }
 
 func newOracle(python, model string) (*oracle, error) {
@@ -67,6 +67,7 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 		return out, nil
 	}
 	o.sent += len(obs)
+	o.batches++
 	req := struct {
 		ID           int      `json:"id"`
 		Observations []string `json:"observations"`
@@ -166,8 +167,8 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: hawk-smoke-v2 PYTHON MODEL")
+	if len(os.Args) < 3 || len(os.Args) > 4 {
+		fmt.Fprintln(os.Stderr, "usage: hawk-smoke-v2 PYTHON MODEL [WORKERS]")
 		os.Exit(2)
 	}
 	python, model := os.Args[1], os.Args[2]
@@ -184,7 +185,17 @@ func main() {
 	broker := batchbroker.New(o, batchbroker.Config{BatchSize: 256, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond})
 	defer broker.Close()
 	const hands = 1000
-	const workers = 16
+	workers := 1000
+	if len(os.Args) == 4 {
+		fmt.Sscan(os.Args[3], &workers)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > hands {
+		workers = hands
+	}
+	jobs := make(chan int)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	total := stats{}
@@ -195,8 +206,8 @@ func main() {
 			defer wg.Done()
 			local := stats{}
 			rng := poker.RNG(poker.Seed(424242, uint64(w), 7))
-			for i := 0; i < hands/workers; i++ {
-				seed := poker.Seed(424242, uint64(w), uint64(i), 1)
+			for id := range jobs {
+				seed := poker.Seed(424242, uint64(w), uint64(id), 1)
 				s := poker.New(rules, seed)
 				var stacks [poker.Seats]int
 				for j := range stacks {
@@ -213,11 +224,15 @@ func main() {
 			mu.Unlock()
 		}(w)
 	}
+	for i := 0; i < hands; i++ {
+		jobs <- i
+	}
+	close(jobs)
 	wg.Wait()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	queries := o.hits + o.sent
-	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d nodes_per_hand=%.1f policy_queries=%d cache_hits=%d hit_rate=%.1f%% elapsed=%s heap=%dMB sys=%dMB\n",
-		hands, workers, total.nodes, total.leaves, float64(total.nodes)/hands, queries, o.hits,
+	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d nodes_per_hand=%.1f policy_queries=%d batches=%d mean_batch=%.2f cache_hits=%d hit_rate=%.1f%% elapsed=%s heap=%dMB sys=%dMB\n",
+		hands, workers, total.nodes, total.leaves, float64(total.nodes)/hands, queries, o.batches, float64(queries)/float64(max(1, o.batches)), o.hits,
 		100*float64(o.hits)/float64(max(1, queries)), time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
 }
