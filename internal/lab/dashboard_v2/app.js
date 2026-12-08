@@ -249,11 +249,11 @@ function training() {
       q?.metric ? metrics[q.metric] : "—",
       pct(acc), int(q?.eligible),
       q?.loss_metric ? `${metrics[q.loss_metric]} · ${num(q.validation_loss, 5)}` : "—",
-      int(x.rows), int(x.effective_batch_size), mib(x.peak_allocated_bytes),
+      num(x.entropy, 5), int(x.rows), int(x.effective_batch_size), mib(x.peak_allocated_bytes),
     ];
   });
   content.replaceChildren(fitChart(), section("Метрики выбранной сети",
-    rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Строк в пуле", "Эфф. батч", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
+    rows.length ? table(["Линия", "Фит", "AdamW", "Loss фита", "Оценка", "Метрика", "Accuracy", "Знаменатель", "Loss валидации", "Entropy", "Строк в пуле", "Эфф. батч", "Пик GPU"], rows) : note("У выбранной сети пока нет данных.")));
   const replays = data.filter(x => x.three_max_replay && x.validation_iteration === x.iteration);
   if (replays.length) {
     content.append(section("3‑Max в minibatch", note("Только целевые ситуации. Доля пула — от строк в reservoir до выборки, доля фита — от всех строк, прошедших через AdamW."),

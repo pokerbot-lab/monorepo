@@ -220,7 +220,7 @@ func (s *server) models(w http.ResponseWriter, _ *http.Request) {
 		}
 		out = append(out, map[string]any{
 			"line": m.Line, "head": m.Head, "iteration": m.Iteration, "step": m.Step, "steps": m.Steps,
-			"loss": m.Loss, "rows": m.Rows, "validation_iteration": m.Iteration,
+			"loss": m.Loss, "entropy": m.Entropy, "rows": m.Rows, "validation_iteration": m.Iteration,
 			"accuracy": accuracy, "effective_batch_size": 2048,
 			"peak_allocated_bytes": m.PeakAllocated,
 		})

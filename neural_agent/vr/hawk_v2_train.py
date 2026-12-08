@@ -165,7 +165,8 @@ def main():
                 ingest(a.api, "/api/v1/ingest/metrics", {
                     "run": a.run, "iteration": current, "head": a.head, "line": a.line,
                     "step": total_step, "steps": planned_steps, "loss": float(loss.detach()),
-                    "validation_loss": 0.0, "accuracy": 0.0, "rows": len(obs), "peak_allocated_bytes": 0,
+                    "validation_loss": 0.0, "accuracy": 0.0, "entropy": 0.0,
+                    "rows": len(obs), "peak_allocated_bytes": 0,
                 })
         model.eval()
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta)
@@ -177,7 +178,7 @@ def main():
             "run": a.run, "iteration": current, "head": a.head, "line": a.line,
             "step": total_step, "steps": planned_steps, "loss": row["train_loss"],
             "validation_loss": metrics.get("cross_entropy", 0.0), "accuracy": metrics.get("top1", 0.0),
-            "rows": len(obs), "peak_allocated_bytes": int(torch.cuda.max_memory_allocated(dev)) if dev.type == "cuda" else 0,
+            "entropy": metrics.get("entropy", 0.0), "rows": len(obs), "peak_allocated_bytes": int(torch.cuda.max_memory_allocated(dev)) if dev.type == "cuda" else 0,
         })
         torch.jit.save(model, str(a.out / f"model-{epoch}.pt"))
         (a.out / "history.json").write_text(json.dumps(history, indent=2))
