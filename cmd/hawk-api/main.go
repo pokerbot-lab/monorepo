@@ -526,6 +526,12 @@ func (s *server) ingestModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	if m.Role == "policy" {
+		if err := s.store.Bundle(r.Context(), m.Run, m.Iteration, m.Path, m.SHA256, m.Parameters); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
 	writeJSON(w, map[string]any{"ok": true})
 }
 

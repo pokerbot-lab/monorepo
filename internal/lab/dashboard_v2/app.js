@@ -1192,7 +1192,7 @@ function refresh(force = false) {
         if (revision !== epoch) return;
         history = page.generations; generationPage = page.next_before ?? 0;
       }
-      const g = selectedGen > 0 ? selectedGen : history[0]?.iteration;
+      const g = selectedGen > 0 ? selectedGen : (latest.committed || history[0]?.iteration);
       if (before && g) selectedGen = g;
       const detail = g ? await json(`/api/v1/generations/${g}`, signal) : undefined;
       if (revision !== epoch) return;

@@ -42,10 +42,15 @@ a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
 hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2,$work/br-archive}"
 bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
-hands="${HAWK_HANDS:-10000}"
+hands="${HAWK_HANDS:-5000}"
 workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
 hold_workers="${HAWK_HOLDOUT_WORKERS:-128}"
+keep_iterations="${HAWK_KEEP_ITERATIONS:-3}"
+if (( keep_iterations < 3 || keep_iterations > 5 )); then
+  echo "HAWK_KEEP_ITERATIONS must be 3..5" >&2
+  exit 2
+fi
 arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-256}"
 arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
@@ -57,7 +62,7 @@ leader="${HAWK_LEADER:-$work/leader.pt}"
 for i in $(seq 1 "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"
   previous="$model"
-  echo "=== cycle $i collect $hands tournament roots" >&2
+  echo "=== cycle $i collect $hands tournament roots; replay window $keep_iterations; epochs 1" >&2
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
     --api "$api" --run "$run_name")
@@ -116,10 +121,10 @@ for i in $(seq 1 "$cycles"); do
   fi
   # Keep a bounded raw window; the trainer still owns its 5M reservoir.
   find "$work/rows" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
-    awk -v keep="$i" '$1 ~ /^[0-9]+$/ && $1 < keep - 2' |
+    awk -v keep="$i" -v span="$keep_iterations" '$1 ~ /^[0-9]+$/ && $1 < keep - span + 1' |
     while read -r old; do rm -rf "$work/rows/$old"; done
   find "$work/holdout" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
-    awk -v keep="$i" '$1 ~ /^[0-9]+$/ && $1 < keep - 2' |
+    awk -v keep="$i" -v span="$keep_iterations" '$1 ~ /^[0-9]+$/ && $1 < keep - span + 1' |
     while read -r old; do rm -rf "$work/holdout/$old"; done
   br_every="${HAWK_BR_EVERY:-10}"
   if (( i % br_every == 0 )); then
