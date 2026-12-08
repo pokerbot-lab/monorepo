@@ -59,6 +59,22 @@ func TestCollectorCapsIdenticalInfoStates(t *testing.T) {
 	}
 }
 
+func TestPoolFixedV2HasNoSelfPlayDraws(t *testing.T) {
+	p := &pool{current: &agent{name: "br"}, a2: &agent{name: "v2"}, fixedV2: true}
+	rng := rand.New(rand.NewPCG(5, 6))
+	for i := 0; i < 100; i++ {
+		table := p.table(rng.IntN(poker.Seats), rng)
+		for seat, a := range table {
+			if a == nil {
+				t.Fatalf("seat %d has no policy", seat)
+			}
+		}
+	}
+	if p.fixedDraws.Load() != 100 || p.brDraws.Load() != 0 || p.hofDraws.Load() != 0 {
+		t.Fatalf("fixed=%d br=%d hof=%d", p.fixedDraws.Load(), p.brDraws.Load(), p.hofDraws.Load())
+	}
+}
+
 func TestPoolFallsBackWhenOptionalModelsAreAbsent(t *testing.T) {
 	p := &pool{current: &agent{name: "current"}, a2: &agent{name: "a2"}}
 	rng := rand.New(rand.NewPCG(3, 4))

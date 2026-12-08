@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Train the optional Hawk BR-lite policy against a frozen V2 snapshot.
-# The BR network is a separate policy: it collects external-sampling targets
-# with itself at the traverser seat and trains on softmax(advantage/temperature).
+# Train a fresh Hawk BR-lite policy against a frozen V2 snapshot.
+#
+# BR is a separate policy network. Every invocation:
+#   1. archives the previous BR;
+#   2. re-forks the current V2 weights into br.pt;
+#   3. collects only BR-vs-V2 hands (--opponents v2);
+#   4. trains on softmax(advantage / temperature);
+#   5. evaluates BR as the hero against two V2 copies.
+# br-ready is written only when the measured win rate clears the threshold.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
@@ -10,19 +16,46 @@ py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-20000}"
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
 }
-mkdir -p "$work/bin" "$work/br-rows"
+mkdir -p "$work/bin" "$work/br-rows" "$work/br-archive"
 go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
+go build -o "$work/bin/hawk-arena" ./cmd/hawk-arena
 br="$work/br.pt"
-[[ -f $br ]] || cp "$current" "$br"
+if [[ -f $br ]]; then
+  cp "$br" "$work/br-archive/br-before-$iteration.pt"
+fi
+cp "$current" "$br"
+rm -f "$work/br-ready" "$work/br-weak"
 rows="$work/br-rows/$iteration"; train="$work/br-train-$iteration"
 rm -rf "$rows" "$train"
+temperature="${HAWK_BR_TEMPERATURE:-0.05}"
 env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
-  --python "$py" --model "$br" --a2 "$current" --out "$rows" \
+  --python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" \
   --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration))" --device cuda
 env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
     --iteration "$iteration" --reservoir 1000000 --epochs 1 --batch 2048 --microbatch 1024 \
-    --mode br --br-temperature 0.05 --weight-decay 1e-5 --entropy-beta 0 --device cuda
+    --mode br --br-temperature "$temperature" --weight-decay 1e-5 --entropy-beta 0 --device cuda
 cp "$train/model-1.pt" "$br"
-touch "$work/br-ready"
-echo "BR ready: $br" >&2
+
+tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-1024}"
+workers="${HAWK_BR_ARENA_WORKERS:-128}"
+min_rate="${HAWK_BR_MIN_WIN_RATE:-0.55}"
+echo "=== BR arena: $tournaments tournaments vs V2" >&2
+arena_out=$("$work/bin/hawk-arena" "$py" "$br" "$current" "$tournaments" "$workers" 2>&1 | tail -1)
+echo "$arena_out" >&2
+win=$(printf '%s\n' "$arena_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
+roi=$(printf '%s\n' "$arena_out" | sed -n 's/.*roi=\(-\?[0-9.]*\).*/\1/p')
+if [[ -z $win ]]; then
+  echo "BR arena produced no win rate; not marking BR ready" >&2
+  touch "$work/br-weak"
+  exit 1
+fi
+printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"roi":%s,"tournaments":%d}\n' \
+  "$iteration" "$temperature" "$win" "${roi:-0}" "$tournaments" > "$work/br-arena-$iteration.json"
+if awk -v w="$win" -v m="$min_rate" 'BEGIN { exit !(w >= m) }'; then
+  touch "$work/br-ready"
+  echo "BR ready: $br (win_rate=$win >= $min_rate)" >&2
+else
+  touch "$work/br-weak"
+  echo "BR weak: win_rate=$win < $min_rate; not adding to the V2 pool" >&2
+fi

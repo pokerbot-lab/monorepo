@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,12 +152,14 @@ func (a *agent) cfrAgent() cfr.Agent {
 }
 
 type pool struct {
-	current  *agent
-	a2       *agent
-	br       *agent
-	hof      []*agent
-	brDraws  atomic.Int64
-	hofDraws atomic.Int64
+	current    *agent
+	a2         *agent
+	br         *agent
+	hof        []*agent
+	fixedV2    bool
+	fixedDraws atomic.Int64
+	brDraws    atomic.Int64
+	hofDraws   atomic.Int64
 }
 
 // table draws one complete table before cards. The learner always occupies
@@ -171,6 +174,13 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 		}
 	}
 	sort.Ints(seats)
+	if p.fixedV2 {
+		for _, seat := range seats {
+			t[seat] = p.a2.cfrAgent()
+		}
+		p.fixedDraws.Add(1)
+		return t
+	}
 	opponent := seats[rng.IntN(len(seats))]
 	switch draw := rng.Float64(); {
 	case draw < 0.25:
@@ -278,8 +288,8 @@ func collect(ctx context.Context, cfg collectConfig) error {
 			case <-t.C:
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
-				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d br=%d hof=%d elapsed=%s heap=%dMB\n",
-					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
+				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d elapsed=%s heap=%dMB\n",
+					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
 					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start), m.HeapAlloc>>20)
 			}
 		}
@@ -348,17 +358,23 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	if firstErr != nil {
 		return firstErr
 	}
-	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d br=%d hof=%d elapsed=%s\n",
+	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d elapsed=%s\n",
 		cfg.hands, cfg.workers, st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
-		cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start))
+		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start))
+
 	return nil
 }
 
-func findHof(dir string, limit int) []string {
-	if dir == "" {
-		return nil
+func findHof(dirs string, limit int) []string {
+	var matches []string
+	for _, dir := range strings.Split(dirs, ",") {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		found, _ := filepath.Glob(filepath.Join(dir, "*", "model.pt"))
+		matches = append(matches, found...)
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*", "model.pt"))
 	sort.Strings(matches)
 	if limit > 0 && len(matches) > limit {
 		matches = matches[len(matches)-limit:]
@@ -375,6 +391,7 @@ func main() {
 		hofDir    = flag.String("hof-dir", "", "directory with archived V2 bundles")
 		hofLimit  = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
 		out       = flag.String("out", "", "output directory for Parquet shards")
+		opponents = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
 		hands     = flag.Int("hands", 50000, "number of tournament roots")
 		workers   = flag.Int("workers", 512, "concurrent roots")
 		iteration = flag.Int("iteration", 1, "iteration number written into every row")
@@ -389,6 +406,10 @@ func main() {
 	}
 	if *workers < 1 || *hands < 1 || *iteration < 1 || *capRows < 1 {
 		fmt.Fprintln(os.Stderr, "workers, hands, iteration and cap must be positive")
+		os.Exit(2)
+	}
+	if *opponents != "mixed" && *opponents != "v2" {
+		fmt.Fprintln(os.Stderr, "--opponents must be mixed or v2")
 		os.Exit(2)
 	}
 	rules, err := poker.LoadRules("config/spin3x4-vr.json")
@@ -428,7 +449,7 @@ func main() {
 		}
 		hof = append(hof, a)
 	}
-	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof}
+	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof, fixedV2: *opponents == "v2"}
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows,

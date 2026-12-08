@@ -15,7 +15,7 @@ archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playgroun
 a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.pt}"
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
 run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
-hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2}"
+hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2,$work/br-archive}"
 bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
 hands="${HAWK_HANDS:-50000}"
 workers="${HAWK_WORKERS:-512}"
@@ -28,7 +28,7 @@ for i in $(seq 1 "$cycles"); do
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda)
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
-  if [[ -d $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
+  if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
