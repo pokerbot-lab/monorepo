@@ -84,7 +84,7 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             elif mode == "awr":
                 with torch.no_grad():
                     base = reference_model(*x).float()
-                target = awr_target(base, a, legal, temperature)
+                target = awr_target(base, a, legal, temperature, clip=0.15)
             elif mode == "regret":
                 target = regret_target(a, legal)
             else:
@@ -124,7 +124,9 @@ def main():
     p.add_argument("--microbatch", type=int, default=1024)
     p.add_argument("--eta", type=float, default=0.01)
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
-    p.add_argument("--awr-tau", type=float, default=0.1)
+    p.add_argument("--awr-tau", type=float, default=0.05)
+    p.add_argument("--awr-clip", type=float, default=0.15)
+    p.add_argument("--lr-head", type=float, default=1e-4)
     p.add_argument("--aggregate", action="store_true", help="average advantage rows by info-state before fitting")
     p.add_argument("--regret-state", type=Path, default=None, help="persistent cumulative regret table")
     p.add_argument("--br-temperature", type=float, default=0.5)
@@ -179,7 +181,7 @@ def main():
     model = torch.jit.load(str(a.model), map_location=dev)
     for name, q in model.named_parameters():
         trainable = (not a.freeze_encoder or name.startswith("head.")
-                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.")))
+                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.")))
                      or (a.unfreeze_last_block and
                          (name.startswith("encoder.encoder.layers.2.") or name.startswith("encoder.encoder.norm."))))
         q.requires_grad_(trainable)
@@ -195,10 +197,13 @@ def main():
         for q in reference_model.parameters():
             q.requires_grad_(False)
     model.train()
-    trainable = [q for q in model.parameters() if q.requires_grad]
+    trainable = [(name, q) for name, q in model.named_parameters() if q.requires_grad]
     if not trainable:
         raise SystemExit("no trainable parameters after freeze")
-    opt = torch.optim.AdamW(trainable, lr=a.lr, weight_decay=a.weight_decay)
+    head = [q for name, q in trainable if name.startswith("head.")]
+    body = [q for name, q in trainable if not name.startswith("head.")]
+    groups = [{"params": body, "lr": a.lr}, {"params": head, "lr": a.lr_head}]
+    opt = torch.optim.AdamW(groups, weight_decay=a.weight_decay)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
     ingest(a.api, "/api/v1/ingest/stage", {
@@ -235,7 +240,7 @@ def main():
                 elif a.mode == "awr":
                     with torch.no_grad():
                         base = reference_model(*x).float()
-                    target = awr_target(base, target_adv_mb, legal, a.awr_tau)
+                    target = awr_target(base, target_adv_mb, legal, a.awr_tau, clip=a.awr_clip)
                 else:
                     target = br_target(target_adv_mb, legal, a.br_temperature)
                 ce = masked_cross_entropy(target, logp, legal)

@@ -30,7 +30,8 @@ cp "$br" "$work/br-initial-$iteration.pt"
 rm -f "$work/br-ready" "$work/br-weak"
 temperature="${HAWK_BR_TEMPERATURE:-0.1}"
 br_lr="${HAWK_BR_LR:-3e-5}"
-br_epochs="${HAWK_BR_EPOCHS:-3}"
+br_head_lr="${HAWK_BR_HEAD_LR:-1e-4}"
+br_epochs="${HAWK_BR_EPOCHS:-2}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
 kl_beta="${HAWK_BR_KL_BETA:-0.5}"
 regret_state="$work/br-regret-$iteration.npz"
@@ -40,15 +41,16 @@ for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
   echo "=== BR round $round / $br_rounds: collect $hands" >&2
-  collect_args=(--python "$py" --model "$current" --a2 "$current" --opponents v2 --out "$rows")
+  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows")
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
   echo "=== BR round $round / $br_rounds: fit $br_epochs epochs" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
-      --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 2048 --microbatch 1024 \
-      --mode awr --aggregate --awr-tau 0.1 --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta 0 \
+      --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 256 --microbatch 256 \
+      --mode awr --aggregate --awr-tau 0.05 --awr-clip 0.15 --br-temperature "$temperature" \
+      --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round"
   cp "$train/model-$br_epochs.pt" "$br"

@@ -25,11 +25,11 @@ def regret_target(advantages, legal):
     return torch.where(total > 0, pos / total.clamp_min(1e-12), uniform)
 
 
-def awr_target(base_probabilities, advantages, legal, tau):
+def awr_target(base_probabilities, advantages, legal, tau, clip=0.15):
     if tau <= 0:
         raise ValueError("AWR tau must be positive")
     logp = base_probabilities.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
-    return torch.softmax(logp + advantages / tau, -1)
+    return torch.softmax(logp + advantages.clamp(-clip, clip) / tau, -1)
 
 
 def masked_cross_entropy(target, log_probs, legal):
