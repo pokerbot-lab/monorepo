@@ -26,19 +26,29 @@ if [[ -f $br ]]; then
   cp "$br" "$work/br-archive/br-before-$iteration.pt"
 fi
 cp "$current" "$br"
+cp "$br" "$work/br-initial-$iteration.pt"
 rm -f "$work/br-ready" "$work/br-weak"
-rows="$work/br-rows/$iteration"; train="$work/br-train-$iteration"
-rm -rf "$rows" "$train"
-temperature="${HAWK_BR_TEMPERATURE:-0.05}"
-env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
-  --python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" \
-  --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration))" --device cuda
-env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-  "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
-    --iteration "$iteration" --reservoir 1000000 --epochs 1 --batch 2048 --microbatch 1024 \
-    --mode br --br-temperature "$temperature" --weight-decay 1e-5 --entropy-beta 0 --device cuda \
-    --api "$api" --run "$run_name" --head br --line br
-cp "$train/model-1.pt" "$br"
+temperature="${HAWK_BR_TEMPERATURE:-0.5}"
+br_lr="${HAWK_BR_LR:-1e-5}"
+br_epochs="${HAWK_BR_EPOCHS:-3}"
+br_rounds="${HAWK_BR_ROUNDS:-3}"
+kl_beta="${HAWK_BR_KL_BETA:-0.1}"
+for round in $(seq 1 "$br_rounds"); do
+  rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
+  rm -rf "$rows" "$train"
+  echo "=== BR round $round / $br_rounds: collect $hands" >&2
+  env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
+    --python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" \
+    --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
+  echo "=== BR round $round / $br_rounds: fit $br_epochs epochs" >&2
+  env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
+      --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 2048 --microbatch 1024 \
+      --mode br --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta "$kl_beta" \
+      --weight-decay 1e-5 --entropy-beta 0 --device cuda \
+      --api "$api" --run "$run_name" --head br --line br
+  cp "$train/model-$br_epochs.pt" "$br"
+done
 
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-1024}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"

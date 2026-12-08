@@ -21,7 +21,7 @@ def build_dataset(rows):
     return obs, adv, iterations
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -31,7 +31,10 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512):
             legal = x[-1]
             p = model(*x).float()
             target_policy = target_model(*x).float()
-            target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+            if mode == "mirror":
+                target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+            else:
+                target = br_target(a, legal, temperature)
             logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
             ce += float(masked_cross_entropy(target, logp, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
             correct += int((p.argmax(1) == target.argmax(1)).mul(legal_weights[k:k + batch].to(dev)).sum())
@@ -67,7 +70,10 @@ def main():
     p.add_argument("--microbatch", type=int, default=1024)
     p.add_argument("--eta", type=float, default=0.01)
     p.add_argument("--mode", choices=["mirror", "br"], default="mirror")
-    p.add_argument("--br-temperature", type=float, default=0.05)
+    p.add_argument("--br-temperature", type=float, default=0.5)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
+    p.add_argument("--kl-beta", type=float, default=0.0)
     p.add_argument("--weight-decay", type=float, default=1e-5)
     p.add_argument("--entropy-beta", type=float, default=0.01)
     p.add_argument("--entropy-threshold", type=float, default=0.1)
@@ -113,9 +119,14 @@ def main():
     target_model = torch.jit.load(str(a.model), map_location=dev).eval()
     for q in target_model.parameters():
         q.requires_grad_(False)
+    reference_model = None
+    if a.reference is not None:
+        reference_model = torch.jit.load(str(a.reference), map_location=dev).eval()
+        for q in reference_model.parameters():
+            q.requires_grad_(False)
     model.train()
     opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad],
-                            lr=3e-4, weight_decay=a.weight_decay)
+                            lr=a.lr, weight_decay=a.weight_decay)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
     ingest(a.api, "/api/v1/ingest/stage", {
@@ -150,6 +161,12 @@ def main():
                 else:
                     target = br_target(target_adv_mb, legal, a.br_temperature)
                 ce = masked_cross_entropy(target, logp, legal)
+                if a.kl_beta > 0 and reference_model is not None:
+                    with torch.no_grad():
+                        reference_p = reference_model(*x).float()
+                    reference_logp = reference_p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
+                    kl = (p * (logp - reference_logp).masked_fill(~legal, 0)).masked_fill(~legal, 0).sum(1)
+                    ce = ce + a.kl_beta * kl
                 if a.entropy_beta > 0:
                     h = policy_entropy(p, legal)
                     if float(h.mean().detach()) < a.entropy_threshold:
@@ -169,7 +186,8 @@ def main():
                     "rows": len(obs), "peak_allocated_bytes": 0,
                 })
         model.eval()
-        metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta)
+        metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
+                           mode=a.mode, temperature=a.br_temperature)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)
