@@ -42,7 +42,9 @@ func newOracle(python, model string) (*oracle, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &oracle{cmd: cmd, in: bufio.NewWriter(in), out: bufio.NewScanner(out), cache: make(map[string][6]float32)}, nil
+	scanner := bufio.NewScanner(out)
+	scanner.Buffer(make([]byte, 1<<20), 64<<20)
+	return &oracle{cmd: cmd, in: bufio.NewWriter(in), out: scanner, cache: make(map[string][6]float32)}, nil
 }
 
 func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
