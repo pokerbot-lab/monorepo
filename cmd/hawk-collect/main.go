@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -107,6 +108,12 @@ type collector struct {
 	seen map[[32]byte]int
 	cap  int
 	st   *stats
+}
+
+func (c *collector) flush() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.w.Flush()
 }
 
 func (c *collector) record(obs []byte, target [6]float32) {
@@ -241,7 +248,7 @@ func main() {
 		panic(err)
 	}
 	defer o.Close()
-	broker := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 8192})
+	broker := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
 	defer broker.Close()
 	f, err := os.Create(out)
 	if err != nil {
@@ -257,7 +264,23 @@ func main() {
 	c := &collector{w: w, seen: make(map[[32]byte]int), cap: 10, st: st}
 	jobs := make(chan int)
 	var wg sync.WaitGroup
+	var done atomic.Int64
 	start := time.Now()
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				fmt.Printf("progress hands=%d nodes=%d rows=%d capped=%d elapsed=%s heap=%dMB\n", done.Load(), st.nodes, st.rows, st.capped, time.Since(start), m.HeapAlloc>>20)
+			}
+		}
+	}()
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func(w int) {
@@ -272,6 +295,9 @@ func main() {
 				if _, err := walk(context.Background(), s, 0, stacks, rng, broker, c); err != nil {
 					panic(err)
 				}
+				if n := done.Add(1); n%1000 == 0 {
+					c.flush()
+				}
 			}
 		}(w)
 	}
@@ -280,6 +306,7 @@ func main() {
 	}
 	close(jobs)
 	wg.Wait()
+	close(stop)
 	if err := w.Flush(); err != nil {
 		panic(err)
 	}
