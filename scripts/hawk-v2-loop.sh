@@ -51,7 +51,7 @@ if (( keep_iterations < 3 || keep_iterations > 5 )); then
   echo "HAWK_KEEP_ITERATIONS must be 3..5" >&2
   exit 2
 fi
-arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1024}"
+arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1000}"
 start_cycle="${HAWK_START_CYCLE:-1}"
 arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
@@ -100,23 +100,28 @@ for i in $(seq "$start_cycle" "$cycles"); do
   curl -fsS -X POST "$api/api/v1/ingest/model" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"role\":\"policy\",\"path\":\"$bundle_dir/i$(printf '%05d' "$i")-pi\",\"sha256\":\"$(sha256sum "$model" | cut -d' ' -f1)\",\"parameters\":0}" >/dev/null || true
   run_arena() {
-    local label="$1"
-    local opponent="$2"
-    local out="$work/arena-$i-$label.json"
-    "$work/bin/hawk-arena" --python "$py" --challenger "$model" --opponent "$opponent" \
-      --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" --label "$label" >/dev/null 2>&1 || true
+    local name="$1"
+    local first="$2"
+    local second="$3"
+    local composition="$4"
+    local out="$work/arena-$i-$name.json"
+    "$work/bin/hawk-arena" --python "$py" --players "$model,$first,$second" \
+      --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" \
+      --label "$name" --lineup "$composition" >/dev/null 2>&1 || true
     if [[ -f $out ]]; then
       "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run=sys.argv[2], iteration=int(sys.argv[3])); open(p,"w").write(json.dumps(d))' "$out" "$run_name" "$i"
       curl -fsS -X POST "$api/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$out" >/dev/null || true
     fi
   }
   echo "=== cycle $i arena" >&2
-  run_arena previous "$previous"
-  if [[ -f $br && -f $work/br-ready ]]; then run_arena br "$br"; fi
-  if [[ -f $leader && $leader != "$previous" ]]; then run_arena leader "$leader"; fi
-  prev_result="$work/arena-$i-previous.json"
-  if [[ -f $prev_result ]]; then
-    if "$py" -B -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("win_rate",0)>=0.5 else 1)' "$prev_result"; then
+  run_arena dynamic "$leader" "$previous" "current / leader / previous"
+  run_arena baseline "$a2" "$a2" "current / A2 / A2"
+  if [[ -f $br && -f $work/br-ready ]]; then
+    run_arena br "$br" "$br" "current / BR / BR"
+  fi
+  dynamic_result="$work/arena-$i-dynamic.json"
+  if [[ -f $dynamic_result ]]; then
+    if "$py" -B -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("win_rate",0)>=0.5 else 1)' "$dynamic_result"; then
       cp "$model" "$leader"
     fi
   fi

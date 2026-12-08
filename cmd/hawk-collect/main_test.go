@@ -28,22 +28,26 @@ func TestTargetHandIncludesSparseOpeningSlice(t *testing.T) {
 	}
 }
 
-func TestPoolDrawsSixtyFiveTwentyFiveTen(t *testing.T) {
+func TestPoolDrawsSixtyTwentyFiveTenFive(t *testing.T) {
 	current := &agent{name: "current"}
 	a2 := &agent{name: "a2"}
 	br := &agent{name: "br"}
 	hof := []*agent{{name: "hof"}}
-	p := &pool{current: current, a2: a2, br: br, hof: hof}
+	bots := []*agent{{name: "nit-strict", bot: 1}, {name: "station-anypair", bot: 2}, {name: "maniac-push", bot: 3}, {name: "tag-20", bot: 6}}
+	p := &pool{current: current, a2: a2, br: br, hof: hof, bots: bots}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := 0; i < 100_000; i++ {
 		p.table(rng.IntN(poker.Seats), rng)
 	}
-	brDraws, hofDraws := p.brDraws.Load(), p.hofDraws.Load()
+	brDraws, hofDraws, botDraws := p.brDraws.Load(), p.hofDraws.Load(), p.botDraws.Load()
 	if brDraws < 24_000 || brDraws > 26_000 {
 		t.Fatalf("BR draws = %d, want ~25000", brDraws)
 	}
 	if hofDraws < 9_000 || hofDraws > 11_000 {
 		t.Fatalf("HoF draws = %d, want ~10000", hofDraws)
+	}
+	if botDraws < 4_000 || botDraws > 6_000 {
+		t.Fatalf("bot draws = %d, want ~5000", botDraws)
 	}
 }
 

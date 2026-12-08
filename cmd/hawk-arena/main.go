@@ -10,8 +10,8 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -123,16 +123,31 @@ func choose(ctx context.Context, s poker.State, b *batchbroker.Broker, rng *rand
 func main() {
 	var (
 		python      = flag.String("python", "", "Python executable")
-		challenger  = flag.String("challenger", "", "candidate TorchScript policy")
-		opponent    = flag.String("opponent", "", "opponent TorchScript policy")
-		tournaments = flag.Int("tournaments", 256, "number of tournaments")
+		playerList  = flag.String("players", "", "comma-separated three policy paths")
+		challenger  = flag.String("challenger", "", "candidate policy (when --players is absent)")
+		opponent    = flag.String("opponent", "", "opponent policy (when --players is absent)")
+		tournaments = flag.Int("tournaments", 1000, "number of tournaments")
 		workers     = flag.Int("workers", 128, "concurrent tournaments")
 		jsonOut     = flag.String("json", "", "optional JSON result path")
-		label       = flag.String("label", "opponent", "result label")
+		label       = flag.String("label", "set", "set label")
+		lineup      = flag.String("lineup", "", "human-readable player composition")
 	)
 	flag.Parse()
-	if *python == "" || *challenger == "" || *opponent == "" || *tournaments < 1 || *workers < 1 {
-		fmt.Fprintln(os.Stderr, "usage: hawk-arena --python PY --challenger MODEL --opponent MODEL [--tournaments N] [--workers N] [--json PATH] [--label NAME]")
+	var paths []string
+	for _, p := range strings.Split(*playerList, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		if *challenger == "" || *opponent == "" {
+			fmt.Fprintln(os.Stderr, "provide --players A,B,C or --challenger/--opponent")
+			os.Exit(2)
+		}
+		paths = []string{*challenger, *opponent, *opponent}
+	}
+	if len(paths) != 3 || *python == "" || *tournaments < 1 || *workers < 1 {
+		fmt.Fprintln(os.Stderr, "arena requires exactly three players, Python, tournaments and workers")
 		os.Exit(2)
 	}
 	rules, e := poker.LoadRules("config/spin3x4-vr.json")
@@ -140,46 +155,56 @@ func main() {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
-	o2, e := newOracle(*python, *challenger)
-	if e != nil {
-		panic(e)
+	cache := map[string]*oracle{}
+	agents := make([]*oracle, 0, 3)
+	for _, path := range paths {
+		o := cache[path]
+		if o == nil {
+			o, e = newOracle(*python, path)
+			if e != nil {
+				panic(e)
+			}
+			cache[path] = o
+		}
+		agents = append(agents, o)
 	}
-	defer o2.close()
-	oa, e := newOracle(*python, *opponent)
-	if e != nil {
-		panic(e)
+	defer func() {
+		for _, o := range cache {
+			o.close()
+		}
+	}()
+	brokers := make([]*batchbroker.Broker, 0, 3)
+	for _, o := range agents {
+		b := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+		brokers = append(brokers, b)
+		defer b.Close()
 	}
-	defer oa.close()
-	b2 := batchbroker.New(o2, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-	defer b2.Close()
-	ba := batchbroker.New(oa, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-	defer ba.Close()
-	var wins, huTournaments, huWins, threeMaxWins, totalHands atomic.Int64
-	var profit atomic.Int64
+	var wins, profit, hands [3]int64
+	var huTournaments, huWins, threeMaxWins int64
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	jobs := make(chan int)
 	for w := 0; w < *workers; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			rng := poker.RNG(poker.Seed(9000, uint64(w)))
+			rng := poker.RNG(poker.Seed(9100, uint64(w)))
 			for id := range jobs {
-				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(9000, uint64(w), uint64(id), 1))
-				heroSeat := rng.IntN(poker.Seats)
+				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(9100, uint64(w), uint64(id), 1))
+				rot := id % 3
+				var seatPlayer [poker.Seats]int
+				for i := range paths {
+					seatPlayer[(rot+i)%poker.Seats] = i
+				}
 				reachedHU := false
-				hands := 0
-				for boundary.Hand != 0 && hands < 1000 {
+				handCount := 0
+				for boundary.Hand != 0 && handCount < 1000 {
 					if state.Active() == 2 {
 						reachedHU = true
 					}
 					for !state.Terminal() {
-						var slot int
-						var er error
-						if state.Actor == heroSeat {
-							slot, er = choose(context.Background(), state, b2, rng)
-						} else {
-							slot, er = choose(context.Background(), state, ba, rng)
-						}
+						p := seatPlayer[state.Actor]
+						slot, er := choose(context.Background(), state, brokers[p], rng)
 						if er != nil {
 							panic(er)
 						}
@@ -194,21 +219,31 @@ func main() {
 					if er != nil {
 						panic(er)
 					}
-					hands++
+					handCount++
 				}
-				totalHands.Add(int64(hands))
-				if state.Winner() == heroSeat {
-					wins.Add(1)
-					if reachedHU {
-						huWins.Add(1)
-					} else {
-						threeMaxWins.Add(1)
+				winner := state.Winner()
+				mu.Lock()
+				for p := 0; p < 3; p++ {
+					hands[p] += int64(handCount)
+					for seat := 0; seat < poker.Seats; seat++ {
+						if seatPlayer[seat] == p {
+							profit[p] += int64(state.Players[seat].Stack - 500)
+							break
+						}
 					}
 				}
-				if reachedHU {
-					huTournaments.Add(1)
+				if winner >= 0 {
+					wins[seatPlayer[winner]]++
 				}
-				profit.Add(int64(state.Players[heroSeat].Stack - 500))
+				if reachedHU {
+					huTournaments++
+					if winner >= 0 && seatPlayer[winner] == 0 {
+						huWins++
+					}
+				} else if winner >= 0 && seatPlayer[winner] == 0 {
+					threeMaxWins++
+				}
+				mu.Unlock()
 			}
 		}(w)
 	}
@@ -217,22 +252,36 @@ func main() {
 	}
 	close(jobs)
 	wg.Wait()
-	winRate := float64(wins.Load()) / float64(*tournaments)
-	bbPerHand := 0.0
-	if n := totalHands.Load(); n > 0 {
-		bbPerHand = float64(profit.Load()) / float64(n) / 20.0
+	rate := func(i int) float64 { return float64(wins[i]) / float64(*tournaments) }
+	bb := func(i int) float64 {
+		if hands[i] == 0 {
+			return 0
+		}
+		return float64(profit[i]) / float64(hands[i]) / 20.0
 	}
-	roi := float64(profit.Load()) / float64(*tournaments*500)
-	huRate := 0.0
-	if n := huTournaments.Load(); n > 0 {
-		huRate = float64(huWins.Load()) / float64(n)
+	if *lineup == "" {
+		*lineup = strings.Join(paths, " / ")
+	}
+	players := make([]map[string]any, 0, 3)
+	for i, path := range paths {
+		players = append(players, map[string]any{
+			"name": path, "path": path, "wins": wins[i], "win_rate": rate(i),
+			"profit_chips": profit[i], "hands": hands[i], "bb_per_hand": bb(i),
+		})
 	}
 	result := map[string]any{
-		"label": *label, "challenger": *challenger, "opponent": *opponent,
-		"tournaments": *tournaments, "hands": totalHands.Load(),
-		"wins": wins.Load(), "win_rate": winRate, "three_max_wins": threeMaxWins.Load(),
-		"hu_tournaments": huTournaments.Load(), "hu_wins": huWins.Load(), "hu_win_rate": huRate,
-		"profit_chips": profit.Load(), "roi": roi, "bb_per_hand": bbPerHand,
+		"label": *label, "lineup": *lineup, "players": players,
+		"tournaments": *tournaments, "hands": hands[0],
+		"wins": wins[0], "win_rate": rate(0), "three_max_wins": threeMaxWins,
+		"hu_tournaments": huTournaments, "hu_wins": huWins,
+		"hu_win_rate": func() float64 {
+			if huTournaments == 0 {
+				return 0
+			}
+			return float64(huWins) / float64(huTournaments)
+		}(),
+		"profit_chips": profit[0], "roi": float64(profit[0]) / float64(*tournaments*500),
+		"bb_per_hand": bb(0),
 	}
 	if *jsonOut != "" {
 		data, _ := json.Marshal(result)
@@ -240,6 +289,6 @@ func main() {
 			panic(err)
 		}
 	}
-	fmt.Printf("label=%s tournaments=%d v2_wins=%d win_rate=%.4f three_max_wins=%d hu_tournaments=%d hu_wins=%d hu_win_rate=%.4f v2_profit_chips=%d roi=%.4f bb_per_hand=%.6f\n",
-		*label, *tournaments, wins.Load(), winRate, threeMaxWins.Load(), huTournaments.Load(), huWins.Load(), huRate, profit.Load(), roi, bbPerHand)
+	fmt.Printf("label=%s lineup=%q tournaments=%d v2_wins=%d win_rate=%.4f bb_per_hand=%.6f roi=%.4f\n",
+		*label, *lineup, *tournaments, wins[0], rate(0), bb(0), float64(profit[0])/float64(*tournaments*500))
 }

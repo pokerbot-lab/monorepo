@@ -11,7 +11,7 @@ import (
 
 // Scripted opponents are public-information policies. They are deliberately
 // weak and diverse; the league uses them as a population, never as a target.
-const ScriptedBots = 5
+const ScriptedBots = 6
 
 // BotKind maps the stable arena/plan name to the scripted policy.
 func BotKind(name string) (uint8, bool) {
@@ -26,6 +26,8 @@ func BotKind(name string) (uint8, bool) {
 		return 4, true
 	case "gto-bluff":
 		return 5, true
+	case "tag-20":
+		return 6, true
 	default:
 		return 0, false
 	}

@@ -157,10 +157,12 @@ type pool struct {
 	a2         *agent
 	br         *agent
 	hof        []*agent
+	bots       []*agent
 	fixedV2    bool
 	fixedDraws atomic.Int64
 	brDraws    atomic.Int64
 	hofDraws   atomic.Int64
+	botDraws   atomic.Int64
 }
 
 // table draws one complete table before cards. The learner always occupies
@@ -198,6 +200,13 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 			t[opponent] = p.a2.cfrAgent()
 		}
 		p.hofDraws.Add(1)
+	case draw < 0.40:
+		if len(p.bots) != 0 {
+			t[opponent] = p.bots[rng.IntN(len(p.bots))].cfrAgent()
+		} else if p.a2 != nil {
+			t[opponent] = p.a2.cfrAgent()
+		}
+		p.botDraws.Add(1)
 	}
 	return t
 }
@@ -301,9 +310,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
 				elapsed := time.Since(start)
-				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d elapsed=%s heap=%dMB\n",
+				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
 					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
-					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), elapsed, m.HeapAlloc>>20)
+					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), elapsed, m.HeapAlloc>>20)
 				if cfg.api != nil {
 					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
 						Detail: "Hawk tournament roots", Done: int(done.Load()), Total: cfg.hands,
@@ -390,9 +399,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	if firstErr != nil {
 		return firstErr
 	}
-	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d elapsed=%s\n",
+	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s\n",
 		cfg.hands, cfg.workers, st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
-		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start))
+		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), time.Since(start))
 
 	return nil
 }
@@ -483,7 +492,8 @@ func main() {
 		}
 		hof = append(hof, a)
 	}
-	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof, fixedV2: *opponents == "v2"}
+	bots := []*agent{{name: "nit-strict", bot: 1}, {name: "station-anypair", bot: 2}, {name: "maniac-push", bot: 3}, {name: "tag-20", bot: 6}}
+	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
 	if err := collect(context.Background(), collectConfig{
