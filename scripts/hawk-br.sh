@@ -20,6 +20,8 @@ mkdir -p "$work/bin" "$work/br-rows" "$work/br-archive"
 go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
 go build -o "$work/bin/hawk-arena" ./cmd/hawk-arena
 br="$work/br.pt"
+api="${HAWK_API:-http://127.0.0.1:8788}"
+run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 if [[ -f $br ]]; then
   cp "$br" "$work/br-archive/br-before-$iteration.pt"
 fi
@@ -34,7 +36,8 @@ env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
 env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
     --iteration "$iteration" --reservoir 1000000 --epochs 1 --batch 2048 --microbatch 1024 \
-    --mode br --br-temperature "$temperature" --weight-decay 1e-5 --entropy-beta 0 --device cuda
+    --mode br --br-temperature "$temperature" --weight-decay 1e-5 --entropy-beta 0 --device cuda \
+    --api "$api" --run "$run_name" --head br --line br
 cp "$train/model-1.pt" "$br"
 
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-1024}"

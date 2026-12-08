@@ -16,6 +16,7 @@ const phases = {
   "monitor-holdout": "Контрольная выборка",
   "matched-arena": "Независимая арена",
 };
+const headLabel = h => ({policy: "Policy", advantage: "Advantage", br: "BR"}[h] || h);
 const metrics = {
   teacher_action_top1: "Совпадение с учителем", regret_action_top1: "Совпадение лучшего regret-действия",
   policy_cross_entropy: "Cross-entropy", regret_rmse: "Regret RMSE",
@@ -117,15 +118,16 @@ function installFilters() {
   controls.hidden = active !== "training";
   if (controls.hidden) return;
   const lines = [...new Set(measures.map(m => m.line))];
+  const heads = [...new Set(measures.map(m => m.head))];
   if (lines.length && prefs.line !== "all" && !lines.includes(prefs.line)) prefs.line = "all";
   const direct = latest.direct_advantage;
-  const key = `${active}/${direct}/${lines.join(",")}`;
+  const key = `${active}/${direct}/${lines.join(",")}/${heads.join(",")}`;
   if (controls.dataset.key === key) return;
   controls.dataset.key = key;
   controls.replaceChildren(
     select("Линия", "line", [["all", "Все"], ...lines.map(x => [x, x])]),
   );
-  if (!direct) controls.append(select("Сеть", "head", [["policy", "Policy"], ["advantage", "Advantage"]]));
+  if (!direct) controls.append(select("Сеть", "head", (heads.length ? heads : ["policy"]).map(h => [h, headLabel(h)])));
 }
 
 function overview(s) {
