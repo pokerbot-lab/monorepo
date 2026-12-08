@@ -33,15 +33,17 @@ br_lr="${HAWK_BR_LR:-3e-5}"
 br_head_lr="${HAWK_BR_HEAD_LR:-1e-4}"
 br_epochs="${HAWK_BR_EPOCHS:-2}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
-kl_beta="${HAWK_BR_KL_BETA:-0.5}"
+kl_beta="${HAWK_BR_KL_BETA:-0}"
 regret_state="$work/br-regret-$iteration.npz"
 rm -f "$regret_state"
 br_tournament="${HAWK_BR_TOURNAMENT:-0}"
+br_rollouts="${HAWK_BR_ROLLOUTS:-4}"
+br_runouts="${HAWK_BR_RUNOUTS:-16}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
   echo "=== BR round $round / $br_rounds: collect $hands" >&2
-  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows")
+  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts")
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda

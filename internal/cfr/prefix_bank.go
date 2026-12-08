@@ -68,7 +68,7 @@ func BankedHandRegretRoot(ctx context.Context, rules poker.Rules, b poker.HandBo
 	if err != nil {
 		return RootEstimate{TargetHand: b.Hand}, err
 	}
-	return walkSettledHand(ctx, s, treeSeed, seat, iteration, table, b.Hand, rules.TotalChips(), fork, c, actions, emit)
+	return walkSettledHand(ctx, s, treeSeed, seat, iteration, table, b.Hand, rules.TotalChips(), fork, c, actions, 0, 0, emit)
 }
 
 func bankedHandState(rules poker.Rules, b poker.HandBoundary, seed uint64, seat int) (poker.State, uint64, error) {

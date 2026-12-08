@@ -74,7 +74,7 @@ func HandChipRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, sea
 	if err != nil || !reached {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, nil, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, nil, 0, 0, emit)
 }
 
 // HandRegretRoot expands one preselected target hand and scores settled chip shares.
@@ -88,6 +88,26 @@ func HandRegretRoot(ctx context.Context, rules poker.Rules, seed uint64, seat, i
 // counts from a depth-aborted root escape into the shard receipt.
 func HandRegretRootObserved(ctx context.Context, rules poker.Rules, seed uint64, seat, iteration, target int, table Table,
 	fork AtomicBranches, c *Counters, actions *TraversalActions, emit func(Example) error,
+) (RootEstimate, error) {
+	return HandRegretRootRollout(ctx, rules, seed, seat, iteration, target, table, fork, c, actions, 0, 0, emit)
+}
+
+// HandRegretRootRollout is HandRegretRootObserved with paired opponent
+// samples and cheap all-in runout averaging. Rollout changes only the
+// opponent/runout streams, leaving the target hand's cards and public prefix
+// identical so repeated observations can be averaged by the caller.
+func HandRegretRootRollout(ctx context.Context, rules poker.Rules, seed uint64, seat, iteration, target int, table Table,
+	fork AtomicBranches, c *Counters, actions *TraversalActions, rollout, runouts int, emit func(Example) error,
+) (RootEstimate, error) {
+	return HandRegretRootFromRollout(ctx, rules, poker.New(rules, seed), seed, seat, iteration, target, table,
+		fork, c, actions, rollout, runouts, emit)
+}
+
+// HandRegretRootFromRollout is the same traversal from an explicit starting
+// state, used for inherited heads-up stacks without replaying a full 3-max
+// prefix.
+func HandRegretRootFromRollout(ctx context.Context, rules poker.Rules, start poker.State, seed uint64, seat, iteration, target int, table Table,
+	fork AtomicBranches, c *Counters, actions *TraversalActions, rollout, runouts int, emit func(Example) error,
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	if fork == nil || seat < 0 || seat >= poker.Seats || target < 1 {
@@ -105,24 +125,30 @@ func HandRegretRootObserved(ctx context.Context, rules poker.Rules, seed uint64,
 		}
 		tree = &actions.TreeOpponents
 	}
-	s, err := reachRegretHandObserved(ctx, poker.New(rules, seed), seat, target, table,
+	s, err := reachRegretHandObserved(ctx, start, seat, target, table,
 		poker.RNG(poker.Seed(seed, 20, uint64(seat))), c, nil, observe)
 	if err != nil || !regretHandReached(s, seat, target) {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, rollout, runouts, emit)
 }
 
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,
-	fork AtomicBranches, c *Counters, actions *ActionHistogram, emit func(Example) error,
+	fork AtomicBranches, c *Counters, actions *ActionHistogram, rollout, runouts int, emit func(Example) error,
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	stats := FullRegretStats{}
 	startStack := s.Players[seat].Stack + s.Players[seat].Paid
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
-		chipDenominator: float64(chips), chipStart: startStack, actions: actions}
-	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), fork != nil, &stats, func(e Example) error {
+		chipDenominator: float64(chips), chipStart: startStack, actions: actions,
+		rollout: rollout, runouts: runouts}
+	key := poker.Seed(seed, 957, uint64(seat))
+	if rollout != 0 {
+		key = poker.Seed(key, 1957, uint64(rollout))
+	}
+	walk.oppKey = key
+	v, err := walk.visit(ctx, s, 0, key, fork != nil, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
 	})
@@ -142,6 +168,9 @@ type terminalWalk struct {
 	chipDenominator float64
 	chipStart       int
 	actions         *ActionHistogram
+	rollout         int
+	runouts         int
+	oppKey          uint64
 }
 
 func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key uint64, allowFork bool,
@@ -172,14 +201,16 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		return 0, err
 	}
 	if s.Actor != w.seat {
-		a := treeOpponentSlot(p, key)
+		a := treeOpponentSlot(p, w.oppKey)
 		if a < 0 || legal&(1<<a) == 0 {
 			return 0, fmt.Errorf("empty or invalid opponent policy")
 		}
 		if w.actions != nil {
 			w.actions.Add(s.Active(), s.Street, s.ToCall(), a)
 		}
-		return w.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
+		child := w
+		child.oppKey = poker.Seed(w.oppKey, 1, uint64(a))
+		return child.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
 	}
 	if allowFork && bits.OnesCount8(legal) > 1 {
 		return w.split(ctx, s, depth, key, grid, legal, p, stats, emit)
@@ -261,7 +292,13 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 	var n poker.State
 	var err error
 	if w.chipDenominator > 0 {
-		n, err = s.NextInHand(move)
+		var avg float64
+		var settled bool
+		n, avg, settled, err = s.NextInHandRunouts(move, w.seat, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
+		if err == nil && settled {
+			stats.SettledHands++
+			return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+		}
 	} else {
 		n, err = s.Next(move)
 	}

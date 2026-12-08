@@ -213,6 +213,7 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 
 type stats struct {
 	nodes, leaves, rows, capped, aborted, roots atomic.Int64
+	mergeAdds, mergeUnique, mergeMulti          atomic.Int64
 }
 
 type collector struct {
@@ -250,6 +251,68 @@ func serialFork(ctx context.Context, n int, run cfr.Root, emit func(cfr.Example)
 	return nil
 }
 
+// rolloutRows averages paired samples of the same observation. The target
+// hand's cards and prefix are fixed across rollouts, so this removes
+// opponent-branch noise instead of hiding it inside a larger batch.
+type rolloutRows struct {
+	order []string
+	rows  map[string]*rolloutRow
+	adds  int
+}
+
+type rolloutRow struct {
+	obs []byte
+	sum [poker.ActionCount]float64
+	n   int
+}
+
+func newRolloutRows() *rolloutRows {
+	return &rolloutRows{rows: make(map[string]*rolloutRow)}
+}
+
+func (r *rolloutRows) add(e cfr.Example) {
+	r.adds++
+	key := string(e.Observation)
+	item := r.rows[key]
+	if item == nil {
+		item = &rolloutRow{obs: append([]byte(nil), e.Observation...)}
+		r.rows[key] = item
+		r.order = append(r.order, key)
+	}
+	for i := 0; i < len(e.Target) && i < poker.ActionCount; i++ {
+		item.sum[i] += float64(e.Target[i])
+	}
+	item.n++
+}
+
+func (r *rolloutRows) unique() int { return len(r.order) }
+
+func (r *rolloutRows) multi() int {
+	n := 0
+	for _, item := range r.rows {
+		if item.n > 1 {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *rolloutRows) examples(iteration int) []cfr.Example {
+	out := make([]cfr.Example, 0, len(r.order))
+	for _, key := range r.order {
+		item := r.rows[key]
+		if item.n == 0 {
+			continue
+		}
+		target := make([]float32, poker.ActionCount)
+		for i := range target {
+			target[i] = float32(item.sum[i] / float64(item.n))
+		}
+		out = append(out, cfr.Example{Observation: item.obs, Target: target, Iteration: int32(iteration)})
+	}
+	return out
+}
+
 // targetHand selects the hand to traverse before any cards are seen. Hand 1
 // is deliberately excluded: it carries the least information about inherited
 // tournament stacks.
@@ -270,6 +333,8 @@ func targetHand(rng *rand.Rand) int {
 	}
 }
 
+var huStacks = [][2]int{{900, 600}, {1100, 400}, {800, 700}, {1000, 500}}
+
 type collectConfig struct {
 	rules        poker.Rules
 	pool         *pool
@@ -283,6 +348,9 @@ type collectConfig struct {
 	api          *apiClient
 	run          string
 	brTournament bool
+	rollouts     int
+	runouts      int
+	huMix        float64
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -347,10 +415,22 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					if n > cfg.hands {
 						return nil
 					}
+					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
+					hu := false
+					if cfg.huMix > 0 {
+						hu = rng.Float64() < cfg.huMix
+					}
 					seat := rng.IntN(poker.Seats)
+					if hu {
+						seat = rng.IntN(2)
+					}
 					target := targetHand(rng)
 					table := cfg.pool.table(seat, rng)
-					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
+					start := poker.New(cfg.rules, seed)
+					if hu {
+						pick := huStacks[rng.IntN(len(huStacks))]
+						start = poker.NewHeadsUp(cfg.rules, seed, pick[0], rng.IntN(3))
+					}
 					var rows []cfr.Example
 					var actions cfr.TraversalActions
 					counts := &cfr.Counters{}
@@ -359,18 +439,45 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					}
 					var est cfr.RootEstimate
 					var err error
+					merged := newRolloutRows()
 					if cfg.brTournament {
 						est, err = cfr.RegretRootScheduled(ctx, cfg.rules, seed, seat, cfg.iteration, table, nil, nil,
 							cfr.RegretSchedule{Wide: true}, counts, func(e cfr.Example) error {
 								rows = append(rows, e)
 								return nil
 							})
+						for _, e := range rows {
+							merged.add(e)
+						}
 					} else {
-						est, err = cfr.HandRegretRootObserved(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions,
-							func(e cfr.Example) error {
-								rows = append(rows, e)
-								return nil
-							})
+						reached := 0
+						for rollout := 0; rollout < cfg.rollouts; rollout++ {
+							rows = rows[:0]
+							est, err = cfr.HandRegretRootFromRollout(ctx, cfg.rules, start, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, rollout, cfg.runouts,
+								func(e cfr.Example) error {
+									rows = append(rows, e)
+									return nil
+								})
+							if err != nil {
+								if errors.Is(err, cfr.ErrFullRegretDepth) {
+									continue
+								}
+								break
+							}
+							if !est.Reached {
+								continue
+							}
+							reached++
+							for _, e := range rows {
+								merged.add(e)
+							}
+						}
+						if reached > 0 && errors.Is(err, cfr.ErrFullRegretDepth) {
+							err = nil
+						}
+						if reached == 0 && err == nil {
+							err = cfr.ErrFullRegretDepth
+						}
 					}
 					st.nodes.Add(int64(counts.Nodes.Load()))
 					st.leaves.Add(int64(counts.Examples.Load()))
@@ -386,10 +493,13 @@ func collect(ctx context.Context, cfg collectConfig) error {
 						st.aborted.Add(1)
 						continue
 					}
+					st.mergeAdds.Add(int64(merged.adds))
+					st.mergeUnique.Add(int64(merged.unique()))
+					st.mergeMulti.Add(int64(merged.multi()))
 					if cfg.telemetry != nil {
 						cfg.telemetry.record(target, &actions)
 					}
-					for _, e := range rows {
+					for _, e := range merged.examples(cfg.iteration) {
 						if !c.allow(e) {
 							continue
 						}
@@ -410,9 +520,10 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	if firstErr != nil {
 		return firstErr
 	}
-	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s\n",
+	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d merged_adds=%d merged_unique=%d merged_multi=%d elapsed=%s\n",
 		cfg.hands, cfg.workers, st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
-		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), time.Since(start))
+		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(),
+		st.mergeAdds.Load(), st.mergeUnique.Load(), st.mergeMulti.Load(), time.Since(start))
 
 	return nil
 }
@@ -453,6 +564,9 @@ func main() {
 		apiURL    = flag.String("api", "", "optional Hawk dashboard API")
 		runID     = flag.String("run", "vr-hawk-v24", "Hawk run id")
 		brTourn   = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
+		rollouts  = flag.Int("rollouts", 1, "paired opponent samples per root")
+		runouts   = flag.Int("runouts", 1, "all-in board runouts per settlement")
+		huMix     = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -511,6 +625,7 @@ func main() {
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
+		rollouts: *rollouts, runouts: *runouts, huMix: *huMix,
 	}); err != nil {
 		panic(err)
 	}

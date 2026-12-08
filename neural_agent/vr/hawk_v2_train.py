@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -69,7 +70,7 @@ class RegretBook:
                             regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -84,7 +85,7 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             elif mode == "awr":
                 with torch.no_grad():
                     base = reference_model(*x).float()
-                target = awr_target(base, a, legal, temperature, clip=0.15)
+                target = awr_target(base, a, legal, awr_tau, clip=awr_clip)
             elif mode == "regret":
                 target = regret_target(a, legal)
             else:
@@ -158,6 +159,12 @@ def main():
         obs, adv, iterations = regret_book.dataset()
     else:
         obs, adv, iterations = build_dataset(corpus.rows, a.aggregate)
+    if a.mode == "awr":
+        flat = adv.abs().flatten()
+        p99 = float(torch.quantile(flat, 0.99)) if flat.numel() else 0.0
+        clip_frac = float((flat > a.awr_clip).float().mean()) if flat.numel() else 0.0
+        print(f"awr_scale rows={len(obs)} abs_mean={float(flat.mean()):.5f} "
+              f"std={float(adv.std()):.5f} p99={p99:.5f} clip_frac={clip_frac:.4f}", file=sys.stderr, flush=True)
     current = a.iteration or corpus.max_iteration or 1
     weights = age_weights(iterations, current)
     weights = (weights / weights.max().clamp_min(1e-6)).clamp_min(1e-6)
@@ -182,6 +189,7 @@ def main():
     for name, q in model.named_parameters():
         trainable = (not a.freeze_encoder or name.startswith("head.")
                      or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.")))
+                     or (a.unfreeze_encoder and name.startswith("feature_projection."))
                      or (a.unfreeze_last_block and
                          (name.startswith("encoder.encoder.layers.2.") or name.startswith("encoder.encoder.norm."))))
         q.requires_grad_(trainable)
@@ -200,6 +208,10 @@ def main():
     trainable = [(name, q) for name, q in model.named_parameters() if q.requires_grad]
     if not trainable:
         raise SystemExit("no trainable parameters after freeze")
+    total_params = sum(q.numel() for _, q in model.named_parameters())
+    train_params = sum(q.numel() for _, q in trainable)
+    print(f"trainable params={train_params} total={total_params} ({100.0*train_params/max(1,total_params):.1f}%)",
+          file=sys.stderr, flush=True)
     head = [q for name, q in trainable if name.startswith("head.")]
     body = [q for name, q in trainable if not name.startswith("head.")]
     groups = [{"params": body, "lr": a.lr}, {"params": head, "lr": a.lr_head}]
@@ -270,7 +282,8 @@ def main():
                 })
         model.eval()
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
-                           mode=a.mode, temperature=a.br_temperature, reference_model=reference_model)
+                           mode=a.mode, temperature=a.br_temperature, reference_model=reference_model,
+                           awr_tau=a.awr_tau, awr_clip=a.awr_clip)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)

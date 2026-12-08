@@ -206,6 +206,67 @@ func (s State) NextInHand(a Action) (State, error) {
 	return next, err
 }
 
+// NextInHandRunouts is NextInHand with cheap variance reduction for all-in
+// showdowns. When the action closes the hand before the river, it averages
+// the seat's final stack over independent completions of the unseen board.
+// It reports whether the hand settled and the averaged final stack.
+func (s State) NextInHandRunouts(a Action, seat, trials int, seed uint64) (State, float64, bool, error) {
+	next, err := s.apply(a)
+	if err != nil {
+		return s, 0, false, err
+	}
+	if trials < 1 {
+		trials = 1
+	}
+	var avg float64
+	var settled bool
+	next.advanceHandHook((s.Actor+1)%Seats, func(st *State, contenders uint8) {
+		settled = true
+		if trials > 1 && st.Street < 3 && bits.OnesCount8(contenders) > 1 {
+			var sum float64
+			for t := 0; t < trials; t++ {
+				c := *st
+				c.fillRunoutBoard(seed, t, contenders)
+				c.settle(contenders)
+				sum += float64(c.Players[seat].Stack)
+			}
+			avg = sum / float64(trials)
+			st.settle(contenders)
+			return
+		}
+		st.settle(contenders)
+		avg = float64(st.Players[seat].Stack)
+	})
+	return next, avg, settled, nil
+}
+
+// fillRunoutBoard replaces only cards not yet visible on the board. Hole
+// cards stay fixed, so this averages the runout rather than the deal.
+func (s *State) fillRunoutBoard(seed uint64, trial int, contenders uint8) {
+	n := [4]int{0, 3, 4, 5}[s.Street]
+	var used [52]bool
+	for i := range s.Players {
+		used[s.holes[i][0]] = true
+		used[s.holes[i][1]] = true
+	}
+	for i := 0; i < n; i++ {
+		used[s.board[i]] = true
+	}
+	var remaining [52]Card
+	count := 0
+	for c := Card(0); c < 52; c++ {
+		if !used[c] {
+			remaining[count] = c
+			count++
+		}
+	}
+	r := RNG(Seed(seed, 991, uint64(trial)))
+	r.Shuffle(count, func(i, j int) { remaining[i], remaining[j] = remaining[j], remaining[i] })
+	for i := n; i < 5; i++ {
+		s.board[i] = remaining[i-n]
+	}
+}
+
 // apply updates only betting state, without dealing or settling a hand.
 func (s State) apply(a Action) (State, error) {
 	if !s.IsLegal(a) {
@@ -355,6 +416,12 @@ func (s State) ResumeAfterHand() (State, error) {
 // advanceHand runs until a decision or a settlement, without crossing the
 // hand boundary. Both tournament and hand-only play use the same rules.
 func (s *State) advanceHand(from int) bool {
+	return s.advanceHandHook(from, nil)
+}
+
+// advanceHandHook is advanceHand with an optional settlement hook. The hook
+// receives the state just before settlement and must settle it.
+func (s *State) advanceHandHook(from int, settle func(*State, uint8)) bool {
 	for {
 		contenders := s.inHand()
 		can := s.canAct()
@@ -363,7 +430,11 @@ func (s *State) advanceHand(from int) bool {
 			return false
 		}
 		if bits.OnesCount8(contenders) == 1 || bits.OnesCount8(can) < 2 || s.Street == 3 {
-			s.settle(contenders)
+			if settle != nil {
+				settle(s, contenders)
+			} else {
+				s.settle(contenders)
+			}
 			s.Actor = -1
 			return true
 		} else {
