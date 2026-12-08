@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,7 @@ func main() {
 		jsonOut     = flag.String("json", "", "optional JSON result path")
 		label       = flag.String("label", "set", "set label")
 		lineup      = flag.String("lineup", "", "human-readable player composition")
+		namesFlag   = flag.String("names", "", "comma-separated player names")
 	)
 	flag.Parse()
 	var paths []string
@@ -262,10 +264,14 @@ func main() {
 	if *lineup == "" {
 		*lineup = strings.Join(paths, " / ")
 	}
+	names := strings.Split(*namesFlag, ",")
+	if len(names) != 3 {
+		names = []string{filepath.Base(paths[0]), filepath.Base(paths[1]), filepath.Base(paths[2])}
+	}
 	players := make([]map[string]any, 0, 3)
 	for i, path := range paths {
 		players = append(players, map[string]any{
-			"name": path, "path": path, "wins": wins[i], "win_rate": rate(i),
+			"name": strings.TrimSpace(names[i]), "path": path, "wins": wins[i], "win_rate": rate(i),
 			"profit_chips": profit[i], "hands": hands[i], "bb_per_hand": bb(i),
 		})
 	}

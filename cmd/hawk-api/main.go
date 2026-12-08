@@ -419,7 +419,8 @@ func (s *server) generation(w http.ResponseWriter, r *http.Request) {
 					lineup = a.Label
 				}
 				results = append(results, map[string]any{
-					"label": a.Label, "lineup": lineup, "seed_blocks": a.Tournaments, "win_pct": a.WinRate * 100,
+					"label": a.Label, "lineup": lineup, "players": a.Players,
+					"seed_blocks": a.Tournaments, "win_pct": a.WinRate * 100,
 					"delta_pct_points": 0.0, "bb_per_hand": a.BBPerHand, "roi": a.ROI,
 					"hu_win_pct": a.HUWinRate * 100, "hu_tournaments": a.HUTournaments,
 					"three_max_wins": a.ThreeMaxWins, "hands": a.Hands,

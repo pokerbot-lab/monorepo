@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS hawk.target_hands (
   PRIMARY KEY (run_id, iteration, hand)
 );
 ALTER TABLE hawk.arena ADD COLUMN IF NOT EXISTS lineup text NOT NULL DEFAULT '';
+ALTER TABLE hawk.arena ADD COLUMN IF NOT EXISTS players jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE hawk.iterations ADD COLUMN IF NOT EXISTS done_roots bigint NOT NULL DEFAULT 0;
 ALTER TABLE hawk.iterations ADD COLUMN IF NOT EXISTS total_roots bigint NOT NULL DEFAULT 0;
 ALTER TABLE hawk.target_hands ADD COLUMN IF NOT EXISTS format_trees jsonb NOT NULL DEFAULT '[]';
@@ -95,6 +96,7 @@ CREATE TABLE IF NOT EXISTS hawk.arena (
   iteration integer NOT NULL,
   label text NOT NULL,
   lineup text NOT NULL DEFAULT '',
+  players jsonb NOT NULL DEFAULT '[]',
   challenger text NOT NULL,
   opponent text NOT NULL,
   tournaments integer NOT NULL DEFAULT 0,
@@ -377,37 +379,48 @@ func (s *Store) Iterations(ctx context.Context, run string) ([]Iteration, error)
 	return out, rows.Err()
 }
 
+type ArenaPlayer struct {
+	Name        string  `json:"name"`
+	Path        string  `json:"path"`
+	Wins        int64   `json:"wins"`
+	WinRate     float64 `json:"win_rate"`
+	ProfitChips int64   `json:"profit_chips"`
+	Hands       int64   `json:"hands"`
+	BBPerHand   float64 `json:"bb_per_hand"`
+}
+
 type Arena struct {
-	Run           string  `json:"run"`
-	Iteration     int     `json:"iteration"`
-	Label         string  `json:"label"`
-	Lineup        string  `json:"lineup"`
-	Challenger    string  `json:"challenger"`
-	Opponent      string  `json:"opponent"`
-	Tournaments   int     `json:"tournaments"`
-	Hands         int64   `json:"hands"`
-	Wins          int64   `json:"wins"`
-	WinRate       float64 `json:"win_rate"`
-	ThreeMaxWins  int64   `json:"three_max_wins"`
-	HUTournaments int64   `json:"hu_tournaments"`
-	HUWins        int64   `json:"hu_wins"`
-	HUWinRate     float64 `json:"hu_win_rate"`
-	ProfitChips   int64   `json:"profit_chips"`
-	ROI           float64 `json:"roi"`
-	BBPerHand     float64 `json:"bb_per_hand"`
+	Run           string        `json:"run"`
+	Iteration     int           `json:"iteration"`
+	Label         string        `json:"label"`
+	Lineup        string        `json:"lineup"`
+	Players       []ArenaPlayer `json:"players"`
+	Challenger    string        `json:"challenger"`
+	Opponent      string        `json:"opponent"`
+	Tournaments   int           `json:"tournaments"`
+	Hands         int64         `json:"hands"`
+	Wins          int64         `json:"wins"`
+	WinRate       float64       `json:"win_rate"`
+	ThreeMaxWins  int64         `json:"three_max_wins"`
+	HUTournaments int64         `json:"hu_tournaments"`
+	HUWins        int64         `json:"hu_wins"`
+	HUWinRate     float64       `json:"hu_win_rate"`
+	ProfitChips   int64         `json:"profit_chips"`
+	ROI           float64       `json:"roi"`
+	BBPerHand     float64       `json:"bb_per_hand"`
 }
 
 func (s *Store) Arena(ctx context.Context, a Arena) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.arena(run_id,iteration,label,lineup,challenger,opponent,tournaments,hands,wins,win_rate,
+	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.arena(run_id,iteration,label,lineup,players,challenger,opponent,tournaments,hands,wins,win_rate,
 	three_max_wins,hu_tournaments,hu_wins,hu_win_rate,profit_chips,roi,bb_per_hand)
-	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-	ON CONFLICT(run_id,iteration,label) DO UPDATE SET lineup=EXCLUDED.lineup,challenger=EXCLUDED.challenger,opponent=EXCLUDED.opponent,
+	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+	ON CONFLICT(run_id,iteration,label) DO UPDATE SET lineup=EXCLUDED.lineup,players=EXCLUDED.players,challenger=EXCLUDED.challenger,opponent=EXCLUDED.opponent,
 	tournaments=EXCLUDED.tournaments,hands=EXCLUDED.hands,wins=EXCLUDED.wins,win_rate=EXCLUDED.win_rate,
 	three_max_wins=EXCLUDED.three_max_wins,hu_tournaments=EXCLUDED.hu_tournaments,hu_wins=EXCLUDED.hu_wins,
 	hu_win_rate=EXCLUDED.hu_win_rate,profit_chips=EXCLUDED.profit_chips,roi=EXCLUDED.roi,bb_per_hand=EXCLUDED.bb_per_hand`,
-		a.Run, a.Iteration, a.Label, a.Lineup, a.Challenger, a.Opponent, a.Tournaments, a.Hands, a.Wins, a.WinRate,
+		a.Run, a.Iteration, a.Label, a.Lineup, mustJSON(a.Players), a.Challenger, a.Opponent, a.Tournaments, a.Hands, a.Wins, a.WinRate,
 		a.ThreeMaxWins, a.HUTournaments, a.HUWins, a.HUWinRate, a.ProfitChips, a.ROI, a.BBPerHand)
 	return err
 }
@@ -415,7 +428,7 @@ func (s *Store) Arena(ctx context.Context, a Arena) error {
 func (s *Store) ArenaRows(ctx context.Context, run string) ([]Arena, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.Query(ctx, `SELECT iteration,label,lineup,challenger,opponent,tournaments,hands,wins,win_rate,three_max_wins,
+	rows, err := s.conn.Query(ctx, `SELECT iteration,label,lineup,players,challenger,opponent,tournaments,hands,wins,win_rate,three_max_wins,
 	hu_tournaments,hu_wins,hu_win_rate,profit_chips,roi,bb_per_hand FROM hawk.arena WHERE run_id=$1 ORDER BY iteration,label`, run)
 	if err != nil {
 		return nil, err
@@ -424,10 +437,12 @@ func (s *Store) ArenaRows(ctx context.Context, run string) ([]Arena, error) {
 	var out []Arena
 	for rows.Next() {
 		var x Arena
-		if err := rows.Scan(&x.Iteration, &x.Label, &x.Lineup, &x.Challenger, &x.Opponent, &x.Tournaments, &x.Hands, &x.Wins, &x.WinRate,
+		var players []byte
+		if err := rows.Scan(&x.Iteration, &x.Label, &x.Lineup, &players, &x.Challenger, &x.Opponent, &x.Tournaments, &x.Hands, &x.Wins, &x.WinRate,
 			&x.ThreeMaxWins, &x.HUTournaments, &x.HUWins, &x.HUWinRate, &x.ProfitChips, &x.ROI, &x.BBPerHand); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal(players, &x.Players)
 		x.Run = run
 		out = append(out, x)
 	}
@@ -559,4 +574,9 @@ func (s *Store) ModelRows(ctx context.Context, run string) ([]Model, error) {
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }

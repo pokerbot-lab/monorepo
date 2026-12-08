@@ -1114,10 +1114,34 @@ function arena() {
   const first = latest.parent_generation || 1;
   const n = latest.committed || latest.parent_generation;
   const recent = count => n ? `G${Math.max(first, n - count + 1)}–G${n}` : "—";
+  const detail = el("div", undefined, "surface muted");
+  detail.textContent = "Нажмите строку набора, чтобы увидеть статистику каждого игрока.";
+  const grid = absolute.length
+    ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
+    : data.length
+      ? table(["Набор", "Состав", "Seed-блоков", "Первые места", "bb/hand", "Δ п.п.", "95% ДИ"], data)
+      : undefined;
+  if (grid) {
+    const bodyRows = [...grid.querySelectorAll("tbody tr")];
+    data.forEach(([line, s], i) => {
+      const row = bodyRows[i];
+      if (!row || !s.players) return;
+      row.style.cursor = "pointer";
+      row.title = "Показать статистику игроков";
+      row.addEventListener("click", () => {
+        const players = s.players.map(p => [
+          p.name || p.path, `${num(100 * p.win_rate, 2)}%`, int(p.wins),
+          num(p.bb_per_hand, 4), int(p.hands), int(p.profit_chips),
+        ]);
+        detail.className = "surface";
+        detail.replaceChildren(el("h3", `${line} · ${s.lineup || ""}`),
+          table(["Игрок", "Первые места", "Побед", "bb/hand", "Рук", "Профит"], players));
+      });
+    });
+  }
   content.replaceChildren(section(g ? `Арена G${g.iteration}` : "Арена", generationsPicker(),
-    absolute.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
-      : data.length ? table(["Набор", "Состав", "Seed-блоков", "Первые места", "bb/hand", "Δ п.п.", "95% ДИ"], data)
-      : note("Арена для этого поколения не записана. Loss и accuracy не заменяют турнирный результат.")),
+    grid || note("Арена для этого поколения не записана. Loss и accuracy не заменяют турнирный результат."),
+    grid ? detail : document.createDocumentFragment()),
     section("Политика хранения", cards([
       ["Живые веса", matched ? recent(3) : "По исходному рецепту"],
       ["Regret replay", matched ? recent(2) : "По исходному рецепту"],

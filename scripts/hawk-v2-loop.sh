@@ -104,20 +104,21 @@ for i in $(seq "$start_cycle" "$cycles"); do
     local first="$2"
     local second="$3"
     local composition="$4"
+    local player_names="$5"
     local out="$work/arena-$i-$name.json"
     "$work/bin/hawk-arena" --python "$py" --players "$model,$first,$second" \
       --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" \
-      --label "$name" --lineup "$composition" >/dev/null 2>&1 || true
+      --label "$name" --lineup "$composition" --names "$player_names" >/dev/null 2>&1 || true
     if [[ -f $out ]]; then
       "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run=sys.argv[2], iteration=int(sys.argv[3])); open(p,"w").write(json.dumps(d))' "$out" "$run_name" "$i"
       curl -fsS -X POST "$api/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$out" >/dev/null || true
     fi
   }
   echo "=== cycle $i arena" >&2
-  run_arena dynamic "$leader" "$previous" "current / leader / previous"
-  run_arena baseline "$a2" "$a2" "current / A2 / A2"
+  run_arena dynamic "$leader" "$previous" "current / leader / previous" "current,leader,previous"
+  run_arena baseline "$a2" "$a2" "current / A2 / A2" "current,A2,A2"
   if [[ -f $br && -f $work/br-ready ]]; then
-    run_arena br "$br" "$br" "current / BR / BR"
+    run_arena br "$br" "$br" "current / BR / BR" "current,BR,BR"
   fi
   dynamic_result="$work/arena-$i-dynamic.json"
   if [[ -f $dynamic_result ]]; then
