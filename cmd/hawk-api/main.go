@@ -149,13 +149,17 @@ func (s *server) snapshot(ctx context.Context) (map[string]any, error) {
 	if current.CollectSeconds > 0 {
 		nps = float64(current.Nodes) / current.CollectSeconds
 	}
+	totalRoots := current.TotalRoots
+	if totalRoots <= 0 {
+		totalRoots = 5000
+	}
 	return map[string]any{
 		"storage": "postgres", "artifact_storage": "filesystem", "worker_transport": "loopback",
 		"run": s.run, "arm": "policy", "source": "live",
 		"stage": current.Stage, "detail": current.Detail, "device": "cuda",
 		"traverser": "hawk-collect", "iteration": current.Iteration, "iterations": s.iterations,
 		"started_at": started, "elapsed_seconds": current.CollectSeconds,
-		"unit": "roots", "done": current.Roots, "total": 50000,
+		"unit": "roots", "done": current.Roots, "total": totalRoots,
 		"nodes": current.Nodes, "nodes_per_second": nps, "examples": current.Rows,
 		"completed_tournaments": current.Roots,
 		"inference":             map[string]any{"mean_batch_size": 0, "max_batch_size": 0, "queue_p95_ms_bucket": 0},

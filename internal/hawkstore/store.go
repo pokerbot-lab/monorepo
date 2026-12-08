@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS hawk.iterations (
   finished_at timestamptz,
   hands bigint NOT NULL DEFAULT 0,
   roots bigint NOT NULL DEFAULT 0,
+  done_roots bigint NOT NULL DEFAULT 0,
+  total_roots bigint NOT NULL DEFAULT 0,
   nodes bigint NOT NULL DEFAULT 0,
   rows bigint NOT NULL DEFAULT 0,
   capped bigint NOT NULL DEFAULT 0,
@@ -58,6 +60,8 @@ CREATE TABLE IF NOT EXISTS hawk.target_hands (
   format_rows jsonb NOT NULL DEFAULT '[]',
   PRIMARY KEY (run_id, iteration, hand)
 );
+ALTER TABLE hawk.iterations ADD COLUMN IF NOT EXISTS done_roots bigint NOT NULL DEFAULT 0;
+ALTER TABLE hawk.iterations ADD COLUMN IF NOT EXISTS total_roots bigint NOT NULL DEFAULT 0;
 ALTER TABLE hawk.target_hands ADD COLUMN IF NOT EXISTS format_trees jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE hawk.target_hands ADD COLUMN IF NOT EXISTS format_rows jsonb NOT NULL DEFAULT '[]';
 CREATE TABLE IF NOT EXISTS hawk.actions (
@@ -214,12 +218,13 @@ func (s *Store) Stage(ctx context.Context, run string, iteration int, stage, det
 func (s *Store) Collect(ctx context.Context, c Collect) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.iterations(run_id,iteration,stage,detail,hands,roots,nodes,rows,capped,aborted,br,hof,fixed_draws,collect_seconds)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.iterations(run_id,iteration,stage,detail,hands,roots,done_roots,total_roots,nodes,rows,capped,aborted,br,hof,fixed_draws,collect_seconds)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT(run_id,iteration) DO UPDATE SET stage=EXCLUDED.stage,detail=EXCLUDED.detail,hands=EXCLUDED.hands,
-		roots=EXCLUDED.roots,nodes=EXCLUDED.nodes,rows=EXCLUDED.rows,capped=EXCLUDED.capped,aborted=EXCLUDED.aborted,
-		br=EXCLUDED.br,hof=EXCLUDED.hof,fixed_draws=EXCLUDED.fixed_draws,collect_seconds=EXCLUDED.collect_seconds`,
-		c.Run, c.Iteration, c.Stage, c.Detail, c.Hands, c.Roots, c.Nodes, c.Rows, c.Capped, c.Aborted, c.BR, c.Hof, c.Fixed, c.Elapsed)
+		roots=EXCLUDED.roots,done_roots=EXCLUDED.done_roots,total_roots=EXCLUDED.total_roots,nodes=EXCLUDED.nodes,rows=EXCLUDED.rows,
+		capped=EXCLUDED.capped,aborted=EXCLUDED.aborted,br=EXCLUDED.br,hof=EXCLUDED.hof,fixed_draws=EXCLUDED.fixed_draws,
+		collect_seconds=EXCLUDED.collect_seconds`,
+		c.Run, c.Iteration, c.Stage, c.Detail, c.Hands, c.Roots, c.Done, c.Total, c.Nodes, c.Rows, c.Capped, c.Aborted, c.BR, c.Hof, c.Fixed, c.Elapsed)
 	return err
 }
 
@@ -326,6 +331,8 @@ type Iteration struct {
 	Detail         string     `json:"detail"`
 	Hands          int64      `json:"hands"`
 	Roots          int64      `json:"roots"`
+	DoneRoots      int64      `json:"done_roots"`
+	TotalRoots     int64      `json:"total_roots"`
 	Nodes          int64      `json:"nodes"`
 	Rows           int64      `json:"rows"`
 	Capped         int64      `json:"capped"`
@@ -347,7 +354,7 @@ type Iteration struct {
 func (s *Store) Iterations(ctx context.Context, run string) ([]Iteration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.Query(ctx, `SELECT iteration,stage,detail,hands,roots,nodes,rows,capped,aborted,br,hof,fixed_draws,
+	rows, err := s.conn.Query(ctx, `SELECT iteration,stage,detail,hands,roots,done_roots,total_roots,nodes,rows,capped,aborted,br,hof,fixed_draws,
 		collect_seconds,train_loss,holdout_value,holdout_entropy,bundle_path,model_sha256,parameters,started_at,finished_at
 		FROM hawk.iterations WHERE run_id=$1 ORDER BY iteration`, run)
 	if err != nil {
@@ -357,7 +364,7 @@ func (s *Store) Iterations(ctx context.Context, run string) ([]Iteration, error)
 	var out []Iteration
 	for rows.Next() {
 		var x Iteration
-		if err := rows.Scan(&x.Iteration, &x.Stage, &x.Detail, &x.Hands, &x.Roots, &x.Nodes, &x.Rows, &x.Capped, &x.Aborted,
+		if err := rows.Scan(&x.Iteration, &x.Stage, &x.Detail, &x.Hands, &x.Roots, &x.DoneRoots, &x.TotalRoots, &x.Nodes, &x.Rows, &x.Capped, &x.Aborted,
 			&x.BR, &x.Hof, &x.Fixed, &x.CollectSeconds, &x.TrainLoss, &x.HoldoutValue, &x.HoldoutEntropy,
 			&x.BundlePath, &x.ModelSHA, &x.Parameters, &x.StartedAt, &x.FinishedAt); err != nil {
 			return nil, err
