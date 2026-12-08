@@ -271,17 +271,18 @@ func targetHand(rng *rand.Rand) int {
 }
 
 type collectConfig struct {
-	rules     poker.Rules
-	pool      *pool
-	hands     int
-	workers   int
-	iteration int
-	seed      uint64
-	out       string
-	cap       int
-	telemetry *telemetry
-	api       *apiClient
-	run       string
+	rules        poker.Rules
+	pool         *pool
+	hands        int
+	workers      int
+	iteration    int
+	seed         uint64
+	out          string
+	cap          int
+	telemetry    *telemetry
+	api          *apiClient
+	run          string
+	brTournament bool
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -356,11 +357,21 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					if cfg.telemetry != nil {
 						cfg.telemetry.attempt(target)
 					}
-					est, err := cfr.HandRegretRootObserved(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions,
-						func(e cfr.Example) error {
-							rows = append(rows, e)
-							return nil
-						})
+					var est cfr.RootEstimate
+					var err error
+					if cfg.brTournament {
+						est, err = cfr.RegretRootScheduled(ctx, cfg.rules, seed, seat, cfg.iteration, table, nil, nil,
+							cfr.RegretSchedule{Wide: true}, counts, func(e cfr.Example) error {
+								rows = append(rows, e)
+								return nil
+							})
+					} else {
+						est, err = cfr.HandRegretRootObserved(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions,
+							func(e cfr.Example) error {
+								rows = append(rows, e)
+								return nil
+							})
+					}
 					st.nodes.Add(int64(counts.Nodes.Load()))
 					st.leaves.Add(int64(counts.Examples.Load()))
 					st.roots.Add(1)
@@ -441,6 +452,7 @@ func main() {
 		device    = flag.String("device", "cuda", "policy server device")
 		apiURL    = flag.String("api", "", "optional Hawk dashboard API")
 		runID     = flag.String("run", "vr-hawk-v24", "Hawk run id")
+		brTourn   = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -498,7 +510,7 @@ func main() {
 	tm := newTelemetry()
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
-		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID,
+		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 	}); err != nil {
 		panic(err)
 	}
