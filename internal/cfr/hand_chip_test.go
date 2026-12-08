@@ -23,6 +23,7 @@ func TestHandChipRegretAgainstSettledBranchValues(t *testing.T) {
 	for seed := uint64(1); seed <= 32; seed++ {
 		s := poker.New(rules, seed)
 		seat := s.Actor
+		startStack := s.Players[seat].Stack + s.Players[seat].Paid
 		if wideRegretTarget(poker.RNG(poker.Seed(seed, 22, uint64(seat)))) != 1 {
 			continue
 		}
@@ -79,7 +80,7 @@ func TestHandChipRegretAgainstSettledBranchValues(t *testing.T) {
 				return nil
 			})
 		if err != nil || !found || !result.Reached || result.SettledHands <= 1 || counters.Cuts.Load() != 0 ||
-			math.Abs(result.Value-float64(stacks[1])/1500) > 1e-12 {
+			math.Abs(result.Value-float64(stacks[1]-startStack)/1500) > 1e-12 {
 			t.Fatalf("incorrect hand root %+v, exact stack %d: %v", result, stacks[1], err)
 		}
 		probes++

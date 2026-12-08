@@ -100,6 +100,12 @@ def main():
     model = torch.jit.load(str(a.model), map_location=dev)
     for q in model.parameters():
         q.requires_grad_(True)
+    # Mirror Ascent targets come from the policy that generated the corpus,
+    # not from the policy being updated in this epoch. Recomputing targets
+    # from the updated model creates a self-sharpening fixed point.
+    target_model = torch.jit.load(str(a.model), map_location=dev).eval()
+    for q in target_model.parameters():
+        q.requires_grad_(False)
     model.train()
     opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad],
                             lr=3e-4, weight_decay=a.weight_decay)
@@ -131,7 +137,9 @@ def main():
                 p = model(*x).float()
                 logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
                 if a.mode == "mirror":
-                    target = mirror_target(p, target_adv_mb, legal, a.eta, scale)
+                    with torch.no_grad():
+                        target_policy = target_model(*x).float()
+                    target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
                 else:
                     target = br_target(target_adv_mb, legal, a.br_temperature)
                 ce = masked_cross_entropy(target, logp, legal)

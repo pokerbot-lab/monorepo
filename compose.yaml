@@ -64,6 +64,26 @@ services:
       - ./monitoring/vr/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/vr/dashboards:/var/lib/grafana/dashboards:ro
 
+  hawk-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pokerlab-hawk:local
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      POKERLAB_POSTGRES_DSN: "postgres://pokerlab_vr:${VR_POSTGRES_PASSWORD:?set VR_POSTGRES_PASSWORD in .env}@127.0.0.1:15488/pokerlab_vr?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - --run
+      - vr-hawk-v24
+      - --iterations
+      - "10"
+      - --http
+      - 127.0.0.1:8788
+
 volumes:
   vr-postgres:
     external: true

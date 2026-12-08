@@ -8,8 +8,16 @@ cd "$(dirname "$0")/.."
 py="$1"; work="$2"; cycles="${3:-10}"
 [[ $py = /* && -x $py && $work = /* ]] || { echo "usage: $0 /abs/python /abs/workdir [cycles]" >&2; exit 2; }
 mkdir -p "$work/bin" "$work/rows" "$work/holdout"
-go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
-go build -o "$work/bin/hawk-api" ./cmd/hawk-api
+if [[ -n ${HAWK_COLLECTOR_BIN:-} && -x ${HAWK_COLLECTOR_BIN:-} ]]; then
+  cp "$HAWK_COLLECTOR_BIN" "$work/bin/hawk-collect"
+else
+  go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
+fi
+if [[ -n ${HAWK_API_BIN:-} && -x ${HAWK_API_BIN:-} ]]; then
+  cp "$HAWK_API_BIN" "$work/bin/hawk-api"
+else
+  go build -o "$work/bin/hawk-api" ./cmd/hawk-api
+fi
 api="${HAWK_API:-http://127.0.0.1:8788}"
 run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 if ! curl -fsS "$api/api/v1/live" >/dev/null 2>&1; then
@@ -33,6 +41,9 @@ hands="${HAWK_HANDS:-50000}"
 workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
 hold_workers="${HAWK_HOLDOUT_WORKERS:-128}"
+eta="${HAWK_ETA:-0.01}"
+eta_min="${HAWK_ETA_MIN:-0.001}"
+entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
 for i in $(seq 1 "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"
@@ -53,11 +64,22 @@ for i in $(seq 1 "$cycles"); do
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$work/train-$i" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
-      --batch 2048 --microbatch 1024 --eta 0.01 --weight-decay 1e-5 \
+      --batch 2048 --microbatch 1024 --eta "$eta" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name"
   model="$work/train-$i/model-1.pt"
+  entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$work/train-$i/history.json" 2>/dev/null || true)
+  if [[ -n $entropy ]]; then
+    if awk -v h="$entropy" -v f="$entropy_floor" 'BEGIN { exit !(h < f) }'; then
+      eta=$(awk -v e="$eta" -v m="$eta_min" 'BEGIN { x=e*0.5; if (x < m) x=m; printf "%.6f", x }')
+      echo "=== entropy $entropy < $entropy_floor; eta -> $eta" >&2
+    else
+      echo "=== holdout entropy $entropy" >&2
+    fi
+  fi
   echo "=== cycle $i package" >&2
-  "$py" -B -m neural_agent.vr.hawk_bundle "$model" "$bundle_dir/i$(printf '%05d' "$i")-pi" \
+  bundle="$bundle_dir/i$(printf '%05d' "$i")-pi"
+  if [[ -e $bundle ]]; then mv "$bundle" "$bundle.bak-$(date +%s)"; fi
+  "$py" -B -m neural_agent.vr.hawk_bundle "$model" "$bundle" \
     --run "$run_name" --iteration "$i"
   curl -fsS -X POST "$api/api/v1/ingest/model" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"role\":\"policy\",\"path\":\"$bundle_dir/i$(printf '%05d' "$i")-pi\",\"sha256\":\"$(sha256sum "$model" | cut -d' ' -f1)\",\"parameters\":0}" >/dev/null || true

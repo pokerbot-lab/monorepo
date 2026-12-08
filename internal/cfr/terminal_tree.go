@@ -118,9 +118,10 @@ func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iter
 ) (RootEstimate, error) {
 	out := RootEstimate{TargetHand: target}
 	stats := FullRegretStats{}
+	startStack := s.Players[seat].Stack + s.Players[seat].Paid
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
-		chipDenominator: float64(chips), actions: actions}
+		chipDenominator: float64(chips), chipStart: startStack, actions: actions}
 	v, err := walk.visit(ctx, s, 0, poker.Seed(seed, 957, uint64(seat)), fork != nil, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
@@ -139,6 +140,7 @@ type terminalWalk struct {
 	fork            AtomicBranches
 	c               *Counters
 	chipDenominator float64
+	chipStart       int
 	actions         *ActionHistogram
 }
 
@@ -151,7 +153,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 	if s.Terminal() || s.Players[w.seat].Finish != 0 {
 		if w.chipDenominator > 0 {
 			stats.SettledHands++
-			return float64(s.Players[w.seat].Stack) / w.chipDenominator, nil
+			return float64(s.Players[w.seat].Stack-w.chipStart) / w.chipDenominator, nil
 		}
 		if s.Winner() == w.seat {
 			stats.WinLeaves++
