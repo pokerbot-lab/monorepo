@@ -1102,10 +1102,29 @@ function arena() {
     ...(g?.results || []).map(s => [s.label || "single", s]),
     ...(g?.population?.candidates || []).flatMap(c => (c.selection_scores || []).map(s => [c.member.lineage, s])),
   ];
+  const detail = el("div", undefined, "surface muted");
+  detail.textContent = "Нажмите строку набора или кнопку «Детали», чтобы увидеть статистику каждого игрока.";
+  const showDetail = (line, s) => {
+    if (!s.players?.length) {
+      detail.className = "surface muted";
+      detail.textContent = "Для этого набора нет детализации по игрокам.";
+      return;
+    }
+    const players = s.players.map(p => [
+      p.name || p.path, `${num(100 * p.win_rate, 2)}%`, int(p.wins),
+      num(p.bb_per_hand, 4), int(p.hands), int(p.profit_chips),
+    ]);
+    detail.className = "surface";
+    detail.replaceChildren(el("h3", `${line} · ${s.lineup || ""}`),
+      table(["Игрок", "Первые места", "Побед", "bb/hand", "Рук", "Профит"], players));
+  };
   const data = scores.map(([line, s]) => {
     const ci = s.delta_pct_points_ci95;
-    return [line, s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, num(s.bb_per_hand, 4), num(s.delta_pct_points, 2),
-      ci ? `${num(ci[0], 2)} … ${num(ci[1], 2)}` : "—"];
+    const button = el("button", "Детали", "pill");
+    button.type = "button";
+    button.addEventListener("click", event => { event.stopPropagation(); showDetail(line, s); });
+    return [line, s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, num(s.bb_per_hand, 4),
+      num(s.delta_pct_points, 2), ci ? `${num(ci[0], 2)} … ${num(ci[1], 2)}` : "—", button];
   });
   const matched = latest.arm === "chip";
   const absolute = (measured?.lines || []).flatMap(line => line.lineups.map(s =>
@@ -1114,29 +1133,18 @@ function arena() {
   const first = latest.parent_generation || 1;
   const n = latest.committed || latest.parent_generation;
   const recent = count => n ? `G${Math.max(first, n - count + 1)}–G${n}` : "—";
-  const detail = el("div", undefined, "surface muted");
-  detail.textContent = "Нажмите строку набора, чтобы увидеть статистику каждого игрока.";
   const grid = absolute.length
     ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
     : data.length
-      ? table(["Набор", "Состав", "Seed-блоков", "Первые места", "bb/hand", "Δ п.п.", "95% ДИ"], data)
+      ? table(["Набор", "Состав", "Seed-блоков", "Первые места", "bb/hand", "Δ п.п.", "95% ДИ", ""], data)
       : undefined;
-  if (grid) {
+  if (grid && data.length) {
     const bodyRows = [...grid.querySelectorAll("tbody tr")];
     data.forEach(([line, s], i) => {
       const row = bodyRows[i];
-      if (!row || !s.players) return;
+      if (!row) return;
       row.style.cursor = "pointer";
-      row.title = "Показать статистику игроков";
-      row.addEventListener("click", () => {
-        const players = s.players.map(p => [
-          p.name || p.path, `${num(100 * p.win_rate, 2)}%`, int(p.wins),
-          num(p.bb_per_hand, 4), int(p.hands), int(p.profit_chips),
-        ]);
-        detail.className = "surface";
-        detail.replaceChildren(el("h3", `${line} · ${s.lineup || ""}`),
-          table(["Игрок", "Первые места", "Побед", "bb/hand", "Рук", "Профит"], players));
-      });
+      row.addEventListener("click", () => showDetail(line, s));
     });
   }
   content.replaceChildren(section(g ? `Арена G${g.iteration}` : "Арена", generationsPicker(),

@@ -55,7 +55,11 @@ func main() {
 	s := &server{store: store, run: *run, iterations: *iterations, instance: fmt.Sprintf("%s-%d", *run, time.Now().UnixNano()), static: assets}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
-	mux.Handle("GET /ui/", http.StripPrefix("/ui/", http.FileServer(http.FS(assets))))
+	ui := http.StripPrefix("/ui/", http.FileServer(http.FS(assets)))
+	mux.HandleFunc("GET /ui/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ui.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /api/v1/live", s.live)
 	mux.HandleFunc("GET /api/v1/stream", s.stream)
 	mux.HandleFunc("GET /api/v1/models", s.models)
@@ -84,6 +88,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
 }
 

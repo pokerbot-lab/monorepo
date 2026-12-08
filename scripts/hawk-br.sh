@@ -41,7 +41,9 @@ tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-1024}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
 min_rate="${HAWK_BR_MIN_WIN_RATE:-0.55}"
 echo "=== BR arena: $tournaments tournaments vs V2" >&2
-arena_out=$("$work/bin/hawk-arena" "$py" "$br" "$current" "$tournaments" "$workers" 2>&1 | tail -1)
+arena_json="$work/br-arena-$iteration.json"
+arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
+  --tournaments "$tournaments" --workers "$workers" --json "$arena_json" --label br --lineup "BR / V2 / V2" 2>&1 | tail -1)
 echo "$arena_out" >&2
 win=$(printf '%s\n' "$arena_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
 roi=$(printf '%s\n' "$arena_out" | sed -n 's/.*roi=\(-\?[0-9.]*\).*/\1/p')
@@ -51,8 +53,12 @@ if [[ -z $win ]]; then
   exit 1
 fi
 printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"roi":%s,"tournaments":%d}\n' \
-  "$iteration" "$temperature" "$win" "${roi:-0}" "$tournaments" > "$work/br-arena-$iteration.json"
+  "$iteration" "$temperature" "$win" "${roi:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
 if awk -v w="$win" -v m="$min_rate" 'BEGIN { exit !(w >= m) }'; then
+  if [[ -f $arena_json ]]; then
+    "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
+    curl -fsS -X POST "http://127.0.0.1:8788/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$arena_json" >/dev/null || true
+  fi
   touch "$work/br-ready"
   echo "BR ready: $br (win_rate=$win >= $min_rate)" >&2
 else
