@@ -150,7 +150,7 @@ func main() {
 	defer b2.Close()
 	ba := batchbroker.New(oa, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
 	defer ba.Close()
-	var wins atomic.Int64
+	var wins, huTournaments, huWins, threeMaxWins atomic.Int64
 	var profit atomic.Int64
 	var wg sync.WaitGroup
 	jobs := make(chan int)
@@ -161,12 +161,17 @@ func main() {
 			rng := poker.RNG(poker.Seed(9000, uint64(w)))
 			for id := range jobs {
 				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(9000, uint64(w), uint64(id), 1))
+				heroSeat := rng.IntN(poker.Seats)
+				reachedHU := false
 				hands := 0
 				for boundary.Hand != 0 && hands < 1000 {
+					if state.Active() == 2 {
+						reachedHU = true
+					}
 					for !state.Terminal() {
 						var slot int
 						var er error
-						if state.Actor == 0 {
+						if state.Actor == heroSeat {
 							slot, er = choose(context.Background(), state, b2, rng)
 						} else {
 							slot, er = choose(context.Background(), state, ba, rng)
@@ -187,10 +192,18 @@ func main() {
 					}
 					hands++
 				}
-				if state.Players[0].Stack > 0 && (state.Players[1].Stack == 0 && state.Players[2].Stack == 0) {
+				if state.Winner() == heroSeat {
 					wins.Add(1)
+					if reachedHU {
+						huWins.Add(1)
+					} else {
+						threeMaxWins.Add(1)
+					}
 				}
-				profit.Add(int64(state.Players[0].Stack - 500))
+				if reachedHU {
+					huTournaments.Add(1)
+				}
+				profit.Add(int64(state.Players[heroSeat].Stack - 500))
 			}
 		}(w)
 	}
@@ -199,5 +212,10 @@ func main() {
 	}
 	close(jobs)
 	wg.Wait()
-	fmt.Printf("tournaments=%d v2_wins=%d win_rate=%.4f v2_profit_chips=%d roi=%.4f\n", n, wins.Load(), float64(wins.Load())/float64(n), profit.Load(), float64(profit.Load())/float64(n*500))
+	huRate := 0.0
+	if huTournaments.Load() > 0 {
+		huRate = float64(huWins.Load()) / float64(huTournaments.Load())
+	}
+	fmt.Printf("tournaments=%d v2_wins=%d win_rate=%.4f three_max_wins=%d hu_tournaments=%d hu_wins=%d hu_win_rate=%.4f v2_profit_chips=%d roi=%.4f\n",
+		n, wins.Load(), float64(wins.Load())/float64(n), threeMaxWins.Load(), huTournaments.Load(), huWins.Load(), huRate, profit.Load(), float64(profit.Load())/float64(n*500))
 }

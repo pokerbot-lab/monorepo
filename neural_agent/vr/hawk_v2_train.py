@@ -1,6 +1,5 @@
-"""Ten mirror-ascent passes over collected Hawk external-sampling rows."""
+"""Mirror Ascent (or BR-lite) over bounded Hawk external-sampling rows."""
 import argparse
-import base64
 import json
 from pathlib import Path
 
@@ -8,97 +7,128 @@ import numpy as np
 import torch
 
 from .fit import configure_device
+from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy
+from .hawk_replay import load_all, load_reservoir
 from .observations import collate
 
 
-def load_rows(path, limit):
-    obs, adv = [], []
-    with path.open() as f:
-        for line in f:
-            r = json.loads(line)
-            obs.append(base64.b64decode(r["o"], validate=True))
-            adv.append(r["a"])
-            if len(obs) >= limit:
-                break
-    return obs, torch.tensor(adv, dtype=torch.float32)
+def build_dataset(rows):
+    obs = [r[0] for r in rows]
+    adv = torch.tensor([r[1] for r in rows], dtype=torch.float32)
+    iterations = torch.tensor([r[2] for r in rows], dtype=torch.float32)
+    return obs, adv, iterations
 
 
-def evaluate(model, obs, adv, dev, batch=256):
+def evaluate(model, obs, adv, legal_weights, dev, batch=512):
     total = n = 0
-    entropy = 0.
-    with torch.inference_mode():
+    entropy = 0.0
+    with torch.no_grad():
         for k in range(0, len(obs), batch):
             x = collate(obs[k:k + batch], dev)
             a = adv[k:k + batch].to(dev)
+            legal = x[-1]
             p = model(*x).float()
-            total += float((p * a).sum())
-            entropy -= float((p * p.clamp_min(1e-12).log()).sum())
+            total += float((p * a * legal).sum())
+            entropy += float(policy_entropy(p, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
             n += len(obs[k:k + batch])
     return {"value": total / n, "entropy": entropy / n}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("rows", type=Path)
+    p.add_argument("rows", type=Path, help="Parquet/JSONL shard, or a directory of shards")
     p.add_argument("model", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("--rows-limit", type=int, default=200000)
-    p.add_argument("--iterations", type=int, default=10)
+    p.add_argument("--holdout", type=Path, help="fresh holdout corpus; defaults to a 10% row split")
+    p.add_argument("--reservoir", type=int, default=5_000_000)
+    p.add_argument("--iteration", type=int, default=0, help="current iteration T for age weights")
+    p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--batch", type=int, default=2048)
-    p.add_argument("--microbatch", type=int, default=256)
-    p.add_argument("--eta", type=float, default=0.1)
+    p.add_argument("--microbatch", type=int, default=1024)
+    p.add_argument("--eta", type=float, default=0.01)
+    p.add_argument("--mode", choices=["mirror", "br"], default="mirror")
+    p.add_argument("--br-temperature", type=float, default=0.05)
+    p.add_argument("--weight-decay", type=float, default=1e-5)
+    p.add_argument("--entropy-beta", type=float, default=0.01)
+    p.add_argument("--entropy-threshold", type=float, default=0.1)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--seed", type=int, default=20261231)
     a = p.parse_args()
+    if a.batch < 1 or a.microbatch < 1 or a.microbatch > a.batch:
+        p.error("batch/microbatch must be positive and microbatch <= batch")
+
     dev = configure_device(a.device, 2)
-    obs, adv = load_rows(a.rows, a.rows_limit)
-    rng = np.random.default_rng(20261231)
-    order = rng.permutation(len(obs))
-    hold = order[:max(1, len(order) // 10)]
-    train = order[max(1, len(order) // 10):]
-    train_obs = [obs[i] for i in train]
-    train_adv = adv[train]
-    hold_obs = [obs[i] for i in hold]
-    hold_adv = adv[hold]
+    corpus = load_reservoir(a.rows, a.reservoir, a.seed)
+    obs, adv, iterations = build_dataset(corpus.rows)
+    current = a.iteration or corpus.max_iteration or 1
+    weights = age_weights(iterations, current)
+    weights = (weights / weights.max().clamp_min(1e-6)).clamp_min(1e-6)
+
+    if a.holdout is not None:
+        hold_rows = load_all(a.holdout)
+        hold_obs, hold_adv, hold_iter = build_dataset(hold_rows)
+        hold_weights = age_weights(hold_iter, current)
+    else:
+        rng = np.random.default_rng(a.seed)
+        order = rng.permutation(len(obs))
+        hold_n = max(1, len(order) // 10)
+        hold = torch.tensor(order[:hold_n], dtype=torch.long)
+        train = torch.tensor(order[hold_n:], dtype=torch.long)
+        hold_obs, hold_adv, hold_weights = [obs[i] for i in hold], adv[hold], weights[hold]
+        obs, adv, weights = [obs[i] for i in train], adv[train], weights[train]
+    if not obs:
+        raise SystemExit("empty training corpus")
+
     model = torch.jit.load(str(a.model), map_location=dev)
     for q in model.parameters():
         q.requires_grad_(True)
     model.train()
-    opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad], lr=3e-4)
+    opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad],
+                            lr=3e-4, weight_decay=a.weight_decay)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
-    for it in range(1, a.iterations + 1):
-        perm = rng.permutation(len(train_obs))
-        loss_sum = 0.
-        steps = 0
+    rng = np.random.default_rng(a.seed ^ 0x9E3779B9)
+    for epoch in range(1, a.epochs + 1):
+        perm = rng.permutation(len(obs))
+        loss_sum = steps = 0
         for k in range(0, len(perm), a.batch):
-            ix = perm[k:k + a.batch]
+            ix_np = perm[k:k + a.batch]
+            ix = torch.tensor(ix_np, dtype=torch.long)
+            target_adv = adv[ix].to(dev)
+            legal_weight = weights[ix].to(dev)
+            total_weight = legal_weight.sum().clamp_min(1e-6)
+            scale = target_adv.std().clamp_min(1e-6)
             opt.zero_grad(set_to_none=True)
-            logical = 0
-            for j in range(0, len(ix), a.microbatch):
-                sub = ix[j:j + a.microbatch]
-                x = collate([train_obs[i] for i in sub], dev)
-                target_adv = train_adv[sub].to(dev)
+            for j in range(0, len(ix_np), a.microbatch):
+                sub = ix_np[j:j + a.microbatch]
+                x = collate([obs[i] for i in sub], dev)
                 legal = x[-1]
-                with torch.no_grad():
-                    p = model(*x).float().clamp_min(1e-12)
-                    logp = torch.where(legal, p.log(), torch.zeros_like(p))
-                    scale = target_adv.std().clamp_min(1e-6)
-                    target = torch.softmax(logp + a.eta * target_adv / scale, -1)
-                p = model(*x).float().clamp_min(1e-12)
-                logp = torch.where(legal, p.log(), torch.zeros_like(p))
-                loss = -(target * logp).sum(1).mean()
-                (loss * len(sub) / len(ix)).backward()
-                logical += len(sub)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
+                target_adv_mb = adv[sub].to(dev)
+                legal_weight_mb = weights[sub].to(dev)
+                p = model(*x).float()
+                logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
+                if a.mode == "mirror":
+                    target = mirror_target(p, target_adv_mb, legal, a.eta, scale)
+                else:
+                    target = br_target(target_adv_mb, legal, a.br_temperature)
+                ce = masked_cross_entropy(target, logp, legal)
+                if a.entropy_beta > 0:
+                    h = policy_entropy(p, legal)
+                    if float(h.mean().detach()) < a.entropy_threshold:
+                        ce = ce - a.entropy_beta * h
+                loss = (ce * legal_weight_mb).sum() / total_weight
+                (loss * len(sub) / len(ix_np)).backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
-            loss_sum += float(loss)
+            loss_sum += float(loss.detach())
             steps += 1
         model.eval()
-        metrics = evaluate(model, hold_obs, hold_adv, dev)
+        metrics = evaluate(model, hold_obs, hold_adv, hold_weights, dev)
         model.train()
-        row = dict(iteration=it, train_loss=loss_sum / steps, holdout=metrics)
+        row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
+                   rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)
         history.append(row)
-        torch.jit.save(model, str(a.out / f"model-{it}.pt"))
+        torch.jit.save(model, str(a.out / f"model-{epoch}.pt"))
         (a.out / "history.json").write_text(json.dumps(history, indent=2))
         print(json.dumps(row), flush=True)
 

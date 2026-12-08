@@ -1,0 +1,76 @@
+package main
+
+import (
+	"math/rand/v2"
+	"testing"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/poker"
+)
+
+func TestTargetHandNeverTraversesFirstHand(t *testing.T) {
+	rng := poker.RNG(7)
+	seen := map[int]int{}
+	for i := 0; i < 100_000; i++ {
+		h := targetHand(rng)
+		if h < 2 || h > 24 {
+			t.Fatalf("target hand %d outside [2,24]", h)
+		}
+		seen[h]++
+	}
+	for _, h := range []int{2, 5, 10, 24} {
+		if seen[h] == 0 {
+			t.Fatalf("target hand %d was never sampled", h)
+		}
+	}
+}
+
+func TestPoolDrawsSixtyFiveTwentyFiveTen(t *testing.T) {
+	current := &agent{name: "current"}
+	a2 := &agent{name: "a2"}
+	br := &agent{name: "br"}
+	hof := []*agent{{name: "hof"}}
+	p := &pool{current: current, a2: a2, br: br, hof: hof}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := 0; i < 100_000; i++ {
+		p.table(rng.IntN(poker.Seats), rng)
+	}
+	brDraws, hofDraws := p.brDraws.Load(), p.hofDraws.Load()
+	if brDraws < 24_000 || brDraws > 26_000 {
+		t.Fatalf("BR draws = %d, want ~25000", brDraws)
+	}
+	if hofDraws < 9_000 || hofDraws > 11_000 {
+		t.Fatalf("HoF draws = %d, want ~10000", hofDraws)
+	}
+}
+
+func TestCollectorCapsIdenticalInfoStates(t *testing.T) {
+	st := &stats{}
+	c := newCollector(2, st)
+	e := cfr.Example{Observation: []byte("same-info-state"), Target: []float32{1, 0, 0, 0, 0, 0}}
+	if !c.allow(e) || !c.allow(e) {
+		t.Fatal("first two rows must be accepted")
+	}
+	if c.allow(e) {
+		t.Fatal("third row must be capped")
+	}
+	if st.capped.Load() != 1 {
+		t.Fatalf("capped = %d, want 1", st.capped.Load())
+	}
+}
+
+func TestPoolFallsBackWhenOptionalModelsAreAbsent(t *testing.T) {
+	p := &pool{current: &agent{name: "current"}, a2: &agent{name: "a2"}}
+	rng := rand.New(rand.NewPCG(3, 4))
+	for i := 0; i < 1000; i++ {
+		table := p.table(rng.IntN(poker.Seats), rng)
+		for seat, a := range table {
+			if a == nil {
+				t.Fatalf("seat %d has no policy", seat)
+			}
+		}
+	}
+	if p.brDraws.Load() == 0 || p.hofDraws.Load() == 0 {
+		t.Fatal("fallback draws were not counted")
+	}
+}

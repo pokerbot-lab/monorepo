@@ -6,20 +6,24 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 	"pokerlab/internal/batchbroker"
+	"pokerlab/internal/cfr"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
-	"pokerlab/internal/wire"
 )
 
 type oracle struct {
@@ -31,8 +35,8 @@ type oracle struct {
 	hits, sent, batches int
 }
 
-func newOracle(python, model string) (*oracle, error) {
-	cmd := exec.Command(python, "-B", "-m", "neural_agent.vr.hawk_policy_server", model, "--device", "cuda")
+func newOracle(python, model, device string) (*oracle, error) {
+	cmd := exec.Command(python, "-B", "-m", "neural_agent.vr.hawk_policy_server", model, "--device", device)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -49,7 +53,13 @@ func newOracle(python, model string) (*oracle, error) {
 	s.Buffer(make([]byte, 1<<20), 64<<20)
 	return &oracle{cmd: cmd, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: make(map[string][6]float32)}, nil
 }
-func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
+
+func (o *oracle) Close() {
+	_ = o.in.Flush()
+	_ = o.cmd.Process.Kill()
+	_ = o.cmd.Wait()
+}
+
 func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]batchbroker.Response, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -101,210 +111,160 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 	return out, nil
 }
 
-type stats struct{ nodes, leaves, calls, rows, capped int }
+// agent is one seat policy: either a TorchScript model behind the local
+// policy server, or a scripted bot. cfr calls it with the serialized
+// observation it already has, but the broker expects its own bytes.
+type agent struct {
+	name   string
+	broker *batchbroker.Broker
+	bot    uint8
+}
+
+func (a *agent) distribution(ctx context.Context, s poker.State) (cfr.Distribution, error) {
+	_, legal := s.Grid()
+	if a.bot != 0 {
+		d, err := vr.ScriptedBot(ctx, a.bot, s.Observation())
+		if err != nil {
+			return cfr.Distribution{}, err
+		}
+		values := [poker.ActionCount]float32{}
+		for i, v := range d {
+			values[i] = float32(v)
+		}
+		return cfr.FromNetwork(values, legal, false), nil
+	}
+	obs, err := proto.Marshal(s.Observation())
+	if err != nil {
+		return cfr.Distribution{}, err
+	}
+	res, err := a.broker.Infer(ctx, batchbroker.Request{Observation: obs})
+	if err != nil {
+		return cfr.Distribution{}, err
+	}
+	return cfr.FromNetwork(res.Values, legal, false), nil
+}
+
+func (a *agent) cfrAgent() cfr.Agent {
+	return func(ctx context.Context, s poker.State, _ []byte) (cfr.Distribution, error) {
+		return a.distribution(ctx, s)
+	}
+}
+
+type pool struct {
+	current  *agent
+	a2       *agent
+	br       *agent
+	hof      []*agent
+	brDraws  atomic.Int64
+	hofDraws atomic.Int64
+}
+
+// table draws one complete table before cards. The learner always occupies
+// the traverser seat; the two opponents are independent draws:
+// 65% current, 25% BR/archive, 10% Hall of Fame.
+func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
+	t := cfr.Table{p.current.cfrAgent(), p.current.cfrAgent(), p.current.cfrAgent()}
+	seats := make([]int, 0, poker.Seats-1)
+	for s := 0; s < poker.Seats; s++ {
+		if s != traverser {
+			seats = append(seats, s)
+		}
+	}
+	sort.Ints(seats)
+	opponent := seats[rng.IntN(len(seats))]
+	switch draw := rng.Float64(); {
+	case draw < 0.25:
+		if p.br != nil {
+			t[opponent] = p.br.cfrAgent()
+		} else if p.a2 != nil {
+			t[opponent] = p.a2.cfrAgent()
+		}
+		p.brDraws.Add(1)
+	case draw < 0.35:
+		if len(p.hof) != 0 {
+			t[opponent] = p.hof[rng.IntN(len(p.hof))].cfrAgent()
+		} else if p.a2 != nil {
+			t[opponent] = p.a2.cfrAgent()
+		}
+		p.hofDraws.Add(1)
+	}
+	return t
+}
+
+type stats struct {
+	nodes, leaves, rows, capped, aborted, roots atomic.Int64
+}
+
 type collector struct {
 	mu   sync.Mutex
-	w    *bufio.Writer
 	seen map[[32]byte]int
 	cap  int
 	st   *stats
 }
 
-func (c *collector) flush() { c.mu.Lock(); defer c.mu.Unlock(); _ = c.w.Flush() }
-func (c *collector) record(obs []byte, target [6]float32) {
-	h := sha256.Sum256(obs)
+func newCollector(cap int, st *stats) *collector {
+	return &collector{seen: make(map[[32]byte]int), cap: cap, st: st}
+}
+
+func (c *collector) allow(e cfr.Example) bool {
+	h := sha256.Sum256(e.Observation)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.seen[h] >= c.cap {
-		c.st.capped++
-		return
+		c.st.capped.Add(1)
+		return false
 	}
 	c.seen[h]++
-	b, _ := json.Marshal(struct {
-		O string     `json:"o"`
-		A [6]float32 `json:"a"`
-	}{base64.StdEncoding.EncodeToString(obs), target})
-	_, _ = c.w.Write(append(b, '\n'))
-	c.st.rows++
+	return true
 }
 
-// 0 is the current V2, 6 is A2 I236, 1..5 are scripted bots.
-func probabilities(ctx context.Context, kind uint8, obs []byte, v2, a2 *batchbroker.Broker, bot *wire.Observation) ([6]float64, error) {
-	if kind == 0 || kind == 6 {
-		b := v2
-		if kind == 6 {
-			b = a2
+func serialFork(ctx context.Context, n int, run cfr.Root, emit func(cfr.Example) error) error {
+	for i := 0; i < n; i++ {
+		if err := run(ctx, i, emit); err != nil {
+			return err
 		}
-		res, e := b.Infer(ctx, batchbroker.Request{Observation: obs})
-		if e != nil {
-			return [6]float64{}, e
-		}
-		p := [6]float64{}
-		for i, v := range res.Values {
-			p[i] = float64(v)
-		}
-		return p, nil
 	}
-	d, e := vr.ScriptedBot(ctx, kind, bot)
-	if e != nil {
-		return [6]float64{}, e
-	}
-	p := [6]float64{}
-	for i, v := range d {
-		p[i] = v
-	}
-	return p, nil
+	return nil
 }
 
-func sample(ctx context.Context, s poker.State, kind uint8, v2, a2 *batchbroker.Broker, rng *rand.Rand, st *stats) (int, error) {
-	o, e := proto.Marshal(s.Observation())
-	if e != nil {
-		return 0, e
-	}
-	p, e := probabilities(ctx, kind, o, v2, a2, s.Observation())
-	if e != nil {
-		return 0, e
-	}
-	st.calls++
-	_, legal := s.Grid()
-	var total float64
-	d := vr.Distribution{}
-	for i, v := range p {
-		if legal&(1<<i) != 0 {
-			d[i] = v
-			total += v
+// targetHand selects the hand to traverse before any cards are seen. Hand 1
+// is deliberately excluded: it carries the least information about inherited
+// tournament stacks.
+func targetHand(rng *rand.Rand) int {
+	switch draw := rng.IntN(100); {
+	case draw < 45:
+		return 2 + rng.IntN(3) // hands 2-4
+	case draw < 75:
+		return 5 + rng.IntN(5) // hands 5-9
+	default:
+		h := 10
+		for h < 24 && rng.IntN(100) < 65 {
+			h++
 		}
+		return h
 	}
-	if total <= 0 {
-		return 0, fmt.Errorf("empty policy")
-	}
-	for i := range d {
-		d[i] /= total
-	}
-	return vr.Draw(d, legal, rng.Float64())
 }
 
-func external(ctx context.Context, s poker.State, types [poker.Seats]uint8, start [poker.Seats]int, v2, a2 *batchbroker.Broker, rng *rand.Rand, c *collector) (float64, error) {
-	c.st.nodes++
-	if s.Terminal() {
-		c.st.leaves++
-		return float64(s.Players[0].Stack-start[0]) / 1500, nil
-	}
-	grid, legal := s.Grid()
-	if s.Actor == 0 {
-		o, e := proto.Marshal(s.Observation())
-		if e != nil {
-			return 0, e
-		}
-		p, e := probabilities(ctx, 0, o, v2, a2, s.Observation())
-		if e != nil {
-			return 0, e
-		}
-		c.st.calls++
-		var total float64
-		sigma := [6]float64{}
-		for i, v := range p {
-			if legal&(1<<i) != 0 {
-				sigma[i] = v
-				total += v
-			}
-		}
-		if total <= 0 {
-			return 0, fmt.Errorf("empty traverser policy")
-		}
-		values := [6]float64{}
-		mean := 0.
-		for i := range grid {
-			if legal&(1<<i) == 0 {
-				continue
-			}
-			next, e := s.NextInHand(grid[i])
-			if e != nil {
-				return 0, e
-			}
-			v, e := external(ctx, next, types, start, v2, a2, rng, c)
-			if e != nil {
-				return 0, e
-			}
-			values[i] = v
-			mean += sigma[i] / total * v
-		}
-		target := [6]float32{}
-		for i := range grid {
-			if legal&(1<<i) != 0 {
-				target[i] = float32(values[i] - mean)
-			}
-		}
-		c.record(o, target)
-		return mean, nil
-	}
-	slot, e := sample(ctx, s, types[s.Actor], v2, a2, rng, c.st)
-	if e != nil {
-		return 0, e
-	}
-	next, e := s.NextInHand(grid[slot])
-	if e != nil {
-		return 0, e
-	}
-	return external(ctx, next, types, start, v2, a2, rng, c)
+type collectConfig struct {
+	rules     poker.Rules
+	pool      *pool
+	hands     int
+	workers   int
+	iteration int
+	seed      uint64
+	out       string
+	cap       int
 }
 
-func playout(ctx context.Context, s poker.State, types [poker.Seats]uint8, v2, a2 *batchbroker.Broker, rng *rand.Rand, st *stats) (poker.State, error) {
-	for !s.Terminal() {
-		grid, _ := s.Grid()
-		slot, e := sample(ctx, s, types[s.Actor], v2, a2, rng, st)
-		if e != nil {
-			return s, e
-		}
-		s, e = s.NextInHand(grid[slot])
-		if e != nil {
-			return s, e
-		}
+func collect(ctx context.Context, cfg collectConfig) error {
+	if cfg.hands < 1 || cfg.workers < 1 || cfg.iteration < 1 || cfg.out == "" {
+		return fmt.Errorf("invalid collection settings")
 	}
-	return s, nil
-}
-
-func main() {
-	if len(os.Args) < 6 || len(os.Args) > 7 {
-		fmt.Fprintln(os.Stderr, "usage: hawk-collect PY V2 A2 OUT [WORKERS]")
-		os.Exit(2)
+	if err := os.MkdirAll(cfg.out, 0o755); err != nil {
+		return err
 	}
-	py, v2m, a2m, out := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
-	workers := 512
-	if len(os.Args) == 7 {
-		fmt.Sscan(os.Args[5], &workers)
-	}
-	if workers < 1 {
-		workers = 1
-	}
-	rules, e := poker.LoadRules("config/spin3x4-vr.json")
-	if e != nil {
-		panic(e)
-	}
-	rules.ExactBlindClock = true
-	o2, e := newOracle(py, v2m)
-	if e != nil {
-		panic(e)
-	}
-	defer o2.Close()
-	oa, e := newOracle(py, a2m)
-	if e != nil {
-		panic(e)
-	}
-	defer oa.Close()
-	b2 := batchbroker.New(o2, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-	defer b2.Close()
-	ba := batchbroker.New(oa, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-	defer ba.Close()
-	f, e := os.Create(out)
-	if e != nil {
-		panic(e)
-	}
-	w := bufio.NewWriterSize(f, 1<<20)
-	defer f.Close()
 	st := &stats{}
-	c := &collector{w: w, seen: make(map[[32]byte]int), cap: 10, st: st}
-	const hands = 20000
+	c := newCollector(cfg.cap, st)
 	var done atomic.Int64
 	start := time.Now()
 	stop := make(chan struct{})
@@ -318,62 +278,161 @@ func main() {
 			case <-t.C:
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
-				fmt.Printf("progress hands=%d nodes=%d rows=%d capped=%d elapsed=%s heap=%dMB\n", done.Load(), st.nodes, st.rows, st.capped, time.Since(start), m.HeapAlloc>>20)
+				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d br=%d hof=%d elapsed=%s heap=%dMB\n",
+					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
+					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start), m.HeapAlloc>>20)
 			}
 		}
 	}()
+	defer close(stop)
+	perWorker := (cfg.hands + cfg.workers - 1) / cfg.workers
 	var wg sync.WaitGroup
-	for wi := 0; wi < workers; wi++ {
+	var firstErr error
+	var firstOnce sync.Once
+	for wi := 0; wi < cfg.workers; wi++ {
 		wg.Add(1)
 		go func(wi int) {
 			defer wg.Done()
-			rng := poker.RNG(poker.Seed(424242, uint64(wi), 7))
-			var state poker.State
-			var boundary poker.HandBoundary
-			for {
-				n := done.Add(1)
-				if n > hands {
-					return
+			path := filepath.Join(cfg.out, fmt.Sprintf("worker-%05d.parquet", wi))
+			budget := &cfr.DatasetBudget{Limit: 0}
+			err := cfr.WriteShard(ctx, path, budget, func(emit func(cfr.Example) error) error {
+				rng := poker.RNG(poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), 17))
+				for j := 0; j < perWorker; j++ {
+					n := int(done.Add(1))
+					if n > cfg.hands {
+						return nil
+					}
+					seat := rng.IntN(poker.Seats)
+					target := targetHand(rng)
+					table := cfg.pool.table(seat, rng)
+					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
+					var rows []cfr.Example
+					counts := &cfr.Counters{}
+					est, err := cfr.HandRegretRoot(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts,
+						func(e cfr.Example) error {
+							rows = append(rows, e)
+							return nil
+						})
+					st.nodes.Add(int64(counts.Nodes.Load()))
+					st.leaves.Add(int64(counts.Examples.Load()))
+					st.roots.Add(1)
+					if err != nil {
+						if errors.Is(err, cfr.ErrFullRegretDepth) {
+							st.aborted.Add(1)
+							continue
+						}
+						return err
+					}
+					if !est.Reached {
+						st.aborted.Add(1)
+						continue
+					}
+					for _, e := range rows {
+						if !c.allow(e) {
+							continue
+						}
+						if err := emit(e); err != nil {
+							return err
+						}
+						st.rows.Add(1)
+					}
 				}
-				if state.Players[0].Stack == 0 || boundary.Hand == 0 {
-					boundary, state = poker.FirstTournamentHand(rules, poker.Seed(424242, uint64(wi), uint64(n), 1))
-				}
-				types := [poker.Seats]uint8{0, 0, 0}
-				switch n % 100 {
-				case 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89:
-					types[1+int(rng.IntN(2))] = uint8(1 + rng.IntN(vr.ScriptedBots))
-				case 90, 91, 92, 93, 94, 95, 96, 97, 98, 99:
-					types[1+int(rng.IntN(2))] = 6
-				}
-				var stacks [poker.Seats]int
-				for j := range stacks {
-					stacks[j] = state.Players[j].Stack
-				}
-				if _, e := external(context.Background(), state, types, stacks, b2, ba, rng, c); e != nil {
-					panic(e)
-				}
-				settled, e := playout(context.Background(), state, types, b2, ba, rng, st)
-				if e != nil {
-					panic(e)
-				}
-				boundary, state, e = settled.FollowingTournamentHand()
-				if e != nil {
-					panic(e)
-				}
-				if n%1000 == 0 {
-					c.flush()
-				}
+				return nil
+			})
+			if err != nil {
+				firstOnce.Do(func() { firstErr = err })
 			}
 		}(wi)
 	}
 	wg.Wait()
-	close(stop)
-	if e := w.Flush(); e != nil {
-		panic(e)
+	if firstErr != nil {
+		return firstErr
 	}
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	queries := o2.hits + o2.sent + oa.hits + oa.sent
-	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d queries=%d batches=%d cache_hits=%d rows=%d capped=%d elapsed=%s heap=%dMB sys=%dMB\n", hands, workers, st.nodes, st.leaves, queries, o2.batches+oa.batches, o2.hits+oa.hits, st.rows, st.capped, time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
-	_ = runtime.MemStats{}
+	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d br=%d hof=%d elapsed=%s\n",
+		cfg.hands, cfg.workers, st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
+		cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start))
+	return nil
+}
+
+func findHof(dir string, limit int) []string {
+	if dir == "" {
+		return nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*", "model.pt"))
+	sort.Strings(matches)
+	if limit > 0 && len(matches) > limit {
+		matches = matches[len(matches)-limit:]
+	}
+	return matches
+}
+
+func main() {
+	var (
+		python    = flag.String("python", "", "Python executable")
+		model     = flag.String("model", "", "current V2 TorchScript policy")
+		a2        = flag.String("a2", "", "A2-I236 baseline TorchScript policy")
+		br        = flag.String("br", "", "optional BR TorchScript policy")
+		hofDir    = flag.String("hof-dir", "", "directory with archived V2 bundles")
+		hofLimit  = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
+		out       = flag.String("out", "", "output directory for Parquet shards")
+		hands     = flag.Int("hands", 50000, "number of tournament roots")
+		workers   = flag.Int("workers", 512, "concurrent roots")
+		iteration = flag.Int("iteration", 1, "iteration number written into every row")
+		seed      = flag.Uint64("seed", 424242, "master seed")
+		capRows   = flag.Int("cap", 10, "maximum rows per info-state")
+		device    = flag.String("device", "cuda", "policy server device")
+	)
+	flag.Parse()
+	if *python == "" || *model == "" || *a2 == "" || *out == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if *workers < 1 || *hands < 1 || *iteration < 1 || *capRows < 1 {
+		fmt.Fprintln(os.Stderr, "workers, hands, iteration and cap must be positive")
+		os.Exit(2)
+	}
+	rules, err := poker.LoadRules("config/spin3x4-vr.json")
+	if err != nil {
+		panic(err)
+	}
+	rules.ExactBlindClock = true
+
+	makeAgent := func(path, name string) (*agent, error) {
+		o, err := newOracle(*python, path, *device)
+		if err != nil {
+			return nil, err
+		}
+		b := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+		return &agent{name: name, broker: b}, nil
+	}
+	current, err := makeAgent(*model, "current")
+	if err != nil {
+		panic(err)
+	}
+	baseline, err := makeAgent(*a2, "a2")
+	if err != nil {
+		panic(err)
+	}
+	var brAgent *agent
+	if *br != "" {
+		brAgent, err = makeAgent(*br, "br")
+		if err != nil {
+			panic(err)
+		}
+	}
+	var hof []*agent
+	for i, path := range findHof(*hofDir, *hofLimit) {
+		a, err := makeAgent(path, fmt.Sprintf("hof-%d", i))
+		if err != nil {
+			panic(err)
+		}
+		hof = append(hof, a)
+	}
+	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof}
+	if err := collect(context.Background(), collectConfig{
+		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
+		seed: *seed, out: *out, cap: *capRows,
+	}); err != nil {
+		panic(err)
+	}
 }
