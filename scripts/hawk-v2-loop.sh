@@ -142,5 +142,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
       run_arena br "$br" "$br" "current / BR / BR" "current,BR,BR"
     fi
   fi
+  curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
+    -d "{\"run\":\"$run_name\",\"iteration\":$i,\"stage\":\"complete\",\"detail\":\"Hawk iteration complete\",\"done\":$hands,\"total\":$hands}" >/dev/null || true
 done
 echo "Hawk V2 cycles complete: $model"
