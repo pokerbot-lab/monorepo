@@ -40,6 +40,9 @@ br_tournament="${HAWK_BR_TOURNAMENT:-0}"
 br_rollouts="${HAWK_BR_ROLLOUTS:-4}"
 br_runouts="${HAWK_BR_RUNOUTS:-16}"
 br_hu_mix="${HAWK_BR_HU_MIX:-0}"
+br_spread_min="${HAWK_BR_SPREAD_MIN:-0.02}"
+br_tau="${HAWK_BR_TAU:-}"
+br_freeze_feature="${HAWK_BR_FREEZE_FEATURE:-0}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
@@ -48,15 +51,17 @@ for round in $(seq 1 "$br_rounds"); do
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
-  if (( round <= 2 )); then awr_tau=0.03; else awr_tau=0.04; fi
+  if [[ -n $br_tau ]]; then awr_tau="$br_tau"; elif (( round <= 2 )); then awr_tau=0.03; else awr_tau=0.04; fi
+  freeze_arg=()
+  if [[ $br_freeze_feature == 1 ]]; then freeze_arg+=(--freeze-feature-projection); fi
   echo "=== BR round $round / $br_rounds: fit $br_epochs epochs (tau=$awr_tau)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 256 --microbatch 256 \
-      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip 0.15 --spread-weight-min 0.02 --br-temperature "$temperature" \
+      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip 0.15 --spread-weight-min "$br_spread_min" --br-temperature "$temperature" \
       --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
-      --api "$api" --run "$run_name" --head br --line "br-I$round"
+      --api "$api" --run "$run_name" --head br --line "br-I$round" "${freeze_arg[@]}"
   cp "$train/model-$br_epochs.pt" "$br"
 done
 

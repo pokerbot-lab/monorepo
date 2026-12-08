@@ -129,6 +129,8 @@ def main():
     p.add_argument("--awr-clip", type=float, default=0.15)
     p.add_argument("--spread-weight-min", type=float, default=0.0,
                    help="AWR row weight floor by legal advantage spread; 0 disables")
+    p.add_argument("--freeze-feature-projection", action="store_true",
+                   help="with --unfreeze-encoder, keep the global feature projection frozen")
     p.add_argument("--lr-head", type=float, default=1e-4)
     p.add_argument("--aggregate", action="store_true", help="average advantage rows by info-state before fitting")
     p.add_argument("--regret-state", type=Path, default=None, help="persistent cumulative regret table")
@@ -190,7 +192,7 @@ def main():
     model = torch.jit.load(str(a.model), map_location=dev)
     for name, q in model.named_parameters():
         trainable = (not a.freeze_encoder or name.startswith("head.")
-                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.") or name.startswith("feature_projection.")))
+                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.") or (a.freeze_feature_projection and name.startswith("feature_projection."))))
                      or (a.unfreeze_last_block and
                          (name.startswith("encoder.encoder.layers.2.") or name.startswith("encoder.encoder.norm."))))
         q.requires_grad_(trainable)
