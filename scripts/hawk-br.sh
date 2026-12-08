@@ -28,11 +28,11 @@ fi
 cp "$current" "$br"
 cp "$br" "$work/br-initial-$iteration.pt"
 rm -f "$work/br-ready" "$work/br-weak"
-temperature="${HAWK_BR_TEMPERATURE:-1.0}"
+temperature="${HAWK_BR_TEMPERATURE:-0.1}"
 br_lr="${HAWK_BR_LR:-1e-5}"
 br_epochs="${HAWK_BR_EPOCHS:-3}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
-kl_beta="${HAWK_BR_KL_BETA:-0.5}"
+kl_beta="${HAWK_BR_KL_BETA:-0.05}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
@@ -45,7 +45,7 @@ for round in $(seq 1 "$br_rounds"); do
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 2048 --microbatch 1024 \
       --mode br --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta "$kl_beta" \
-      --freeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
+      --freeze-encoder --unfreeze-last-block --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round"
   cp "$train/model-$br_epochs.pt" "$br"
 done

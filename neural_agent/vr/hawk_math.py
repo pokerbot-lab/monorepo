@@ -14,7 +14,8 @@ def mirror_target(probabilities, advantages, legal, eta, scale):
 def br_target(advantages, legal, temperature):
     if temperature <= 0:
         raise ValueError("BR temperature must be positive")
-    return torch.softmax(advantages.masked_fill(~legal, -torch.inf) / temperature, -1)
+    scale = advantages.std().clamp_min(1e-6)
+    return torch.softmax(advantages.masked_fill(~legal, -torch.inf) / scale / temperature, -1)
 
 
 def masked_cross_entropy(target, log_probs, legal):

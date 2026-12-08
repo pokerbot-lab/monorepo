@@ -75,6 +75,7 @@ def main():
     p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
     p.add_argument("--kl-beta", type=float, default=0.0)
     p.add_argument("--freeze-encoder", action="store_true", help="train only the policy head")
+    p.add_argument("--unfreeze-last-block", action="store_true", help="with --freeze-encoder, keep the last Transformer block trainable")
     p.add_argument("--weight-decay", type=float, default=1e-5)
     p.add_argument("--entropy-beta", type=float, default=0.01)
     p.add_argument("--entropy-threshold", type=float, default=0.1)
@@ -113,7 +114,10 @@ def main():
 
     model = torch.jit.load(str(a.model), map_location=dev)
     for name, q in model.named_parameters():
-        q.requires_grad_(not a.freeze_encoder or name.startswith("head."))
+        trainable = (not a.freeze_encoder or name.startswith("head.")
+                     or (a.unfreeze_last_block and
+                         (name.startswith("encoder.encoder.layers.2.") or name.startswith("encoder.encoder.norm."))))
+        q.requires_grad_(trainable)
     # Mirror Ascent targets come from the policy that generated the corpus,
     # not from the policy being updated in this epoch. Recomputing targets
     # from the updated model creates a self-sharpening fixed point.
