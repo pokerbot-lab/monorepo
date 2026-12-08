@@ -59,6 +59,7 @@ type Runtime struct {
 	LeagueFeatureFrom        int
 	LeagueResizeFrom         int
 	LeagueExploreRestoreFrom int
+	LeagueRPassesFrom        int
 	Parent                   string
 	ParentIteration          int
 }
@@ -111,7 +112,8 @@ func (p Plan) validate(previous Plan) error {
 		previous.Version == leagueInstantVersion && p == previous.withRetunedCumulative() ||
 		previous.Version == leagueCumulativeVersion && p == previous.withHandFeatures() ||
 		previous.Version == leagueFeatureVersion && p == previous.withWidenedHeads() ||
-		previous.Version == leagueWidthVersion && p == previous.withPopulation() {
+		previous.Version == leagueWidthVersion && p == previous.withPopulation() ||
+		previous.Version == leagueExploreVersion && p == previous.withFewerRPasses() {
 		return p.validateAdvantageEpochs()
 	}
 	return fmt.Errorf("unsupported change to the frozen VR plan")
@@ -141,6 +143,9 @@ func Run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 	}
 	if rt.LeagueExploreRestoreFrom != 0 && (!resume || rt.LeagueExploreRestoreFrom <= rt.LeagueResizeFrom) {
 		return fmt.Errorf("--league-explore-restore-from requires --resume after the width boundary")
+	}
+	if rt.LeagueRPassesFrom != 0 && (!resume || rt.LeagueRPassesFrom <= rt.LeagueExploreRestoreFrom) {
+		return fmt.Errorf("--league-r-passes-from requires --resume after the population boundary")
 	}
 	if rt.LeagueCumulativeFrom != 0 && (!resume || rt.LeagueCumulativeFrom < 2 || rt.LeagueCumulativeFrom <= rt.LeagueInstantFrom) {
 		return fmt.Errorf("--league-cumulative-from requires --resume and an unfrozen boundary after the r revision")
@@ -298,6 +303,9 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 		if rt.LeagueExploreRestoreFrom > 0 && (t >= rt.LeagueExploreRestoreFrom) != (persisted.Version >= leagueExploreVersion) {
 			return fmt.Errorf("frozen plan at I%d does not match the population boundary I%d", t, rt.LeagueExploreRestoreFrom)
 		}
+		if rt.LeagueRPassesFrom > 0 && (t >= rt.LeagueRPassesFrom) != (persisted.Version >= leagueRPassesVersion) {
+			return fmt.Errorf("frozen plan at I%d does not match the R-pass boundary I%d", t, rt.LeagueRPassesFrom)
+		}
 		if rt.LeagueCumulativeFrom > 0 && (t >= rt.LeagueCumulativeFrom) != (persisted.Version >= leagueCumulativeVersion) {
 			return fmt.Errorf("frozen plan at I%d does not match the cumulative revision boundary I%d", t, rt.LeagueCumulativeFrom)
 		}
@@ -309,7 +317,9 @@ func run(ctx context.Context, b *Broker, dsn, bucket, id string, resume bool, ru
 				return err
 			}
 			current = persisted
-			if current.Version == leagueExploreVersion {
+			if current.Version == leagueRPassesVersion {
+				log.Printf("vr %s iteration=%d config_revision=%d R_epochs=3 population=70/20/10", id, t, current.Version)
+			} else if current.Version == leagueExploreVersion {
 				log.Printf("vr %s iteration=%d config_revision=%d epsilon=0.2 bots=5 population=70/20/10", id, t, current.Version)
 			} else if current.Version == leagueWidthVersion {
 				log.Printf("vr %s iteration=%d config_revision=%d width=R256/r192/Q256 epochs=4/5 epsilon=0.3", id, t, current.Version)

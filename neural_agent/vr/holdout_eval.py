@@ -58,7 +58,30 @@ def squared_errors(rows, nets, initial, clock, alpha, device):
     return [np.concatenate(a) for a in out]
 
 
+@torch.inference_mode()
+def squared_errors_variants(rows, nets, initial, clock, alpha, device, cap):
+    """Return (unclipped, clipped) row errors for each network."""
+    unclipped, clipped = [[] for _ in nets], [[] for _ in nets]
+    for k in range(0, len(rows), 128):
+        examples = rows[k:k + 128]
+        x = collate([o for _, o, _, _ in examples], device)
+        legal = x[-1]
+        raw = torch.as_tensor([a for _, _, a, _ in examples], dtype=torch.float32, device=device)
+        if initial is not None:
+            p0 = initial(*x)
+            target = cumulative_target(p0, raw, legal, clock, alpha)
+        else:
+            target = raw
+        capped = target.clamp(-cap, cap) if cap > 0 else target
+        for i, model in enumerate(nets):
+            p = initial(*x) if initial is not None and model is initial else model(*x)
+            unclipped[i].append((p - target).masked_fill(~legal, 0).square().sum(1).double().cpu().numpy())
+            clipped[i].append((p - capped).masked_fill(~legal, 0).square().sum(1).double().cpu().numpy())
+    return [np.concatenate(a) for a in unclipped], [np.concatenate(a) for a in clipped]
+
+
 def pilot_fit(job, before, pilot, cache, rows, attempts, device):
+    rows = [(e, o, t) for e, o, t, _ in rows]
     # This is deliberately not a reconstruction of the original 140k-row
     # CUDA fit. Within this isolated CPU experiment, epoch four is the exact
     # prefix of epoch eight, on the same sampled training corpus and AdamW.
@@ -122,23 +145,49 @@ def evaluate(job, cache, device):
     clock, alpha = job["iteration"] + job["offset"], job["alpha"]
     report = {k: job[k] for k in ("run", "iteration", "plan_sha256", "schedule_sha256", "seed")}
     report.update(protocol="pokerlab-vr-league-holdout-v1", metric="masked squared error per advantage row",
-                  targets="unclipped", collection_clock=clock, learners=[])
+                  targets="clipped and unclipped", collection_clock=clock, r_target_cap=job.get("r_target_cap", 0),
+                  learners=[])
     pilot = job.get("pilot")
     probe = None
     for agent, item in enumerate(job["learners"], 1):
-        rows = [(r["episode"], base64.b64decode(r["observation"], validate=True), r["target"]) for r in item["rows"]]
+        rows = [(r["episode"], base64.b64decode(r["observation"], validate=True), r["target"], r.get("group", "self")) for r in item["rows"]]
         head = {k: {w["role"]: w for w in item[k]} for k in ("before", "after")}
-        episodes = np.asarray([i for i, _, _ in rows])
+        episodes = np.asarray([i for i, _, _, _ in rows])
         a = {k: item[k] for k in ("attempts", "forced", "aborted")}
         a["exact_terminal"] = item.get("exact_terminal", 0)
         a.update(agent=agent, rows=len(rows), acting=int(len(np.unique(episodes))))
+        cap = job.get("r_target_cap", 0)
         for role in ("R", "r"):
             initial, fitted = (weight(cache, head[k][role], device) for k in ("before", "after"))
-            before, after = squared_errors(rows, [initial, fitted], initial if role == "R" else None, clock, alpha, device)
-            a[role] = paired_episode_stats(before, after, episodes, item["attempts"])
+            if role == "R":
+                unclipped, clipped = squared_errors_variants(rows, [initial, fitted], initial, clock, alpha, device, cap)
+                a["R"] = paired_episode_stats(unclipped[0], unclipped[1], episodes, item["attempts"])
+                a["R_clipped"] = paired_episode_stats(clipped[0], clipped[1], episodes, item["attempts"])
+                a["R_unclipped"] = dict(a["R"])
+            else:
+                before_loss, after_loss = squared_errors([(e, o, t) for e, o, t, _ in rows], [initial, fitted], None, clock, alpha, device)
+                a["r"] = paired_episode_stats(before_loss, after_loss, episodes, item["attempts"])
             a[role]["before_sha256"], a[role]["after_sha256"] = (head[k][role]["file"]["sha256"] for k in ("before", "after"))
+        for role, key in (("R", "R"), ("r", "r")):
+            a["by_source"] = a.get("by_source", {})
+            a["by_source"][role] = {}
+            for group in sorted({r[3] for r in rows}):
+                subset = [r for r in rows if r[3] == group]
+                if not subset:
+                    continue
+                sub_episodes = np.asarray([r[0] for r in subset])
+                if role == "R":
+                    before_net, after_net = weight(cache, head["before"]["R"], device), weight(cache, head["after"]["R"], device)
+                    unclipped, clipped = squared_errors_variants(subset, [before_net, after_net], before_net, clock, alpha, device, cap)
+                    a["by_source"][role][group] = paired_episode_stats(unclipped[0], unclipped[1], sub_episodes, item["attempts"])
+                    a["by_source"].setdefault("R_clipped", {})[group] = paired_episode_stats(clipped[0], clipped[1], sub_episodes, item["attempts"])
+                else:
+                    before_net, after_net = weight(cache, head["before"]["r"], device), weight(cache, head["after"]["r"], device)
+                    before_loss, after_loss = squared_errors([(e, o, t) for e, o, t, _ in subset], [before_net, after_net], None, clock, alpha, device)
+                    a["by_source"][role][group] = paired_episode_stats(before_loss, after_loss, sub_episodes, item["attempts"])
         report["learners"].append(a)
-        print(f'vr holdout A{agent}, {a["rows"]} rows: R {a["R"]["before"]:.5f} -> {a["R"]["after"]:.5f}; '
+        print(f'vr holdout A{agent}, {a["rows"]} rows: R unclipped {a["R"]["before"]:.5f} -> {a["R"]["after"]:.5f}; '
+              f'R clipped {a["R_clipped"]["before"]:.5f} -> {a["R_clipped"]["after"]:.5f}; '
               f'r {a["r"]["before"]:.5f} -> {a["r"]["after"]:.5f}', file=sys.stderr, flush=True)
         if pilot is not None and pilot["agent"] == agent and a["R"]["delta"] > 0:
             probe = (head["before"]["R"], rows, item["attempts"])
@@ -160,6 +209,8 @@ def main():
         json.dump(report, sys.stdout, allow_nan=False, indent=2)
         print()
     except Exception as exc:
+        import traceback
+        traceback.print_exc()
         msg = str(exc) if isinstance(exc, (ValueError, ArtifactTransferError)) else type(exc).__name__
         print("VR holdout:", msg[:256] if "://" not in msg else type(exc).__name__, file=sys.stderr)
         return 1

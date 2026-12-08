@@ -33,6 +33,7 @@ type holdoutRow struct {
 	Episode     int       `json:"episode"`
 	Observation []byte    `json:"observation"`
 	Target      vr.Values `json:"target"`
+	Group       string    `json:"group"`
 }
 
 type learnerHoldout struct {
@@ -57,16 +58,17 @@ type holdoutPilot struct {
 }
 
 type leagueHoldoutJob struct {
-	Run       string            `json:"run"`
-	Iteration int               `json:"iteration"`
-	PlanSHA   string            `json:"plan_sha256"`
-	Schedule  string            `json:"schedule_sha256"`
-	Seed      uint64            `json:"seed"`
-	Offset    int               `json:"offset"`
-	Alpha     float64           `json:"alpha"`
-	Gamma     float64           `json:"gamma"`
-	Learners  [3]learnerHoldout `json:"learners"`
-	Pilot     *holdoutPilot     `json:"pilot,omitempty"`
+	Run        string            `json:"run"`
+	Iteration  int               `json:"iteration"`
+	PlanSHA    string            `json:"plan_sha256"`
+	Schedule   string            `json:"schedule_sha256"`
+	Seed       uint64            `json:"seed"`
+	Offset     int               `json:"offset"`
+	Alpha      float64           `json:"alpha"`
+	Gamma      float64           `json:"gamma"`
+	RTargetCap float64           `json:"r_target_cap,omitempty"`
+	Learners   [3]learnerHoldout `json:"learners"`
+	Pilot      *holdoutPilot     `json:"pilot,omitempty"`
 }
 
 // Sample each learner's sealed attempt schedule without looking at whether
@@ -171,7 +173,8 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 		return err
 	}
 	job := leagueHoldoutJob{Run: opt.Run, Iteration: g.Iteration, PlanSHA: g.PlanSHA, Schedule: g.Schedule.Digest,
-		Seed: opt.Seed, Offset: p.League.Offset, Alpha: p.Recipe.Alpha, Gamma: p.Recipe.Gamma}
+		Seed: opt.Seed, Offset: p.League.Offset, Alpha: p.Recipe.Alpha, Gamma: p.Recipe.Gamma,
+		RTargetCap: p.League.RTargetCap}
 
 	log.Printf("vr holdout I%d: collecting %d independent attempts per learner", g.Iteration, opt.Attempts)
 	err = withHoldoutWorker(ctx, opt, func(ctx context.Context, w *Worker) error {
@@ -185,7 +188,8 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			return err
 		}
 		c := vr.Collection{Seed: poker.Seed(opt.Seed, 62102, p.Seed), Iteration: g.Iteration, Workers: opt.Roots,
-			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration, ExactTerminal: p.Version >= leagueFeatureVersion}
+			MaxHandDecisions: p.MaxHandDecisions, Exploration: p.League.Exploration,
+			ExactTerminal: p.Version >= leagueFeatureVersion, Bot: vr.ScriptedBot}
 		// In v17, use the same frozen behavior but score both fits against
 		// independent, uncapped advantages, not the clipped fit objective.
 		c.League, c.Critic = leagueInference(ctx, w, min(opt.Roots, 128), opt.Roots, p.Recipe.Alpha)
@@ -200,12 +204,27 @@ func LeagueHoldout(ctx context.Context, dsn, bucket string, opt LeagueHoldoutOpt
 			} else if len(ep.Critic) == 0 {
 				a.Forced++
 			}
+			group := "self"
+			for _, bot := range start.Bots {
+				if bot != 0 {
+					group = "bots"
+					break
+				}
+			}
+			if group == "self" {
+				for _, id := range start.Roster {
+					if id >= 4 {
+						group = "archives"
+						break
+					}
+				}
+			}
 			for _, row := range ep.Advantage {
 				raw, err := proto.Marshal(row.Observation)
 				if err != nil {
 					return err
 				}
-				a.Rows = append(a.Rows, holdoutRow{id, raw, row.Target})
+				a.Rows = append(a.Rows, holdoutRow{id, raw, row.Target, group})
 			}
 			if (i+1)%4096 == 0 || i+1 == len(starts) {
 				log.Printf("vr holdout I%d: %d/%d attempts", g.Iteration, i+1, len(starts))

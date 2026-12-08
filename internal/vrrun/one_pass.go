@@ -113,6 +113,9 @@ func (p Plan) validateAdvantageEpochs() error {
 	if p.Version >= leagueWidthVersion {
 		want.R, want.Instant = 4, 5
 	}
+	if p.Version >= leagueRPassesVersion {
+		want.R = 3
+	}
 	exploration := clippedExploration()
 	if p.Version == leagueWidthVersion {
 		exploration = [3]float64{.3, .3, .3}

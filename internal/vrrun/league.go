@@ -23,6 +23,7 @@ const (
 	leagueFeatureVersion    = 20
 	leagueWidthVersion      = 21
 	leagueExploreVersion    = 22
+	leagueRPassesVersion    = 23
 	leagueCumulativeLR      = 7.5e-5
 	leagueCriticParameters  = 729857
 	leagueImportanceCap     = 5.0
@@ -54,7 +55,7 @@ type LeaguePlan struct {
 var leagueBaseRoles = [...]string{"R", "r", "Q"}
 
 func leagueProfile(version int) bool {
-	return version >= leagueClippedVersion && version <= leagueExploreVersion
+	return version >= leagueClippedVersion && version <= leagueRPassesVersion
 }
 
 func clippedEpochs() AdvantageEpochs { return AdvantageEpochs{R: 8, Instant: 4} }
@@ -82,6 +83,16 @@ func (p Plan) withRetunedCumulative() Plan {
 }
 
 func proposedIterationPlan(rt Runtime, previous Plan, iteration int) ([]byte, error) {
+	if rt.LeagueRPassesFrom > 0 && iteration >= rt.LeagueRPassesFrom && previous.Version < leagueRPassesVersion {
+		if previous.Version != leagueExploreVersion || iteration != rt.LeagueRPassesFrom {
+			return nil, fmt.Errorf("R-pass revision requires an unfrozen revision-22 boundary at I%d", rt.LeagueRPassesFrom)
+		}
+		next := previous.withFewerRPasses()
+		if err := next.validate(previous); err != nil {
+			return nil, err
+		}
+		return json.Marshal(next)
+	}
 	if rt.LeagueExploreRestoreFrom > 0 && iteration >= rt.LeagueExploreRestoreFrom && previous.Version < leagueExploreVersion {
 		if previous.Version != leagueWidthVersion || iteration != rt.LeagueExploreRestoreFrom {
 			return nil, fmt.Errorf("population revision requires an unfrozen revision-21 boundary at I%d", rt.LeagueExploreRestoreFrom)
@@ -149,6 +160,12 @@ func (p Plan) withWidenedHeads() Plan {
 		MinParameters: 777217, MaxParameters: 777217}
 	p.Recipe.Q = vr.HeadBudget{Steps: p.Recipe.Q.Steps, Width: 256, Blocks: 3, FFN: 512,
 		MinParameters: 2080769, MaxParameters: 2080769}
+	return p
+}
+
+func (p Plan) withFewerRPasses() Plan {
+	p.Version = leagueRPassesVersion
+	p.AdvantageEpochs.R = 3
 	return p
 }
 
