@@ -94,7 +94,9 @@ for i in $(seq 1 "$cycles"); do
   curl -fsS -X POST "$api/api/v1/ingest/model" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"role\":\"policy\",\"path\":\"$bundle_dir/i$(printf '%05d' "$i")-pi\",\"sha256\":\"$(sha256sum "$model" | cut -d' ' -f1)\",\"parameters\":0}" >/dev/null || true
   run_arena() {
-    local label="$1" opponent="$2" out="$work/arena-$i-$label.json"
+    local label="$1"
+    local opponent="$2"
+    local out="$work/arena-$i-$label.json"
     "$work/bin/hawk-arena" --python "$py" --challenger "$model" --opponent "$opponent" \
       --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" --label "$label" >/dev/null 2>&1 || true
     if [[ -f $out ]]; then
