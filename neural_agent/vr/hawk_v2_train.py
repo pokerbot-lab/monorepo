@@ -9,12 +9,26 @@ import numpy as np
 import torch
 
 from .fit import configure_device
-from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy
+from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target
 from .hawk_replay import load_all, load_reservoir
 from .observations import collate
 
 
-def build_dataset(rows):
+def build_dataset(rows, aggregate=False):
+    if aggregate:
+        merged = {}
+        for obs, target, iteration in rows:
+            item = merged.get(obs)
+            if item is None:
+                merged[obs] = [np.asarray(target, dtype=np.float64), 1, iteration]
+            else:
+                item[0] += np.asarray(target, dtype=np.float64)
+                item[1] += 1
+                item[2] = max(item[2], iteration)
+        obs = list(merged)
+        adv = torch.from_numpy(np.asarray([merged[key][0] / merged[key][1] for key in obs], dtype=np.float32))
+        iterations = torch.tensor([merged[key][2] for key in obs], dtype=torch.float32)
+        return obs, adv, iterations
     obs = [r[0] for r in rows]
     adv = torch.tensor([r[1] for r in rows], dtype=torch.float32)
     iterations = torch.tensor([r[2] for r in rows], dtype=torch.float32)
@@ -33,6 +47,8 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             target_policy = target_model(*x).float()
             if mode == "mirror":
                 target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+            elif mode == "regret":
+                target = regret_target(a, legal)
             else:
                 target = br_target(a, legal, temperature)
             logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
@@ -69,7 +85,8 @@ def main():
     p.add_argument("--batch", type=int, default=2048)
     p.add_argument("--microbatch", type=int, default=1024)
     p.add_argument("--eta", type=float, default=0.01)
-    p.add_argument("--mode", choices=["mirror", "br"], default="mirror")
+    p.add_argument("--mode", choices=["mirror", "br", "regret"], default="mirror")
+    p.add_argument("--aggregate", action="store_true", help="average advantage rows by info-state before fitting")
     p.add_argument("--br-temperature", type=float, default=0.5)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
@@ -91,7 +108,7 @@ def main():
 
     dev = configure_device(a.device, 2)
     corpus = load_reservoir(a.rows, a.reservoir, a.seed)
-    obs, adv, iterations = build_dataset(corpus.rows)
+    obs, adv, iterations = build_dataset(corpus.rows, a.aggregate)
     current = a.iteration or corpus.max_iteration or 1
     weights = age_weights(iterations, current)
     weights = (weights / weights.max().clamp_min(1e-6)).clamp_min(1e-6)
@@ -165,6 +182,8 @@ def main():
                     with torch.no_grad():
                         target_policy = target_model(*x).float()
                     target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
+                elif a.mode == "regret":
+                    target = regret_target(target_adv_mb, legal)
                 else:
                     target = br_target(target_adv_mb, legal, a.br_temperature)
                 ce = masked_cross_entropy(target, logp, legal)

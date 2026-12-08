@@ -8,7 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy
+from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target
 from .hawk_replay import Reservoir, iter_rows, load_reservoir
 
 
@@ -23,6 +23,15 @@ class HawkMathTest(unittest.TestCase):
         self.assertAlmostEqual(float(target.sum()), 1.0, places=6)
         self.assertEqual(float(target[0, 2:].sum()), 0.0)
         self.assertGreater(float(target[0, 0]), float(target[0, 1]))
+
+    def test_regret_target_masks_illegal_and_prefers_positive(self):
+        target = regret_target(self.adv, self.legal)
+        self.assertAlmostEqual(float(target.sum()), 1.0, places=6)
+        self.assertEqual(float(target[0, 2:].sum()), 0.0)
+        self.assertGreater(float(target[0, 0]), float(target[0, 1]))
+        negative = torch.tensor([[-1.0, -2.0, 0.0, 0.0, 0.0, 0.0]])
+        uniform = regret_target(negative, self.legal)
+        self.assertAlmostEqual(float(uniform[0, 0]), 0.5)
 
     def test_br_target_masks_illegal_actions(self):
         target = br_target(self.adv, self.legal, 0.05)

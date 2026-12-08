@@ -18,6 +18,13 @@ def br_target(advantages, legal, temperature):
     return torch.softmax(advantages.masked_fill(~legal, -torch.inf) / scale / temperature, -1)
 
 
+def regret_target(advantages, legal):
+    pos = advantages.clamp_min(0).masked_fill(~legal, 0.0)
+    total = pos.sum(1, keepdim=True)
+    uniform = legal.float() / legal.float().sum(1, keepdim=True).clamp_min(1.0)
+    return torch.where(total > 0, pos / total.clamp_min(1e-12), uniform)
+
+
 def masked_cross_entropy(target, log_probs, legal):
     return -(target * log_probs.masked_fill(~legal, 0.0)).sum(1)
 
