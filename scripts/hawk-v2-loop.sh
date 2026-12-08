@@ -14,8 +14,9 @@ if [[ ! -f $model ]]; then echo "put the initial V2 policy at $model" >&2; exit 
 archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playground-vr}"
 a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.pt}"
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
+run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2}"
-bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$hof}"
+bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
 hands="${HAWK_HANDS:-50000}"
 workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
@@ -42,7 +43,7 @@ for i in $(seq 1 "$cycles"); do
   model="$work/train-$i/model-1.pt"
   echo "=== cycle $i package" >&2
   "$py" -B -m neural_agent.vr.hawk_bundle "$model" "$bundle_dir/i$(printf '%05d' "$i")-pi" \
-    --run vr-hawk-v2 --iteration "$i"
+    --run "$run_name" --iteration "$i"
   # Keep a bounded raw window; the trainer still owns its 5M reservoir.
   find "$work/rows" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
     awk -v keep="$i" '$1 ~ /^[0-9]+$/ && $1 < keep - 2' |
