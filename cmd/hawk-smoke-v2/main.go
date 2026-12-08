@@ -10,23 +10,25 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
-	"pokerlab/internal/wire"
 )
 
-type policy struct {
-	cmd         *exec.Cmd
-	in          *bufio.Writer
-	out         *bufio.Scanner
-	cache       map[string][6]float64
-	hits, calls int
+type oracle struct {
+	cmd        *exec.Cmd
+	in         *bufio.Writer
+	out        *bufio.Scanner
+	mu         sync.Mutex
+	cache      map[string][6]float32
+	hits, sent int
 }
 
-func newPolicy(python, model string) (*policy, error) {
+func newOracle(python, model string) (*oracle, error) {
 	cmd := exec.Command(python, "-B", "-m", "neural_agent.vr.hawk_policy_server", model, "--device", "cuda")
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -40,54 +42,65 @@ func newPolicy(python, model string) (*policy, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &policy{cmd: cmd, in: bufio.NewWriter(in), out: bufio.NewScanner(out), cache: make(map[string][6]float64)}, nil
+	return &oracle{cmd: cmd, in: bufio.NewWriter(in), out: bufio.NewScanner(out), cache: make(map[string][6]float32)}, nil
 }
 
-func (p *policy) close() { _ = p.in.Flush(); _ = p.cmd.Process.Kill(); _ = p.cmd.Wait() }
+func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
 
-func (p *policy) probs(o *wire.Observation) ([6]float64, error) {
-	raw, err := proto.Marshal(o)
-	if err != nil {
-		return [6]float64{}, err
+func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]batchbroker.Response, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]batchbroker.Response, len(reqs))
+	var missing []int
+	var obs []string
+	for i, r := range reqs {
+		k := base64.StdEncoding.EncodeToString(r.Observation)
+		if v, ok := o.cache[k]; ok {
+			o.hits++
+			out[i].Values = v
+			continue
+		}
+		missing = append(missing, i)
+		obs = append(obs, k)
 	}
-	key := base64.StdEncoding.EncodeToString(raw)
-	if v, ok := p.cache[key]; ok {
-		p.hits++
-		return v, nil
+	if len(obs) == 0 {
+		return out, nil
 	}
-	p.calls++
+	o.sent += len(obs)
 	req := struct {
 		ID           int      `json:"id"`
 		Observations []string `json:"observations"`
-	}{p.calls, []string{key}}
+	}{o.sent, obs}
 	b, _ := json.Marshal(req)
-	if _, err := p.in.Write(append(b, '\n')); err != nil {
-		return [6]float64{}, err
+	if _, err := o.in.Write(append(b, '\n')); err != nil {
+		return nil, err
 	}
-	if err := p.in.Flush(); err != nil {
-		return [6]float64{}, err
+	if err := o.in.Flush(); err != nil {
+		return nil, err
 	}
-	if !p.out.Scan() {
-		return [6]float64{}, fmt.Errorf("policy server closed")
+	if !o.out.Scan() {
+		return nil, fmt.Errorf("policy server closed")
 	}
 	var res struct {
-		ID    int          `json:"id"`
-		Rows  [][6]float64 `json:"rows"`
+		Rows  [][6]float32 `json:"rows"`
 		Error string       `json:"error"`
 	}
-	if err := json.Unmarshal(p.out.Bytes(), &res); err != nil {
-		return [6]float64{}, err
+	if err := json.Unmarshal(o.out.Bytes(), &res); err != nil {
+		return nil, err
 	}
-	if res.Error != "" || len(res.Rows) != 1 {
-		return [6]float64{}, fmt.Errorf("policy server: %s", res.Error)
+	if res.Error != "" || len(res.Rows) != len(obs) {
+		return nil, fmt.Errorf("policy server: %s (%d/%d)", res.Error, len(res.Rows), len(obs))
 	}
-	p.cache[key] = res.Rows[0]
-	return res.Rows[0], nil
+	for j, i := range missing {
+		out[i].Values = res.Rows[j]
+		o.cache[base64.StdEncoding.EncodeToString(reqs[i].Observation)] = res.Rows[j]
+	}
+	return out, nil
 }
 
 type stats struct{ nodes, leaves, calls int }
 
-func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]int, rng *rand.Rand, pol *policy, st *stats) (float64, error) {
+func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]int, rng *rand.Rand, broker *batchbroker.Broker, st *stats) (float64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -108,7 +121,7 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 			if err != nil {
 				return 0, err
 			}
-			v, err := walk(ctx, next, traverser, start, rng, pol, st)
+			v, err := walk(ctx, next, traverser, start, rng, broker, st)
 			if err != nil {
 				return 0, err
 			}
@@ -120,22 +133,28 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 		}
 		return sum / float64(n), nil
 	}
-	p, err := pol.probs(s.Observation())
+	raw, err := proto.Marshal(s.Observation())
+	if err != nil {
+		return 0, err
+	}
+	res, err := broker.Infer(ctx, batchbroker.Request{Key: string(raw), Observation: raw})
 	if err != nil {
 		return 0, err
 	}
 	st.calls++
+	p := res.Values
 	var total float64
 	for _, v := range p {
-		total += v
+		total += float64(v)
 	}
 	if total <= 0 {
-		return 0, fmt.Errorf("empty policy distribution")
+		return 0, fmt.Errorf("empty policy")
 	}
-	for i := range p {
-		p[i] /= total
+	d := vr.Distribution{}
+	for i, v := range p {
+		d[i] = float64(v) / total
 	}
-	slot, err := vr.Draw(vr.Distribution(p), legal, rng.Float64())
+	slot, err := vr.Draw(d, legal, rng.Float64())
 	if err != nil {
 		return 0, err
 	}
@@ -143,7 +162,7 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 	if err != nil {
 		return 0, err
 	}
-	return walk(ctx, next, traverser, start, rng, pol, st)
+	return walk(ctx, next, traverser, start, rng, broker, st)
 }
 
 func main() {
@@ -157,47 +176,48 @@ func main() {
 		panic(err)
 	}
 	rules.ExactBlindClock = true
-	pol, err := newPolicy(python, model)
+	o, err := newOracle(python, model)
 	if err != nil {
 		panic(err)
 	}
-	defer pol.close()
+	defer o.Close()
+	broker := batchbroker.New(o, batchbroker.Config{BatchSize: 256, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond})
+	defer broker.Close()
 	const hands = 1000
-	st := stats{}
+	const workers = 16
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	total := stats{}
 	start := time.Now()
-	boundary, state := poker.FirstTournamentHand(rules, poker.Seed(424242, 1))
-	for i := 0; i < hands && boundary.Hand != 0; i++ {
-		var stacks [poker.Seats]int
-		for j := range stacks {
-			stacks[j] = state.Players[j].Stack
-		}
-		if _, err := walk(context.Background(), state, 0, stacks, poker.RNG(poker.Seed(424242, uint64(i), 7)), pol, &st); err != nil {
-			panic(err)
-		}
-		arng := poker.RNG(poker.Seed(424242, uint64(i), 8))
-		for !state.Terminal() {
-			grid, legal := state.Grid()
-			var choices []int
-			for j := range grid {
-				if legal&(1<<j) != 0 {
-					choices = append(choices, j)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			local := stats{}
+			rng := poker.RNG(poker.Seed(424242, uint64(w), 7))
+			for i := 0; i < hands/workers; i++ {
+				seed := poker.Seed(424242, uint64(w), uint64(i), 1)
+				s := poker.New(rules, seed)
+				var stacks [poker.Seats]int
+				for j := range stacks {
+					stacks[j] = s.Players[j].Stack
+				}
+				if _, err := walk(context.Background(), s, 0, stacks, rng, broker, &local); err != nil {
+					panic(err)
 				}
 			}
-			var nextErr error
-			state, nextErr = state.NextInHand(grid[choices[arng.IntN(len(choices))]])
-			if nextErr != nil {
-				panic(nextErr)
-			}
-		}
-		var err error
-		boundary, state, err = state.FollowingTournamentHand()
-		if err != nil {
-			panic(err)
-		}
+			mu.Lock()
+			total.nodes += local.nodes
+			total.leaves += local.leaves
+			total.calls += local.calls
+			mu.Unlock()
+		}(w)
 	}
+	wg.Wait()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	fmt.Printf("hands=%d nodes=%d leaves=%d nodes_per_hand=%.1f policy_calls=%d cache_hits=%d hit_rate=%.1f%% elapsed=%s heap=%dMB sys=%dMB\n",
-		hands, st.nodes, st.leaves, float64(st.nodes)/hands, st.calls, pol.hits,
-		100*float64(pol.hits)/float64(max(1, pol.calls+pol.hits)), time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
+	queries := o.hits + o.sent
+	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d nodes_per_hand=%.1f policy_queries=%d cache_hits=%d hit_rate=%.1f%% elapsed=%s heap=%dMB sys=%dMB\n",
+		hands, workers, total.nodes, total.leaves, float64(total.nodes)/hands, queries, o.hits,
+		100*float64(o.hits)/float64(max(1, queries)), time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
 }
