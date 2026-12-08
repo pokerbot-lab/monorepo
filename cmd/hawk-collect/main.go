@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -20,6 +19,7 @@ import (
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
+	"pokerlab/internal/wire"
 )
 
 type oracle struct {
@@ -45,9 +45,9 @@ func newOracle(python, model string) (*oracle, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	scanner := bufio.NewScanner(out)
-	scanner.Buffer(make([]byte, 1<<20), 64<<20)
-	return &oracle{cmd: cmd, in: bufio.NewWriterSize(in, 1<<20), out: scanner, cache: make(map[string][6]float32)}, nil
+	s := bufio.NewScanner(out)
+	s.Buffer(make([]byte, 1<<20), 64<<20)
+	return &oracle{cmd: cmd, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: make(map[string][6]float32)}, nil
 }
 func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
 func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]batchbroker.Response, error) {
@@ -75,11 +75,11 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 		ID           int      `json:"id"`
 		Observations []string `json:"observations"`
 	}{o.sent, obs})
-	if _, err := o.in.Write(append(b, '\n')); err != nil {
-		return nil, err
+	if _, e := o.in.Write(append(b, '\n')); e != nil {
+		return nil, e
 	}
-	if err := o.in.Flush(); err != nil {
-		return nil, err
+	if e := o.in.Flush(); e != nil {
+		return nil, e
 	}
 	if !o.out.Scan() {
 		return nil, fmt.Errorf("policy server closed")
@@ -88,8 +88,8 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 		Rows  [][6]float32 `json:"rows"`
 		Error string       `json:"error"`
 	}
-	if err := json.Unmarshal(o.out.Bytes(), &res); err != nil {
-		return nil, err
+	if e := json.Unmarshal(o.out.Bytes(), &res); e != nil {
+		return nil, e
 	}
 	if res.Error != "" || len(res.Rows) != len(obs) {
 		return nil, fmt.Errorf("policy server: %s (%d/%d)", res.Error, len(res.Rows), len(obs))
@@ -110,12 +110,7 @@ type collector struct {
 	st   *stats
 }
 
-func (c *collector) flush() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.w.Flush()
-}
-
+func (c *collector) flush() { c.mu.Lock(); defer c.mu.Unlock(); _ = c.w.Flush() }
 func (c *collector) record(obs []byte, target [6]float32) {
 	h := sha256.Sum256(obs)
 	c.mu.Lock()
@@ -133,32 +128,85 @@ func (c *collector) record(obs []byte, target [6]float32) {
 	c.st.rows++
 }
 
-func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]int, rng *rand.Rand, broker *batchbroker.Broker, c *collector) (float64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
+// 0 is the current V2, 6 is A2 I236, 1..5 are scripted bots.
+func probabilities(ctx context.Context, kind uint8, obs []byte, v2, a2 *batchbroker.Broker, bot *wire.Observation) ([6]float64, error) {
+	if kind == 0 || kind == 6 {
+		b := v2
+		if kind == 6 {
+			b = a2
+		}
+		res, e := b.Infer(ctx, batchbroker.Request{Observation: obs})
+		if e != nil {
+			return [6]float64{}, e
+		}
+		p := [6]float64{}
+		for i, v := range res.Values {
+			p[i] = float64(v)
+		}
+		return p, nil
 	}
+	d, e := vr.ScriptedBot(ctx, kind, bot)
+	if e != nil {
+		return [6]float64{}, e
+	}
+	p := [6]float64{}
+	for i, v := range d {
+		p[i] = v
+	}
+	return p, nil
+}
+
+func sample(ctx context.Context, s poker.State, kind uint8, v2, a2 *batchbroker.Broker, rng *rand.Rand, st *stats) (int, error) {
+	o, e := proto.Marshal(s.Observation())
+	if e != nil {
+		return 0, e
+	}
+	p, e := probabilities(ctx, kind, o, v2, a2, s.Observation())
+	if e != nil {
+		return 0, e
+	}
+	st.calls++
+	_, legal := s.Grid()
+	var total float64
+	d := vr.Distribution{}
+	for i, v := range p {
+		if legal&(1<<i) != 0 {
+			d[i] = v
+			total += v
+		}
+	}
+	if total <= 0 {
+		return 0, fmt.Errorf("empty policy")
+	}
+	for i := range d {
+		d[i] /= total
+	}
+	return vr.Draw(d, legal, rng.Float64())
+}
+
+func external(ctx context.Context, s poker.State, types [poker.Seats]uint8, start [poker.Seats]int, v2, a2 *batchbroker.Broker, rng *rand.Rand, c *collector) (float64, error) {
 	c.st.nodes++
 	if s.Terminal() {
 		c.st.leaves++
-		return float64(s.Players[traverser].Stack-start[traverser]) / 1500, nil
+		return float64(s.Players[0].Stack-start[0]) / 1500, nil
 	}
 	grid, legal := s.Grid()
-	if s.Actor == traverser {
-		obs, err := proto.Marshal(s.Observation())
-		if err != nil {
-			return 0, err
+	if s.Actor == 0 {
+		o, e := proto.Marshal(s.Observation())
+		if e != nil {
+			return 0, e
 		}
-		res, err := broker.Infer(ctx, batchbroker.Request{Key: string(obs), Observation: obs})
-		if err != nil {
-			return 0, err
+		p, e := probabilities(ctx, 0, o, v2, a2, s.Observation())
+		if e != nil {
+			return 0, e
 		}
 		c.st.calls++
-		sigma := [6]float64{}
 		var total float64
-		for i, v := range res.Values {
-			sigma[i] = float64(v)
+		sigma := [6]float64{}
+		for i, v := range p {
 			if legal&(1<<i) != 0 {
-				total += sigma[i]
+				sigma[i] = v
+				total += v
 			}
 		}
 		if total <= 0 {
@@ -170,13 +218,13 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 			if legal&(1<<i) == 0 {
 				continue
 			}
-			next, err := s.NextInHand(grid[i])
-			if err != nil {
-				return 0, err
+			next, e := s.NextInHand(grid[i])
+			if e != nil {
+				return 0, e
 			}
-			v, err := walk(ctx, next, traverser, start, rng, broker, c)
-			if err != nil {
-				return 0, err
+			v, e := external(ctx, next, types, start, v2, a2, rng, c)
+			if e != nil {
+				return 0, e
 			}
 			values[i] = v
 			mean += sigma[i] / total * v
@@ -187,83 +235,76 @@ func walk(ctx context.Context, s poker.State, traverser int, start [poker.Seats]
 				target[i] = float32(values[i] - mean)
 			}
 		}
-		c.record(obs, target)
+		c.record(o, target)
 		return mean, nil
 	}
-	obs, err := proto.Marshal(s.Observation())
-	if err != nil {
-		return 0, err
+	slot, e := sample(ctx, s, types[s.Actor], v2, a2, rng, c.st)
+	if e != nil {
+		return 0, e
 	}
-	res, err := broker.Infer(ctx, batchbroker.Request{Key: string(obs), Observation: obs})
-	if err != nil {
-		return 0, err
+	next, e := s.NextInHand(grid[slot])
+	if e != nil {
+		return 0, e
 	}
-	c.st.calls++
-	p := [6]float64{}
-	var total float64
-	for i, v := range res.Values {
-		p[i] = float64(v)
-		if legal&(1<<i) != 0 {
-			total += p[i]
+	return external(ctx, next, types, start, v2, a2, rng, c)
+}
+
+func playout(ctx context.Context, s poker.State, types [poker.Seats]uint8, v2, a2 *batchbroker.Broker, rng *rand.Rand, st *stats) (poker.State, error) {
+	for !s.Terminal() {
+		grid, _ := s.Grid()
+		slot, e := sample(ctx, s, types[s.Actor], v2, a2, rng, st)
+		if e != nil {
+			return s, e
+		}
+		s, e = s.NextInHand(grid[slot])
+		if e != nil {
+			return s, e
 		}
 	}
-	if total <= 0 {
-		return 0, fmt.Errorf("empty opponent policy")
-	}
-	d := vr.Distribution{}
-	for i := range d {
-		d[i] = p[i] / total
-	}
-	slot, err := vr.Draw(d, legal, rng.Float64())
-	if err != nil {
-		return 0, err
-	}
-	next, err := s.NextInHand(grid[slot])
-	if err != nil {
-		return 0, err
-	}
-	return walk(ctx, next, traverser, start, rng, broker, c)
+	return s, nil
 }
 
 func main() {
-	if len(os.Args) < 4 || len(os.Args) > 5 {
-		fmt.Fprintln(os.Stderr, "usage: hawk-collect PYTHON MODEL OUT [WORKERS]")
+	if len(os.Args) < 6 || len(os.Args) > 7 {
+		fmt.Fprintln(os.Stderr, "usage: hawk-collect PY V2 A2 OUT [WORKERS]")
 		os.Exit(2)
 	}
-	python, model, out := os.Args[1], os.Args[2], os.Args[3]
-	workers := 4096
-	if len(os.Args) == 5 {
-		fmt.Sscan(os.Args[4], &workers)
+	py, v2m, a2m, out := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+	workers := 512
+	if len(os.Args) == 7 {
+		fmt.Sscan(os.Args[5], &workers)
 	}
 	if workers < 1 {
 		workers = 1
 	}
-	rules, err := poker.LoadRules("config/spin3x4-vr.json")
-	if err != nil {
-		panic(err)
+	rules, e := poker.LoadRules("config/spin3x4-vr.json")
+	if e != nil {
+		panic(e)
 	}
 	rules.ExactBlindClock = true
-	o, err := newOracle(python, model)
-	if err != nil {
-		panic(err)
+	o2, e := newOracle(py, v2m)
+	if e != nil {
+		panic(e)
 	}
-	defer o.Close()
-	broker := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-	defer broker.Close()
-	f, err := os.Create(out)
-	if err != nil {
-		panic(err)
+	defer o2.Close()
+	oa, e := newOracle(py, a2m)
+	if e != nil {
+		panic(e)
+	}
+	defer oa.Close()
+	b2 := batchbroker.New(o2, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+	defer b2.Close()
+	ba := batchbroker.New(oa, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+	defer ba.Close()
+	f, e := os.Create(out)
+	if e != nil {
+		panic(e)
 	}
 	w := bufio.NewWriterSize(f, 1<<20)
 	defer f.Close()
-	const hands = 20000
-	if workers > hands {
-		workers = hands
-	}
 	st := &stats{}
 	c := &collector{w: w, seen: make(map[[32]byte]int), cap: 10, st: st}
-	jobs := make(chan int)
-	var wg sync.WaitGroup
+	const hands = 20000
 	var done atomic.Int64
 	start := time.Now()
 	stop := make(chan struct{})
@@ -281,40 +322,58 @@ func main() {
 			}
 		}
 	}()
-	for w := 0; w < workers; w++ {
+	var wg sync.WaitGroup
+	for wi := 0; wi < workers; wi++ {
 		wg.Add(1)
-		go func(w int) {
+		go func(wi int) {
 			defer wg.Done()
-			rng := poker.RNG(poker.Seed(424242, uint64(w), 7))
-			for id := range jobs {
-				s := poker.New(rules, poker.Seed(424242, uint64(w), uint64(id), 1))
+			rng := poker.RNG(poker.Seed(424242, uint64(wi), 7))
+			var state poker.State
+			var boundary poker.HandBoundary
+			for {
+				n := done.Add(1)
+				if n > hands {
+					return
+				}
+				if state.Players[0].Stack == 0 || boundary.Hand == 0 {
+					boundary, state = poker.FirstTournamentHand(rules, poker.Seed(424242, uint64(wi), uint64(n), 1))
+				}
+				types := [poker.Seats]uint8{0, 0, 0}
+				switch n % 100 {
+				case 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89:
+					types[1+int(rng.IntN(2))] = uint8(1 + rng.IntN(vr.ScriptedBots))
+				case 90, 91, 92, 93, 94, 95, 96, 97, 98, 99:
+					types[1+int(rng.IntN(2))] = 6
+				}
 				var stacks [poker.Seats]int
 				for j := range stacks {
-					stacks[j] = s.Players[j].Stack
+					stacks[j] = state.Players[j].Stack
 				}
-				if _, err := walk(context.Background(), s, 0, stacks, rng, broker, c); err != nil {
-					panic(err)
+				if _, e := external(context.Background(), state, types, stacks, b2, ba, rng, c); e != nil {
+					panic(e)
 				}
-				if n := done.Add(1); n%1000 == 0 {
+				settled, e := playout(context.Background(), state, types, b2, ba, rng, st)
+				if e != nil {
+					panic(e)
+				}
+				boundary, state, e = settled.FollowingTournamentHand()
+				if e != nil {
+					panic(e)
+				}
+				if n%1000 == 0 {
 					c.flush()
 				}
 			}
-		}(w)
+		}(wi)
 	}
-	for i := 0; i < hands; i++ {
-		jobs <- i
-	}
-	close(jobs)
 	wg.Wait()
 	close(stop)
-	if err := w.Flush(); err != nil {
-		panic(err)
+	if e := w.Flush(); e != nil {
+		panic(e)
 	}
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	queries := o.hits + o.sent
-	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d queries=%d batches=%d mean_batch=%.2f cache_hits=%d hit=%.1f%% rows=%d capped=%d elapsed=%s heap=%dMB sys=%dMB\n",
-		hands, workers, st.nodes, st.leaves, queries, o.batches, float64(queries)/float64(max(1, o.batches)), o.hits,
-		100*float64(o.hits)/float64(max(1, queries)), st.rows, st.capped, time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
-	_ = binary.LittleEndian
+	queries := o2.hits + o2.sent + oa.hits + oa.sent
+	fmt.Printf("hands=%d workers=%d nodes=%d leaves=%d queries=%d batches=%d cache_hits=%d rows=%d capped=%d elapsed=%s heap=%dMB sys=%dMB\n", hands, workers, st.nodes, st.leaves, queries, o2.batches+oa.batches, o2.hits+oa.hits, st.rows, st.capped, time.Since(start), m.HeapAlloc>>20, m.Sys>>20)
+	_ = runtime.MemStats{}
 }
