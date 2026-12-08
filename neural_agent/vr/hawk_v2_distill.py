@@ -16,11 +16,12 @@ from .pi_replay import load_recent
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("corpus", type=Path, help="Pi corpus directory with manifest.json and parts")
-    p.add_argument("a2_r", type=Path, help="A2 R checkpoint")
+    p.add_argument("source", type=Path, help="source R checkpoint (for example I200-A1)")
     p.add_argument("out", type=Path, help="output directory")
+    p.add_argument("--teacher", type=int, default=1, help="corpus teacher id to distill")
     p.add_argument("--steps", type=int, default=1000)
     p.add_argument("--batch", type=int, default=128)
-    p.add_argument("--rows", type=int, default=30000)
+    p.add_argument("--rows", type=int, default=100000)
     p.add_argument("--device", default="cuda")
     p.add_argument("--threads", type=int, default=2)
     a = p.parse_args()
@@ -32,37 +33,46 @@ def main():
         if hashlib.sha256(part.read_bytes()).hexdigest() != ref["sha256"]:
             raise ValueError(f"corpus part digest mismatch: {part.name}")
     data = load_recent(parts, m["capacity"], m["epoch_seen"], m["iteration"], epoch=m["feature_epoch"])
-    ids = np.flatnonzero(data.teacher == 2)
+    ids = np.flatnonzero(data.teacher == a.teacher)
     if len(ids) < 1000:
-        raise ValueError("not enough teacher-2 rows")
+        raise ValueError(f"not enough teacher-{a.teacher} rows")
     rng = np.random.default_rng(20261231)
-    ids = ids[rng.permutation(len(ids))[:a.rows]]
+    ids = ids[rng.permutation(len(ids))[:min(a.rows, len(ids))]]
     hold_n = max(1, len(ids) // 5)
     hold, train = ids[:hold_n], ids[hold_n:]
-    head = Head(256, 3, 512, 1891073, 1891073, hand_features=True)
+    source = torch.load(a.source, map_location=dev, weights_only=True)
+    head_meta = source.get("head")
+    if source.get("role") != "R" or not isinstance(head_meta, dict):
+        raise ValueError("source checkpoint is not an R head")
+    try:
+        head = Head(head_meta["width"], head_meta["blocks"], head_meta["ffn"],
+                    head_meta["min_parameters"], head_meta["max_parameters"], hand_features=True)
+    except KeyError as exc:
+        raise ValueError(f"source head is missing {exc}") from exc
+    if not head_meta.get("hand_features", False):
+        raise ValueError("source head does not expose hand features")
     model, count = head.build("Pi", dev)
-    source = torch.load(a.a2_r, map_location=dev, weights_only=True)
-    if source.get("role") != "R" or source.get("head") != head.descriptor():
-        raise ValueError("A2 checkpoint is not the expected 256-wide R head")
-    missing, unexpected = model.load_state_dict(source["model"], strict=False)
+    state = {k: v for k, v in source["model"].items() if not k.startswith("head.")}
+    missing, unexpected = model.load_state_dict(state, strict=False)
     if unexpected or any(not k.startswith("head.") for k in missing):
-        raise ValueError(f"unexpected A2 tensor inventory: missing={missing[:4]} unexpected={unexpected[:4]}")
+        raise ValueError(f"unexpected source tensor inventory: missing={missing[:4]} unexpected={unexpected[:4]}")
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, foreach=False, fused=False)
-    loss_fn = torch.nn.CrossEntropyLoss()
     model.train()
     for step in range(a.steps):
         ix = train[rng.permutation(len(train))[:a.batch]]
         x = collate([data.observations[i] for i in ix], dev)
         features = torch.from_numpy(data.features[ix]).to(dev)
         target = torch.from_numpy(data.targets[ix]).float().to(dev)
-        logits = model.feature_logits(*x, features).masked_fill(~x[-1], -torch.inf)
-        loss = loss_fn(logits, target.argmax(1))
+        legal = x[-1]
+        logits = model.feature_logits(*x, features).masked_fill(~legal, -torch.inf)
+        logp = logits.log_softmax(-1)
+        loss = -(target * logp.masked_fill(~legal, 0.0)).sum(1).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
         opt.step()
         if step % 100 == 0:
-            print(step, float(loss), flush=True)
+            print(step, float(loss.detach()), flush=True)
     model.eval()
     correct = total = 0
     ce = 0.
@@ -81,7 +91,9 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     torch.jit.script(model).save(str(a.out / "model.pt"))
     (a.out / "manifest.json").write_text(json.dumps(dict(
-        format="hawk-v2-policy-v1", source="A2-R", a2_sha256=hashlib.sha256(a.a2_r.read_bytes()).hexdigest(),
+        format="hawk-v2-policy-v1", source=str(a.source),
+        source_sha256=hashlib.sha256(a.source.read_bytes()).hexdigest(),
+        source_iteration=source.get("iteration"), teacher=a.teacher,
         corpus_iteration=m["iteration"], feature_epoch=m["feature_epoch"], head=head.descriptor(),
         metrics=metrics), indent=2))
     print(json.dumps(metrics, indent=2))
