@@ -7,11 +7,10 @@
 **На уже работающем узле** сервисы и тома существуют; для чтения статуса или экспорта не нужно заново поднимать Compose. На **новом** узле задайте `VR_POSTGRES_PASSWORD` и `VR_MINIO_PASSWORD`, затем:
 
 ```bash
-docker compose -f compose.vr-storage.yaml up -d
-docker compose -f compose.vr-monitoring.yaml up -d
+docker compose up -d
 ```
 
-Проекты `pokerlab-vr-storage` и `pokerlab-vr-monitoring` сохраняют имена томов развёрнутой системы. PostgreSQL доступен на `127.0.0.1:15488`, MinIO на `127.0.0.1:19088`. Мониторинг использует host networking в Linux: Prometheus `19091`, Grafana `3001`. Имена томов и пути bind mounts перечислены в [описании мониторинга](../monitoring/README.md).
+Проект `pokerlab` использует внешние тома `pokerlab-vr-storage_vr-postgres`, `pokerlab-vr-storage_vr-minio`, `pokerlab-vr-monitoring_vr-prometheus-v17` и `pokerlab-vr-monitoring_vr-grafana`, поэтому существующие данные сохраняются. PostgreSQL доступен на `127.0.0.1:15488`, MinIO на `127.0.0.1:19088`. Мониторинг использует host networking в Linux: Prometheus `19091`, Grafana `3001`. Имена томов и пути bind mounts перечислены в [описании мониторинга](../monitoring/README.md).
 
 Координатору нужны:
 

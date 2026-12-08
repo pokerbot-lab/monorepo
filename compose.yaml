@@ -1,9 +1,39 @@
-name: pokerlab-vr-monitoring
+name: pokerlab
+
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pokerlab_vr
+      POSTGRES_USER: pokerlab_vr
+      POSTGRES_PASSWORD: ${VR_POSTGRES_PASSWORD:?set VR_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:15488:5432"
+    volumes:
+      - vr-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pokerlab_vr -d pokerlab_vr"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    image: quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: pokerlab-vr
+      MINIO_ROOT_PASSWORD: ${VR_MINIO_PASSWORD:?set VR_MINIO_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:19088:9000"
+    volumes:
+      - vr-minio:/data
+
   prometheus:
     image: prom/prometheus:v3.5.1
-    network_mode: host
     restart: unless-stopped
+    network_mode: host
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -12,10 +42,11 @@ services:
     volumes:
       - ./monitoring/vr/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
       - vr-prometheus-v17:/prometheus
+
   grafana:
     image: grafana/grafana:12.3.3
-    network_mode: host
     restart: unless-stopped
+    network_mode: host
     environment:
       GF_SERVER_HTTP_ADDR: 127.0.0.1
       GF_SERVER_HTTP_PORT: "3001"
@@ -32,6 +63,17 @@ services:
       - vr-grafana:/var/lib/grafana
       - ./monitoring/vr/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/vr/dashboards:/var/lib/grafana/dashboards:ro
+
 volumes:
+  vr-postgres:
+    external: true
+    name: pokerlab-vr-storage_vr-postgres
+  vr-minio:
+    external: true
+    name: pokerlab-vr-storage_vr-minio
   vr-prometheus-v17:
+    external: true
+    name: pokerlab-vr-monitoring_vr-prometheus-v17
   vr-grafana:
+    external: true
+    name: pokerlab-vr-monitoring_vr-grafana

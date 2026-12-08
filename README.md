@@ -9,8 +9,7 @@
 | `cmd/pokerlab-vr`, `internal/vrrun` | Go-координатор, восстановление, экспорт и независимая арена |
 | `internal/poker`, `internal/vr`, [`config/spin3x4-vr.json`](config/spin3x4-vr.json) | Правила с точными часами блайндов, турниры, сбор траекторий и цели |
 | `neural_agent/vr` | PyTorch-воркер: инференс, обучение и CPU-проверка |
-| [`compose.vr-storage.yaml`](compose.vr-storage.yaml) | PostgreSQL: журнал итераций и планов; MinIO: веса, AdamW, шарды и replay |
-| [`compose.vr-monitoring.yaml`](compose.vr-monitoring.yaml) | Prometheus и Grafana текущей лиги |
+| [`compose.yaml`](compose.yaml) | PostgreSQL и MinIO для журнала, весов и replay; Prometheus и Grafana текущей лиги |
 
 ### Документация проекта
 

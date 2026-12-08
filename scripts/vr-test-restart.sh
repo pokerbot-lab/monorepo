@@ -18,7 +18,7 @@ trap 'exit 143' TERM
 pw=$("$python" -c 'import secrets; print(secrets.token_hex(24))')
 image() {
   VR_POSTGRES_PASSWORD=fixture VR_MINIO_PASSWORD=fixture \
-    docker compose -f compose.vr-storage.yaml config --images "$1"
+    docker compose -f compose.yaml config --images "$1"
 }
 pg=$(docker run -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$pw" "$(image postgres)")
 minio=$(docker run -d -p 127.0.0.1::9000 -e MINIO_ROOT_USER=fixture -e MINIO_ROOT_PASSWORD="$pw" \
