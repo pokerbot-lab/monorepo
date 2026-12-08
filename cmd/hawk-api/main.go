@@ -207,6 +207,9 @@ func (s *server) models(w http.ResponseWriter, _ *http.Request) {
 	}
 	final := map[string]hawkstore.MetricRow{}
 	for _, m := range metrics {
+		if m.Step < m.Steps {
+			continue
+		}
 		key := fmt.Sprintf("%d/%s/%s", m.Iteration, m.Head, m.Line)
 		if old, ok := final[key]; !ok || m.Step >= old.Step {
 			final[key] = m
