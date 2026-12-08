@@ -1,6 +1,8 @@
 """Mirror Ascent (or BR-lite) over bounded Hawk external-sampling rows."""
 import argparse
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +36,17 @@ def evaluate(model, obs, adv, legal_weights, dev, batch=512):
     return {"value": total / n, "entropy": entropy / n}
 
 
+def ingest(api, path, payload):
+    if not api:
+        return
+    try:
+        body = json.dumps(payload).encode()
+        req = urllib.request.Request(api + path, data=body, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=2).close()
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print(f"hawk ingest {path}: {exc}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("rows", type=Path, help="Parquet/JSONL shard, or a directory of shards")
@@ -53,6 +66,10 @@ def main():
     p.add_argument("--entropy-threshold", type=float, default=0.1)
     p.add_argument("--device", default="cuda")
     p.add_argument("--seed", type=int, default=20261231)
+    p.add_argument("--api", default="", help="Hawk dashboard API, e.g. http://127.0.0.1:8788")
+    p.add_argument("--run", default="vr-hawk-v24")
+    p.add_argument("--line", default="line-00")
+    p.add_argument("--head", default="policy")
     a = p.parse_args()
     if a.batch < 1 or a.microbatch < 1 or a.microbatch > a.batch:
         p.error("batch/microbatch must be positive and microbatch <= batch")
@@ -78,6 +95,7 @@ def main():
         obs, adv, weights = [obs[i] for i in train], adv[train], weights[train]
     if not obs:
         raise SystemExit("empty training corpus")
+    planned_steps = ((len(obs) + a.batch - 1) // a.batch) * a.epochs
 
     model = torch.jit.load(str(a.model), map_location=dev)
     for q in model.parameters():
@@ -87,6 +105,11 @@ def main():
                             lr=3e-4, weight_decay=a.weight_decay)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
+    ingest(a.api, "/api/v1/ingest/stage", {
+        "run": a.run, "iteration": current, "stage": "train",
+        "detail": "Hawk Mirror Ascent", "done": 0, "total": max(1, planned_steps),
+    })
+    total_step = 0
     rng = np.random.default_rng(a.seed ^ 0x9E3779B9)
     for epoch in range(1, a.epochs + 1):
         perm = rng.permutation(len(obs))
@@ -122,15 +145,31 @@ def main():
             opt.step()
             loss_sum += float(loss.detach())
             steps += 1
+            total_step += 1
+            if total_step % 100 == 0:
+                ingest(a.api, "/api/v1/ingest/metrics", {
+                    "run": a.run, "iteration": current, "head": a.head, "line": a.line,
+                    "step": total_step, "steps": planned_steps, "loss": float(loss.detach()),
+                    "validation_loss": 0.0, "accuracy": 0.0, "rows": len(obs),
+                })
         model.eval()
         metrics = evaluate(model, hold_obs, hold_adv, hold_weights, dev)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)
         history.append(row)
+        ingest(a.api, "/api/v1/ingest/metrics", {
+            "run": a.run, "iteration": current, "head": a.head, "line": a.line,
+            "step": total_step, "steps": planned_steps, "loss": row["train_loss"],
+            "validation_loss": metrics.get("value", 0.0), "accuracy": 0.0, "rows": len(obs),
+        })
         torch.jit.save(model, str(a.out / f"model-{epoch}.pt"))
         (a.out / "history.json").write_text(json.dumps(history, indent=2))
         print(json.dumps(row), flush=True)
+    ingest(a.api, "/api/v1/ingest/stage", {
+        "run": a.run, "iteration": current, "stage": "train",
+        "detail": "Hawk fit complete", "done": total_step, "total": max(1, planned_steps),
+    })
 
 
 if __name__ == "__main__":

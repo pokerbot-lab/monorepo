@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
+	"pokerlab/internal/hawkstore"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 )
@@ -267,6 +268,9 @@ type collectConfig struct {
 	seed      uint64
 	out       string
 	cap       int
+	telemetry *telemetry
+	api       *apiClient
+	run       string
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -280,6 +284,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	c := newCollector(cfg.cap, st)
 	var done atomic.Int64
 	start := time.Now()
+	if cfg.api != nil {
+		cfg.api.stage(cfg.run, cfg.iteration, "collect", "Hawk tournament roots", 0, cfg.hands)
+	}
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(5 * time.Second)
@@ -291,9 +298,22 @@ func collect(ctx context.Context, cfg collectConfig) error {
 			case <-t.C:
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
+				elapsed := time.Since(start)
 				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d elapsed=%s heap=%dMB\n",
 					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
-					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), time.Since(start), m.HeapAlloc>>20)
+					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), elapsed, m.HeapAlloc>>20)
+				if cfg.api != nil {
+					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
+						Detail: "Hawk tournament roots", Done: int(done.Load()), Total: cfg.hands,
+						Hands: done.Load(), Roots: st.roots.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
+						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brDraws.Load(),
+						Hof: cfg.pool.hofDraws.Load(), Fixed: cfg.pool.fixedDraws.Load(), Elapsed: elapsed.Seconds()})
+					if cfg.telemetry != nil {
+						targets, actions := cfg.telemetry.snapshot(cfg.run, cfg.iteration)
+						cfg.api.targets(cfg.run, cfg.iteration, targets)
+						cfg.api.actions(cfg.run, cfg.iteration, actions)
+					}
+				}
 			}
 		}
 	}()
@@ -320,8 +340,12 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					table := cfg.pool.table(seat, rng)
 					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
 					var rows []cfr.Example
+					var actions cfr.TraversalActions
 					counts := &cfr.Counters{}
-					est, err := cfr.HandRegretRoot(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts,
+					if cfg.telemetry != nil {
+						cfg.telemetry.attempt(target)
+					}
+					est, err := cfr.HandRegretRootObserved(ctx, cfg.rules, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions,
 						func(e cfr.Example) error {
 							rows = append(rows, e)
 							return nil
@@ -339,6 +363,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					if !est.Reached {
 						st.aborted.Add(1)
 						continue
+					}
+					if cfg.telemetry != nil {
+						cfg.telemetry.record(target, &actions)
 					}
 					for _, e := range rows {
 						if !c.allow(e) {
@@ -401,6 +428,8 @@ func main() {
 		seed      = flag.Uint64("seed", 424242, "master seed")
 		capRows   = flag.Int("cap", 10, "maximum rows per info-state")
 		device    = flag.String("device", "cuda", "policy server device")
+		apiURL    = flag.String("api", "", "optional Hawk dashboard API")
+		runID     = flag.String("run", "vr-hawk-v24", "Hawk run id")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -453,9 +482,11 @@ func main() {
 		hof = append(hof, a)
 	}
 	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof, fixedV2: *opponents == "v2"}
+	api := newAPIClient(*apiURL, *runID)
+	tm := newTelemetry()
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
-		seed: *seed, out: *out, cap: *capRows,
+		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID,
 	}); err != nil {
 		panic(err)
 	}

@@ -9,12 +9,24 @@ py="$1"; work="$2"; cycles="${3:-10}"
 [[ $py = /* && -x $py && $work = /* ]] || { echo "usage: $0 /abs/python /abs/workdir [cycles]" >&2; exit 2; }
 mkdir -p "$work/bin" "$work/rows" "$work/holdout"
 go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
+go build -o "$work/bin/hawk-api" ./cmd/hawk-api
+api="${HAWK_API:-http://127.0.0.1:8788}"
+run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
+if ! curl -fsS "$api/api/v1/live" >/dev/null 2>&1; then
+  set -a
+  [[ -f .env ]] && . ./.env
+  set +a
+  if [[ -z ${POKERLAB_POSTGRES_DSN:-} && -n ${VR_POSTGRES_PASSWORD:-} ]]; then
+    export POKERLAB_POSTGRES_DSN="postgres://pokerlab_vr:${VR_POSTGRES_PASSWORD}@127.0.0.1:15488/pokerlab_vr?sslmode=disable"
+  fi
+  nohup "$work/bin/hawk-api" --run "$run_name" --iterations "$cycles" --http "${api#http://}" > "$work/api.log" 2>&1 &
+  echo $! > "$work/api.pid"
+fi
 model="$work/initial.pt"
 if [[ ! -f $model ]]; then echo "put the initial V2 policy at $model" >&2; exit 2; fi
 archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playground-vr}"
 a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.pt}"
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
-run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2,$work/br-archive}"
 bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
 hands="${HAWK_HANDS:-50000}"
@@ -26,11 +38,14 @@ for i in $(seq 1 "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"
   echo "=== cycle $i collect $hands tournament roots" >&2
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
-    --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda)
+    --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
+    --api "$api" --run "$run_name")
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2
+  curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
+    -d "{\"run\":\"$run_name\",\"iteration\":$i,\"stage\":\"holdout\",\"detail\":\"fresh holdout\",\"done\":0,\"total\":$hold_hands}" >/dev/null || true
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
     --python "$py" --model "$model" --a2 "$a2" --out "$hold" \
     --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda
@@ -39,11 +54,13 @@ for i in $(seq 1 "$cycles"); do
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$work/train-$i" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
       --batch 2048 --microbatch 1024 --eta 0.01 --weight-decay 1e-5 \
-      --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda
+      --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name"
   model="$work/train-$i/model-1.pt"
   echo "=== cycle $i package" >&2
   "$py" -B -m neural_agent.vr.hawk_bundle "$model" "$bundle_dir/i$(printf '%05d' "$i")-pi" \
     --run "$run_name" --iteration "$i"
+  curl -fsS -X POST "$api/api/v1/ingest/model" -H 'Content-Type: application/json' \
+    -d "{\"run\":\"$run_name\",\"iteration\":$i,\"role\":\"policy\",\"path\":\"$bundle_dir/i$(printf '%05d' "$i")-pi\",\"sha256\":\"$(sha256sum "$model" | cut -d' ' -f1)\",\"parameters\":0}" >/dev/null || true
   # Keep a bounded raw window; the trainer still owns its 5M reservoir.
   find "$work/rows" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
     awk -v keep="$i" '$1 ~ /^[0-9]+$/ && $1 < keep - 2' |

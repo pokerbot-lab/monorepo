@@ -9,6 +9,7 @@ const actionStreets = [["preflop", "Префлоп"], ["flop", "Флоп"], ["tu
 const actionPercent = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const phases = {
   complete: "Завершён", failed: "Ошибка", train: "Обучение", worker: "Воркер",
+  collect: "Сбор траверса", holdout: "Holdout", package: "Упаковка",
   "cohort-matched-regret": "Траверс Chip EV", "cohort-chip-regret": "Траверс Chip EV",
   "cohort-prefix-bank": "Банк стартов", "cohort-prefix-selection": "Заполнение квот",
   "cohort-prefix-extra": "Добор стартов 3‑Max",
@@ -488,7 +489,7 @@ function traversalCounters(s) {
       ["Узлы", int(s.nodes)], ["Средний батч", num(s.inference?.mean_batch_size, 1)],
       ["Пик батча", int(s.inference?.max_batch_size)]]);
   }
-  if (!["cohort-matched-regret", "cohort-chip-regret", "regret"].includes(s.stage)) {
+  if (!["cohort-matched-regret", "cohort-chip-regret", "regret", "collect"].includes(s.stage)) {
     return note(`Сейчас не идёт сбор: ${phases[s.stage] || s.stage}. Итоги завершённого траверса остаются ниже.`);
   }
   return cards([

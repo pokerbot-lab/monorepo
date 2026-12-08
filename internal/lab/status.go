@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -263,6 +264,9 @@ func (m *Monitor) Snapshot() Status { return m.snapshot(true) }
 
 //go:embed dashboard_v2/*
 var dashboardV2 embed.FS
+
+// DashboardAssets exposes the PokerLab monitoring assets to the Hawk API.
+func DashboardAssets() fs.FS { return dashboardV2 }
 
 func (m *Monitor) HTTP() http.Handler {
 	mux := http.NewServeMux()
