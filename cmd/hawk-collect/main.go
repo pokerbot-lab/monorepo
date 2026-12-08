@@ -217,7 +217,10 @@ func newCollector(cap int, st *stats) *collector {
 }
 
 func (c *collector) allow(e cfr.Example) bool {
-	h := sha256.Sum256(e.Observation)
+	h, err := dedupKey(e.Observation)
+	if err != nil {
+		h = sha256.Sum256(e.Observation)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.seen[h] >= c.cap {
