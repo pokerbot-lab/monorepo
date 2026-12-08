@@ -127,6 +127,8 @@ def main():
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
     p.add_argument("--awr-tau", type=float, default=0.05)
     p.add_argument("--awr-clip", type=float, default=0.15)
+    p.add_argument("--spread-weight-min", type=float, default=0.0,
+                   help="AWR row weight floor by legal advantage spread; 0 disables")
     p.add_argument("--lr-head", type=float, default=1e-4)
     p.add_argument("--aggregate", action="store_true", help="average advantage rows by info-state before fitting")
     p.add_argument("--regret-state", type=Path, default=None, help="persistent cumulative regret table")
@@ -188,8 +190,7 @@ def main():
     model = torch.jit.load(str(a.model), map_location=dev)
     for name, q in model.named_parameters():
         trainable = (not a.freeze_encoder or name.startswith("head.")
-                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.")))
-                     or (a.unfreeze_encoder and name.startswith("feature_projection."))
+                     or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.") or name.startswith("feature_projection.")))
                      or (a.unfreeze_last_block and
                          (name.startswith("encoder.encoder.layers.2.") or name.startswith("encoder.encoder.norm."))))
         q.requires_grad_(trainable)
@@ -232,7 +233,6 @@ def main():
             ix = torch.tensor(ix_np, dtype=torch.long)
             target_adv = adv[ix].to(dev)
             legal_weight = weights[ix].to(dev)
-            total_weight = legal_weight.sum().clamp_min(1e-6)
             scale = target_adv.std().clamp_min(1e-6)
             opt.zero_grad(set_to_none=True)
             for j in range(0, len(ix_np), a.microbatch):
@@ -266,7 +266,14 @@ def main():
                     h = policy_entropy(p, legal)
                     if float(h.mean().detach()) < a.entropy_threshold:
                         ce = ce - a.entropy_beta * h
-                loss = (ce * legal_weight_mb).sum() / total_weight
+                if a.spread_weight_min > 0 and a.mode == "awr":
+                    hi = target_adv_mb.masked_fill(~legal, -torch.inf).max(1).values
+                    lo = target_adv_mb.masked_fill(~legal, torch.inf).min(1).values
+                    row_weight = (hi - lo).clamp_min(a.spread_weight_min)
+                else:
+                    row_weight = torch.ones_like(legal_weight_mb)
+                weighted = legal_weight_mb * row_weight
+                loss = (ce * weighted).sum() / weighted.sum().clamp_min(1e-6)
                 (loss * len(sub) / len(ix_np)).backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()

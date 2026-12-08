@@ -147,7 +147,6 @@ func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iter
 	if rollout != 0 {
 		key = poker.Seed(key, 1957, uint64(rollout))
 	}
-	walk.oppKey = key
 	v, err := walk.visit(ctx, s, 0, key, fork != nil, &stats, func(e Example) error {
 		c.Examples.Add(1)
 		return emit(e)
@@ -170,7 +169,6 @@ type terminalWalk struct {
 	actions         *ActionHistogram
 	rollout         int
 	runouts         int
-	oppKey          uint64
 }
 
 func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key uint64, allowFork bool,
@@ -201,16 +199,14 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		return 0, err
 	}
 	if s.Actor != w.seat {
-		a := treeOpponentSlot(p, w.oppKey)
+		a := treeOpponentSlot(p, key)
 		if a < 0 || legal&(1<<a) == 0 {
 			return 0, fmt.Errorf("empty or invalid opponent policy")
 		}
 		if w.actions != nil {
 			w.actions.Add(s.Active(), s.Street, s.ToCall(), a)
 		}
-		child := w
-		child.oppKey = poker.Seed(w.oppKey, 1, uint64(a))
-		return child.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
+		return w.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
 	}
 	if allowFork && bits.OnesCount8(legal) > 1 {
 		return w.split(ctx, s, depth, key, grid, legal, p, stats, emit)

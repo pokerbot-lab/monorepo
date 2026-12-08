@@ -212,8 +212,9 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 }
 
 type stats struct {
-	nodes, leaves, rows, capped, aborted, roots atomic.Int64
-	mergeAdds, mergeUnique, mergeMulti          atomic.Int64
+	nodes, leaves, rows, capped, aborted         atomic.Int64
+	attempts, success, unreached, depth, partial atomic.Int64
+	mergeAdds, mergeUnique, mergeMulti           atomic.Int64
 }
 
 type collector struct {
@@ -362,7 +363,6 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	}
 	st := &stats{}
 	c := newCollector(cfg.cap, st)
-	var done atomic.Int64
 	start := time.Now()
 	if cfg.api != nil {
 		cfg.api.stage(cfg.run, cfg.iteration, "collect", "Hawk tournament roots", 0, cfg.hands)
@@ -379,13 +379,13 @@ func collect(ctx context.Context, cfg collectConfig) error {
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
 				elapsed := time.Since(start)
-				fmt.Printf("progress hands=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
-					done.Load(), st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
+				fmt.Printf("progress attempts=%d success=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
+					st.attempts.Load(), st.success.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
 					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), elapsed, m.HeapAlloc>>20)
 				if cfg.api != nil {
 					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
-						Detail: "Hawk tournament roots", Done: int(done.Load()), Total: cfg.hands,
-						Hands: done.Load(), Roots: st.roots.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
+						Detail: "Hawk tournament roots", Done: int(st.success.Load()), Total: cfg.hands,
+						Hands: st.attempts.Load(), Roots: st.success.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
 						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brDraws.Load(),
 						Hof: cfg.pool.hofDraws.Load(), Fixed: cfg.pool.fixedDraws.Load(), Elapsed: elapsed.Seconds()})
 					if cfg.telemetry != nil {
@@ -398,10 +398,10 @@ func collect(ctx context.Context, cfg collectConfig) error {
 		}
 	}()
 	defer close(stop)
-	perWorker := (cfg.hands + cfg.workers - 1) / cfg.workers
 	var wg sync.WaitGroup
 	var firstErr error
 	var firstOnce sync.Once
+	maxAttempts := int64(cfg.hands) * 5
 	for wi := 0; wi < cfg.workers; wi++ {
 		wg.Add(1)
 		go func(wi int) {
@@ -410,12 +410,12 @@ func collect(ctx context.Context, cfg collectConfig) error {
 			budget := &cfr.DatasetBudget{Limit: 0}
 			err := cfr.WriteShard(ctx, path, budget, func(emit func(cfr.Example) error) error {
 				rng := poker.RNG(poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), 17))
-				for j := 0; j < perWorker; j++ {
-					n := int(done.Add(1))
-					if n > cfg.hands {
+				for st.success.Load() < int64(cfg.hands) {
+					attempt := st.attempts.Add(1)
+					if attempt > maxAttempts {
 						return nil
 					}
-					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
+					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(attempt), 1)
 					hu := false
 					if cfg.huMix > 0 {
 						hu = rng.Float64() < cfg.huMix
@@ -437,60 +437,76 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					if cfg.telemetry != nil {
 						cfg.telemetry.attempt(target)
 					}
-					var est cfr.RootEstimate
-					var err error
 					merged := newRolloutRows()
+					complete := true
+					var err error
 					if cfg.brTournament {
+						var est cfr.RootEstimate
 						est, err = cfr.RegretRootScheduled(ctx, cfg.rules, seed, seat, cfg.iteration, table, nil, nil,
 							cfr.RegretSchedule{Wide: true}, counts, func(e cfr.Example) error {
 								rows = append(rows, e)
 								return nil
 							})
-						for _, e := range rows {
-							merged.add(e)
+						if err != nil {
+							complete = false
+						} else if !est.Reached {
+							complete = false
+							st.unreached.Add(1)
+						} else {
+							for _, e := range rows {
+								merged.add(e)
+							}
 						}
 					} else {
-						reached := 0
 						for rollout := 0; rollout < cfg.rollouts; rollout++ {
 							rows = rows[:0]
+							var est cfr.RootEstimate
 							est, err = cfr.HandRegretRootFromRollout(ctx, cfg.rules, start, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, rollout, cfg.runouts,
 								func(e cfr.Example) error {
 									rows = append(rows, e)
 									return nil
 								})
 							if err != nil {
-								if errors.Is(err, cfr.ErrFullRegretDepth) {
-									continue
-								}
+								complete = false
 								break
 							}
 							if !est.Reached {
-								continue
+								complete = false
+								st.unreached.Add(1)
+								break
 							}
-							reached++
 							for _, e := range rows {
 								merged.add(e)
 							}
 						}
-						if reached > 0 && errors.Is(err, cfr.ErrFullRegretDepth) {
-							err = nil
-						}
-						if reached == 0 && err == nil {
-							err = cfr.ErrFullRegretDepth
-						}
 					}
 					st.nodes.Add(int64(counts.Nodes.Load()))
 					st.leaves.Add(int64(counts.Examples.Load()))
-					st.roots.Add(1)
 					if err != nil {
 						if errors.Is(err, cfr.ErrFullRegretDepth) {
+							st.depth.Add(1)
 							st.aborted.Add(1)
 							continue
 						}
 						return err
 					}
-					if !est.Reached {
+					if !complete {
+						st.partial.Add(1)
 						st.aborted.Add(1)
+						continue
+					}
+					reserved := false
+					for {
+						n := st.success.Load()
+						if n >= int64(cfg.hands) {
+							break
+						}
+						if st.success.CompareAndSwap(n, n+1) {
+							reserved = true
+							break
+						}
+					}
+					if !reserved {
 						continue
 					}
 					st.mergeAdds.Add(int64(merged.adds))
@@ -520,8 +536,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	if firstErr != nil {
 		return firstErr
 	}
-	fmt.Printf("hands=%d workers=%d roots=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d merged_adds=%d merged_unique=%d merged_multi=%d elapsed=%s\n",
-		cfg.hands, cfg.workers, st.roots.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
+	fmt.Printf("hands=%d workers=%d attempts=%d roots=%d unreached=%d depth=%d partial=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d merged_adds=%d merged_unique=%d merged_multi=%d elapsed=%s\n",
+		cfg.hands, cfg.workers, st.attempts.Load(), st.success.Load(), st.unreached.Load(), st.depth.Load(), st.partial.Load(),
+		st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
 		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(),
 		st.mergeAdds.Load(), st.mergeUnique.Load(), st.mergeMulti.Load(), time.Since(start))
 

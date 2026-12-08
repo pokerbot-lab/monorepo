@@ -32,35 +32,37 @@ temperature="${HAWK_BR_TEMPERATURE:-0.1}"
 br_lr="${HAWK_BR_LR:-3e-5}"
 br_head_lr="${HAWK_BR_HEAD_LR:-1e-4}"
 br_epochs="${HAWK_BR_EPOCHS:-2}"
-br_rounds="${HAWK_BR_ROUNDS:-3}"
+br_rounds="${HAWK_BR_ROUNDS:-5}"
 kl_beta="${HAWK_BR_KL_BETA:-0}"
 regret_state="$work/br-regret-$iteration.npz"
 rm -f "$regret_state"
 br_tournament="${HAWK_BR_TOURNAMENT:-0}"
 br_rollouts="${HAWK_BR_ROLLOUTS:-4}"
 br_runouts="${HAWK_BR_RUNOUTS:-16}"
+br_hu_mix="${HAWK_BR_HU_MIX:-0}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
   echo "=== BR round $round / $br_rounds: collect $hands" >&2
-  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts")
+  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts" --hu-mix "$br_hu_mix")
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
-  echo "=== BR round $round / $br_rounds: fit $br_epochs epochs" >&2
+  if (( round <= 2 )); then awr_tau=0.03; else awr_tau=0.04; fi
+  echo "=== BR round $round / $br_rounds: fit $br_epochs epochs (tau=$awr_tau)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 256 --microbatch 256 \
-      --mode awr --aggregate --awr-tau 0.05 --awr-clip 0.15 --br-temperature "$temperature" \
+      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip 0.15 --spread-weight-min 0.02 --br-temperature "$temperature" \
       --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round"
   cp "$train/model-$br_epochs.pt" "$br"
 done
 
-tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-1024}"
+tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
-min_rate="${HAWK_BR_MIN_WIN_RATE:-0.355}"
+min_rate="${HAWK_BR_MIN_WIN_RATE:-0.35}"
 echo "=== BR arena: $tournaments tournaments vs V2" >&2
 arena_json="$work/br-arena-$iteration.json"
 arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
@@ -68,14 +70,15 @@ arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent 
 echo "$arena_out" >&2
 win=$(printf '%s\n' "$arena_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
 roi=$(printf '%s\n' "$arena_out" | sed -n 's/.*roi=\(-\?[0-9.]*\).*/\1/p')
+bb=$(printf '%s\n' "$arena_out" | sed -n 's/.*bb_per_hand=\(-\?[0-9.]*\).*/\1/p')
 if [[ -z $win ]]; then
   echo "BR arena produced no win rate; not marking BR ready" >&2
   touch "$work/br-weak"
   exit 1
 fi
-printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"roi":%s,"tournaments":%d}\n' \
-  "$iteration" "$temperature" "$win" "${roi:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
-if awk -v w="$win" -v m="$min_rate" 'BEGIN { exit !(w >= m) }'; then
+printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d}\n' \
+  "$iteration" "$temperature" "$win" "${roi:-0}" "${bb:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
+if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b > 0) }'; then
   if [[ -f $arena_json ]]; then
     "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
     curl -fsS -X POST "http://127.0.0.1:8788/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$arena_json" >/dev/null || true
