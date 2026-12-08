@@ -21,10 +21,11 @@ type actionCounter struct {
 }
 
 type telemetry struct {
-	mu       sync.Mutex
-	attempts [25]int64
-	targets  [25][4]int64
-	actions  map[actionKey]*actionCounter
+	mu            sync.Mutex
+	attempts      [25]int64
+	targets       [25][4]int64
+	targetFormats [25][2][4]int64
+	actions       map[actionKey]*actionCounter
 }
 
 func newTelemetry() *telemetry {
@@ -35,7 +36,7 @@ var streetNames = [...]string{"preflop", "flop", "turn", "river"}
 var sourceNames = [...]string{"prefix-hero", "prefix-opponents", "tree-opponents"}
 
 func (t *telemetry) record(target int, actions *cfr.TraversalActions) {
-	if actions == nil || target < 2 || target >= len(t.targets) {
+	if actions == nil || target < 1 || target >= len(t.targets) {
 		return
 	}
 	t.mu.Lock()
@@ -59,6 +60,7 @@ func (t *telemetry) record(target int, actions *cfr.TraversalActions) {
 					c.actions[slot] += n
 					c.decisions += n
 					t.targets[target][street] += n
+					t.targetFormats[target][players][street] += n
 				}
 			}
 		}
@@ -69,13 +71,19 @@ func (t *telemetry) snapshot(run string, iteration int) ([]hawkstore.Target, []h
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	targets := make([]hawkstore.Target, 0, 23)
-	for hand := 2; hand < len(t.targets); hand++ {
-		var trees, rows [4]int64
+	for hand := 1; hand < len(t.targets); hand++ {
+		var trees, rows, huTrees, huRows, threeTrees, threeRows [4]int64
 		for street := 0; street < 4; street++ {
 			trees[street] = t.targets[hand][street]
 			rows[street] = t.targets[hand][street]
+			huTrees[street] = t.targetFormats[hand][0][street]
+			huRows[street] = t.targetFormats[hand][0][street]
+			threeTrees[street] = t.targetFormats[hand][1][street]
+			threeRows[street] = t.targetFormats[hand][1][street]
 		}
-		targets = append(targets, hawkstore.Target{Run: run, Iteration: iteration, Hand: hand, Attempts: t.attempts[hand], StreetTrees: trees, StreetRows: rows})
+		targets = append(targets, hawkstore.Target{Run: run, Iteration: iteration, Hand: hand, Attempts: t.attempts[hand],
+			StreetTrees: trees, StreetRows: rows,
+			FormatTrees: [2][4]int64{huTrees, threeTrees}, FormatRows: [2][4]int64{huRows, threeRows}})
 	}
 	actions := make([]hawkstore.Action, 0, len(t.actions))
 	for key, c := range t.actions {
@@ -92,7 +100,7 @@ func (t *telemetry) snapshot(run string, iteration int) ([]hawkstore.Target, []h
 }
 
 func (t *telemetry) attempt(hand int) {
-	if hand < 2 || hand >= len(t.attempts) {
+	if hand < 1 || hand >= len(t.attempts) {
 		return
 	}
 	t.mu.Lock()

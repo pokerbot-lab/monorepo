@@ -18,6 +18,11 @@ if [[ -n ${HAWK_API_BIN:-} && -x ${HAWK_API_BIN:-} ]]; then
 else
   go build -o "$work/bin/hawk-api" ./cmd/hawk-api
 fi
+if [[ -n ${HAWK_ARENA_BIN:-} && -x ${HAWK_ARENA_BIN:-} ]]; then
+  cp "$HAWK_ARENA_BIN" "$work/bin/hawk-arena"
+else
+  go build -o "$work/bin/hawk-arena" ./cmd/hawk-arena
+fi
 api="${HAWK_API:-http://127.0.0.1:8788}"
 run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 if ! curl -fsS "$api/api/v1/live" >/dev/null 2>&1; then
@@ -37,16 +42,21 @@ a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
 hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2,$work/br-archive}"
 bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
-hands="${HAWK_HANDS:-50000}"
+hands="${HAWK_HANDS:-10000}"
 workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
 hold_workers="${HAWK_HOLDOUT_WORKERS:-128}"
+arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-256}"
+arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
+leader="${HAWK_LEADER:-$work/leader.pt}"
+[[ -f $leader ]] || cp "$model" "$leader"
 for i in $(seq 1 "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"
+  previous="$model"
   echo "=== cycle $i collect $hands tournament roots" >&2
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
@@ -83,6 +93,25 @@ for i in $(seq 1 "$cycles"); do
     --run "$run_name" --iteration "$i"
   curl -fsS -X POST "$api/api/v1/ingest/model" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"role\":\"policy\",\"path\":\"$bundle_dir/i$(printf '%05d' "$i")-pi\",\"sha256\":\"$(sha256sum "$model" | cut -d' ' -f1)\",\"parameters\":0}" >/dev/null || true
+  run_arena() {
+    local label="$1" opponent="$2" out="$work/arena-$i-$label.json"
+    "$work/bin/hawk-arena" --python "$py" --challenger "$model" --opponent "$opponent" \
+      --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" --label "$label" >/dev/null 2>&1 || true
+    if [[ -f $out ]]; then
+      "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run=sys.argv[2], iteration=int(sys.argv[3])); open(p,"w").write(json.dumps(d))' "$out" "$run_name" "$i"
+      curl -fsS -X POST "$api/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$out" >/dev/null || true
+    fi
+  }
+  echo "=== cycle $i arena" >&2
+  run_arena previous "$previous"
+  if [[ -f $br && -f $work/br-ready ]]; then run_arena br "$br"; fi
+  if [[ -f $leader && $leader != "$previous" ]]; then run_arena leader "$leader"; fi
+  prev_result="$work/arena-$i-previous.json"
+  if [[ -f $prev_result ]]; then
+    if "$py" -B -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("win_rate",0)>=0.5 else 1)' "$prev_result"; then
+      cp "$model" "$leader"
+    fi
+  fi
   # Keep a bounded raw window; the trainer still owns its 5M reservoir.
   find "$work/rows" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
     awk -v keep="$i" '$1 ~ /^[0-9]+$/ && $1 < keep - 2' |

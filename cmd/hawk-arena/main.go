@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -120,28 +121,31 @@ func choose(ctx context.Context, s poker.State, b *batchbroker.Broker, rng *rand
 	return vr.Draw(d, legal, rng.Float64())
 }
 func main() {
-	if len(os.Args) != 6 {
-		fmt.Fprintln(os.Stderr, "usage: hawk-arena PY V2 A2 TOURNAMENTS WORKERS")
+	var (
+		python      = flag.String("python", "", "Python executable")
+		challenger  = flag.String("challenger", "", "candidate TorchScript policy")
+		opponent    = flag.String("opponent", "", "opponent TorchScript policy")
+		tournaments = flag.Int("tournaments", 256, "number of tournaments")
+		workers     = flag.Int("workers", 128, "concurrent tournaments")
+		jsonOut     = flag.String("json", "", "optional JSON result path")
+		label       = flag.String("label", "opponent", "result label")
+	)
+	flag.Parse()
+	if *python == "" || *challenger == "" || *opponent == "" || *tournaments < 1 || *workers < 1 {
+		fmt.Fprintln(os.Stderr, "usage: hawk-arena --python PY --challenger MODEL --opponent MODEL [--tournaments N] [--workers N] [--json PATH] [--label NAME]")
 		os.Exit(2)
-	}
-	py, v2, a2 := os.Args[1], os.Args[2], os.Args[3]
-	var n, workers int
-	fmt.Sscan(os.Args[4], &n)
-	fmt.Sscan(os.Args[5], &workers)
-	if workers < 1 {
-		workers = 128
 	}
 	rules, e := poker.LoadRules("config/spin3x4-vr.json")
 	if e != nil {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
-	o2, e := newOracle(py, v2)
+	o2, e := newOracle(*python, *challenger)
 	if e != nil {
 		panic(e)
 	}
 	defer o2.close()
-	oa, e := newOracle(py, a2)
+	oa, e := newOracle(*python, *opponent)
 	if e != nil {
 		panic(e)
 	}
@@ -150,11 +154,11 @@ func main() {
 	defer b2.Close()
 	ba := batchbroker.New(oa, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
 	defer ba.Close()
-	var wins, huTournaments, huWins, threeMaxWins atomic.Int64
+	var wins, huTournaments, huWins, threeMaxWins, totalHands atomic.Int64
 	var profit atomic.Int64
 	var wg sync.WaitGroup
 	jobs := make(chan int)
-	for w := 0; w < workers; w++ {
+	for w := 0; w < *workers; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
@@ -192,6 +196,7 @@ func main() {
 					}
 					hands++
 				}
+				totalHands.Add(int64(hands))
 				if state.Winner() == heroSeat {
 					wins.Add(1)
 					if reachedHU {
@@ -207,15 +212,34 @@ func main() {
 			}
 		}(w)
 	}
-	for i := 0; i < n; i++ {
+	for i := 0; i < *tournaments; i++ {
 		jobs <- i
 	}
 	close(jobs)
 	wg.Wait()
-	huRate := 0.0
-	if huTournaments.Load() > 0 {
-		huRate = float64(huWins.Load()) / float64(huTournaments.Load())
+	winRate := float64(wins.Load()) / float64(*tournaments)
+	bbPerHand := 0.0
+	if n := totalHands.Load(); n > 0 {
+		bbPerHand = float64(profit.Load()) / float64(n) / 20.0
 	}
-	fmt.Printf("tournaments=%d v2_wins=%d win_rate=%.4f three_max_wins=%d hu_tournaments=%d hu_wins=%d hu_win_rate=%.4f v2_profit_chips=%d roi=%.4f\n",
-		n, wins.Load(), float64(wins.Load())/float64(n), threeMaxWins.Load(), huTournaments.Load(), huWins.Load(), huRate, profit.Load(), float64(profit.Load())/float64(n*500))
+	roi := float64(profit.Load()) / float64(*tournaments*500)
+	huRate := 0.0
+	if n := huTournaments.Load(); n > 0 {
+		huRate = float64(huWins.Load()) / float64(n)
+	}
+	result := map[string]any{
+		"label": *label, "challenger": *challenger, "opponent": *opponent,
+		"tournaments": *tournaments, "hands": totalHands.Load(),
+		"wins": wins.Load(), "win_rate": winRate, "three_max_wins": threeMaxWins.Load(),
+		"hu_tournaments": huTournaments.Load(), "hu_wins": huWins.Load(), "hu_win_rate": huRate,
+		"profit_chips": profit.Load(), "roi": roi, "bb_per_hand": bbPerHand,
+	}
+	if *jsonOut != "" {
+		data, _ := json.Marshal(result)
+		if err := os.WriteFile(*jsonOut, data, 0o600); err != nil {
+			panic(err)
+		}
+	}
+	fmt.Printf("label=%s tournaments=%d v2_wins=%d win_rate=%.4f three_max_wins=%d hu_tournaments=%d hu_wins=%d hu_win_rate=%.4f v2_profit_chips=%d roi=%.4f bb_per_hand=%.6f\n",
+		*label, *tournaments, wins.Load(), winRate, threeMaxWins.Load(), huTournaments.Load(), huWins.Load(), huRate, profit.Load(), roi, bbPerHand)
 }

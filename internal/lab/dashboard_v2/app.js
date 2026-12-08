@@ -1103,7 +1103,7 @@ function arena() {
   ];
   const data = scores.map(([line, s]) => {
     const ci = s.delta_pct_points_ci95;
-    return [line, s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, num(s.delta_pct_points, 2),
+    return [line, s.lineup, int(s.seed_blocks), `${num(s.win_pct, 2)}%`, num(s.bb_per_hand, 4), num(s.delta_pct_points, 2),
       ci ? `${num(ci[0], 2)} … ${num(ci[1], 2)}` : "—"];
   });
   const matched = latest.arm === "chip";
@@ -1115,7 +1115,7 @@ function arena() {
   const recent = count => n ? `G${Math.max(first, n - count + 1)}–G${n}` : "—";
   content.replaceChildren(section(g ? `Арена G${g.iteration}` : "Арена", generationsPicker(),
     absolute.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "95% ДИ"], absolute)
-      : data.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "Δ п.п.", "95% ДИ"], data)
+      : data.length ? table(["Линия", "Состав", "Seed-блоков", "Первые места", "bb/hand", "Δ п.п.", "95% ДИ"], data)
       : note("Арена для этого поколения не записана. Loss и accuracy не заменяют турнирный результат.")),
     section("Политика хранения", cards([
       ["Живые веса", matched ? recent(3) : "По исходному рецепту"],

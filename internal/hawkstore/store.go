@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const schema = `
@@ -54,8 +54,12 @@ CREATE TABLE IF NOT EXISTS hawk.target_hands (
   attempts bigint NOT NULL DEFAULT 0,
   street_trees jsonb NOT NULL DEFAULT '[]',
   street_rows jsonb NOT NULL DEFAULT '[]',
+  format_trees jsonb NOT NULL DEFAULT '[]',
+  format_rows jsonb NOT NULL DEFAULT '[]',
   PRIMARY KEY (run_id, iteration, hand)
 );
+ALTER TABLE hawk.target_hands ADD COLUMN IF NOT EXISTS format_trees jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE hawk.target_hands ADD COLUMN IF NOT EXISTS format_rows jsonb NOT NULL DEFAULT '[]';
 CREATE TABLE IF NOT EXISTS hawk.actions (
   run_id text NOT NULL,
   iteration integer NOT NULL,
@@ -80,6 +84,26 @@ CREATE TABLE IF NOT EXISTS hawk.metrics (
   accuracy double precision,
   rows bigint NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS hawk.arena (
+  run_id text NOT NULL,
+  iteration integer NOT NULL,
+  label text NOT NULL,
+  challenger text NOT NULL,
+  opponent text NOT NULL,
+  tournaments integer NOT NULL DEFAULT 0,
+  hands bigint NOT NULL DEFAULT 0,
+  wins bigint NOT NULL DEFAULT 0,
+  win_rate double precision NOT NULL DEFAULT 0,
+  three_max_wins bigint NOT NULL DEFAULT 0,
+  hu_tournaments bigint NOT NULL DEFAULT 0,
+  hu_wins bigint NOT NULL DEFAULT 0,
+  hu_win_rate double precision NOT NULL DEFAULT 0,
+  profit_chips bigint NOT NULL DEFAULT 0,
+  roi double precision NOT NULL DEFAULT 0,
+  bb_per_hand double precision NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (run_id, iteration, label)
+);
 CREATE TABLE IF NOT EXISTS hawk.models (
   run_id text NOT NULL,
   iteration integer NOT NULL,
@@ -94,21 +118,21 @@ CREATE TABLE IF NOT EXISTS hawk.models (
 
 type Store struct {
 	mu   sync.Mutex
-	conn *pgx.Conn
+	conn *pgxpool.Pool
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("empty Postgres DSN")
 	}
-	conn, err := pgx.Connect(ctx, dsn)
+	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{conn: conn}
+	s := &Store{conn: pool}
 	for _, stmt := range splitStatements(schema) {
-		if _, err := conn.Exec(ctx, stmt); err != nil {
-			_ = conn.Close(ctx)
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			pool.Close()
 			return nil, fmt.Errorf("hawk schema: %w", err)
 		}
 	}
@@ -137,7 +161,7 @@ func splitStatements(raw string) []string {
 func (s *Store) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = s.conn.Close(context.Background())
+	s.conn.Close()
 }
 
 func (s *Store) EnsureRun(ctx context.Context, run string, iterations int, seed uint64) error {
@@ -198,12 +222,14 @@ func (s *Store) Collect(ctx context.Context, c Collect) error {
 }
 
 type Target struct {
-	Run         string   `json:"run"`
-	Iteration   int      `json:"iteration"`
-	Hand        int      `json:"hand"`
-	Attempts    int64    `json:"attempts"`
-	StreetTrees [4]int64 `json:"street_trees"`
-	StreetRows  [4]int64 `json:"street_rows"`
+	Run         string      `json:"run"`
+	Iteration   int         `json:"iteration"`
+	Hand        int         `json:"hand"`
+	Attempts    int64       `json:"attempts"`
+	StreetTrees [4]int64    `json:"street_trees"`
+	StreetRows  [4]int64    `json:"street_rows"`
+	FormatTrees [2][4]int64 `json:"format_trees"`
+	FormatRows  [2][4]int64 `json:"format_rows"`
 }
 
 func (s *Store) Targets(ctx context.Context, run string, iteration int, rows []Target) error {
@@ -212,9 +238,12 @@ func (s *Store) Targets(ctx context.Context, run string, iteration int, rows []T
 	for _, r := range rows {
 		trees, _ := json.Marshal(r.StreetTrees)
 		streets, _ := json.Marshal(r.StreetRows)
-		if _, err := s.conn.Exec(ctx, `INSERT INTO hawk.target_hands(run_id,iteration,hand,attempts,street_trees,street_rows)
-			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id,iteration,hand) DO UPDATE SET attempts=EXCLUDED.attempts,
-			street_trees=EXCLUDED.street_trees,street_rows=EXCLUDED.street_rows`, run, iteration, r.Hand, r.Attempts, trees, streets); err != nil {
+		formatTrees, _ := json.Marshal(r.FormatTrees)
+		formatRows, _ := json.Marshal(r.FormatRows)
+		if _, err := s.conn.Exec(ctx, `INSERT INTO hawk.target_hands(run_id,iteration,hand,attempts,street_trees,street_rows,format_trees,format_rows)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(run_id,iteration,hand) DO UPDATE SET attempts=EXCLUDED.attempts,
+			street_trees=EXCLUDED.street_trees,street_rows=EXCLUDED.street_rows,format_trees=EXCLUDED.format_trees,format_rows=EXCLUDED.format_rows`,
+			run, iteration, r.Hand, r.Attempts, trees, streets, formatTrees, formatRows); err != nil {
 			return err
 		}
 	}
@@ -336,6 +365,62 @@ func (s *Store) Iterations(ctx context.Context, run string) ([]Iteration, error)
 	return out, rows.Err()
 }
 
+type Arena struct {
+	Run           string  `json:"run"`
+	Iteration     int     `json:"iteration"`
+	Label         string  `json:"label"`
+	Challenger    string  `json:"challenger"`
+	Opponent      string  `json:"opponent"`
+	Tournaments   int     `json:"tournaments"`
+	Hands         int64   `json:"hands"`
+	Wins          int64   `json:"wins"`
+	WinRate       float64 `json:"win_rate"`
+	ThreeMaxWins  int64   `json:"three_max_wins"`
+	HUTournaments int64   `json:"hu_tournaments"`
+	HUWins        int64   `json:"hu_wins"`
+	HUWinRate     float64 `json:"hu_win_rate"`
+	ProfitChips   int64   `json:"profit_chips"`
+	ROI           float64 `json:"roi"`
+	BBPerHand     float64 `json:"bb_per_hand"`
+}
+
+func (s *Store) Arena(ctx context.Context, a Arena) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.arena(run_id,iteration,label,challenger,opponent,tournaments,hands,wins,win_rate,
+	three_max_wins,hu_tournaments,hu_wins,hu_win_rate,profit_chips,roi,bb_per_hand)
+	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+	ON CONFLICT(run_id,iteration,label) DO UPDATE SET challenger=EXCLUDED.challenger,opponent=EXCLUDED.opponent,
+	tournaments=EXCLUDED.tournaments,hands=EXCLUDED.hands,wins=EXCLUDED.wins,win_rate=EXCLUDED.win_rate,
+	three_max_wins=EXCLUDED.three_max_wins,hu_tournaments=EXCLUDED.hu_tournaments,hu_wins=EXCLUDED.hu_wins,
+	hu_win_rate=EXCLUDED.hu_win_rate,profit_chips=EXCLUDED.profit_chips,roi=EXCLUDED.roi,bb_per_hand=EXCLUDED.bb_per_hand`,
+		a.Run, a.Iteration, a.Label, a.Challenger, a.Opponent, a.Tournaments, a.Hands, a.Wins, a.WinRate,
+		a.ThreeMaxWins, a.HUTournaments, a.HUWins, a.HUWinRate, a.ProfitChips, a.ROI, a.BBPerHand)
+	return err
+}
+
+func (s *Store) ArenaRows(ctx context.Context, run string) ([]Arena, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.Query(ctx, `SELECT iteration,label,challenger,opponent,tournaments,hands,wins,win_rate,three_max_wins,
+	hu_tournaments,hu_wins,hu_win_rate,profit_chips,roi,bb_per_hand FROM hawk.arena WHERE run_id=$1 ORDER BY iteration,label`, run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Arena
+	for rows.Next() {
+		var x Arena
+		if err := rows.Scan(&x.Iteration, &x.Label, &x.Challenger, &x.Opponent, &x.Tournaments, &x.Hands, &x.Wins, &x.WinRate,
+			&x.ThreeMaxWins, &x.HUTournaments, &x.HUWins, &x.HUWinRate, &x.ProfitChips, &x.ROI, &x.BBPerHand); err != nil {
+			return nil, err
+		}
+		x.Run = run
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 type RunInfo struct {
 	Run        string    `json:"run_id"`
 	Iterations int       `json:"iterations"`
@@ -364,7 +449,7 @@ func (s *Store) Bundle(ctx context.Context, run string, iteration int, path, sha
 func (s *Store) TargetRows(ctx context.Context, run string) ([]Target, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.Query(ctx, `SELECT iteration,hand,attempts,street_trees,street_rows FROM hawk.target_hands WHERE run_id=$1 ORDER BY iteration,hand`, run)
+	rows, err := s.conn.Query(ctx, `SELECT iteration,hand,attempts,street_trees,street_rows,format_trees,format_rows FROM hawk.target_hands WHERE run_id=$1 ORDER BY iteration,hand`, run)
 	if err != nil {
 		return nil, err
 	}
@@ -372,12 +457,14 @@ func (s *Store) TargetRows(ctx context.Context, run string) ([]Target, error) {
 	var out []Target
 	for rows.Next() {
 		var x Target
-		var trees, streets []byte
-		if err := rows.Scan(&x.Iteration, &x.Hand, &x.Attempts, &trees, &streets); err != nil {
+		var trees, streets, formatTrees, formatRows []byte
+		if err := rows.Scan(&x.Iteration, &x.Hand, &x.Attempts, &trees, &streets, &formatTrees, &formatRows); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(trees, &x.StreetTrees)
 		_ = json.Unmarshal(streets, &x.StreetRows)
+		_ = json.Unmarshal(formatTrees, &x.FormatTrees)
+		_ = json.Unmarshal(formatRows, &x.FormatRows)
 		x.Run = run
 		out = append(out, x)
 	}

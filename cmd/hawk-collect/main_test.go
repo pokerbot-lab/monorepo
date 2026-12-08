@@ -8,15 +8,18 @@ import (
 	"pokerlab/internal/poker"
 )
 
-func TestTargetHandNeverTraversesFirstHand(t *testing.T) {
+func TestTargetHandIncludesSparseOpeningSlice(t *testing.T) {
 	rng := poker.RNG(7)
 	seen := map[int]int{}
 	for i := 0; i < 100_000; i++ {
 		h := targetHand(rng)
-		if h < 2 || h > 24 {
-			t.Fatalf("target hand %d outside [2,24]", h)
+		if h < 1 || h > 24 {
+			t.Fatalf("target hand %d outside [1,24]", h)
 		}
 		seen[h]++
+	}
+	if seen[1] < 2000 || seen[1] > 4000 {
+		t.Fatalf("hand 1 = %d, want ~3000", seen[1])
 	}
 	for _, h := range []int{2, 5, 10, 24} {
 		if seen[h] == 0 {

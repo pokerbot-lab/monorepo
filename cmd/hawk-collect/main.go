@@ -246,6 +246,8 @@ func serialFork(ctx context.Context, n int, run cfr.Root, emit func(cfr.Example)
 // tournament stacks.
 func targetHand(rng *rand.Rand) int {
 	switch draw := rng.IntN(100); {
+	case draw < 3:
+		return 1 // small opening slice
 	case draw < 45:
 		return 2 + rng.IntN(3) // hands 2-4
 	case draw < 75:

@@ -70,6 +70,7 @@ func main() {
 	mux.HandleFunc("POST /api/v1/ingest/targets", s.ingestTargets)
 	mux.HandleFunc("POST /api/v1/ingest/metrics", s.ingestMetrics)
 	mux.HandleFunc("POST /api/v1/ingest/model", s.ingestModel)
+	mux.HandleFunc("POST /api/v1/ingest/arena", s.ingestArena)
 	mux.HandleFunc("POST /api/v1/ingest/stage", s.ingestStage)
 	log.Printf("hawk-api %s: http://%s", *run, *httpAddr)
 	srv := &http.Server{Addr: *httpAddr, Handler: mux, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
@@ -309,9 +310,28 @@ func (s *server) traversal(w http.ResponseWriter, _ *http.Request) {
 				totalTrees[i] += t.StreetTrees[i]
 				totalRows[i] += t.StreetRows[i]
 			}
+			huTrees, huRows := int64(0), int64(0)
+			threeTrees, threeRows := int64(0), int64(0)
+			for _, n := range t.FormatTrees[0] {
+				huTrees += n
+			}
+			for _, n := range t.FormatRows[0] {
+				huRows += n
+			}
+			for _, n := range t.FormatTrees[1] {
+				threeTrees += n
+			}
+			for _, n := range t.FormatRows[1] {
+				threeRows += n
+			}
 			hands = append(hands, map[string]any{
 				"hand": t.Hand, "attempts": t.Attempts, "decision_trees": decisions,
 				"street_trees": t.StreetTrees, "street_rows": t.StreetRows,
+				"decision_trees_hu_3max": [2]int64{huTrees, threeTrees},
+				"street_coverage_hu_3max": []any{
+					map[string]any{"street_trees": t.FormatTrees[0], "street_rows": t.FormatRows[0], "decisions": huTrees, "rows": huRows},
+					map[string]any{"street_trees": t.FormatTrees[1], "street_rows": t.FormatRows[1], "decisions": threeTrees, "rows": threeRows},
+				},
 			})
 		}
 		groups := make([]map[string]any, 0)
@@ -329,6 +349,7 @@ func (s *server) traversal(w http.ResponseWriter, _ *http.Request) {
 		}
 		out = append(out, map[string]any{
 			"protocol": "hawk-v24", "run": s.run, "generation": iteration,
+			"format_streets_available": true,
 			"total": map[string]any{
 				"attempts": totalAttempts, "decision_trees": totalDecisions, "rows": totalDecisions,
 				"street_trees": totalTrees, "street_rows": totalRows,
@@ -367,7 +388,28 @@ func (s *server) generation(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, it := range iterations {
 		if it.Iteration == want {
-			writeJSON(w, it)
+			arenas, _ := s.store.ArenaRows(context.Background(), s.run)
+			results := make([]map[string]any, 0)
+			for _, a := range arenas {
+				if a.Iteration != want {
+					continue
+				}
+				results = append(results, map[string]any{
+					"lineup": a.Label, "seed_blocks": a.Tournaments, "win_pct": a.WinRate * 100,
+					"delta_pct_points": 0.0, "bb_per_hand": a.BBPerHand, "roi": a.ROI,
+					"hu_win_pct": a.HUWinRate * 100, "hu_tournaments": a.HUTournaments,
+					"three_max_wins": a.ThreeMaxWins, "hands": a.Hands,
+				})
+			}
+			payload := map[string]any{
+				"iteration": it.Iteration, "stage": it.Stage, "detail": it.Detail,
+				"hands": it.Hands, "roots": it.Roots, "nodes": it.Nodes, "rows": it.Rows,
+				"capped": it.Capped, "aborted": it.Aborted, "br": it.BR, "hof": it.Hof,
+				"fixed_draws": it.Fixed, "collect_seconds": it.CollectSeconds,
+				"bundle_path": it.BundlePath, "model_sha256": it.ModelSHA, "parameters": it.Parameters,
+				"results": results,
+			}
+			writeJSON(w, payload)
 			return
 		}
 	}
@@ -449,6 +491,22 @@ func (s *server) ingestMetrics(w http.ResponseWriter, r *http.Request) {
 		m.Run = s.run
 	}
 	if err := s.store.Metric(r.Context(), m); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (s *server) ingestArena(w http.ResponseWriter, r *http.Request) {
+	var a hawkstore.Arena
+	if err := decodeBody(r, &a); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if a.Run == "" {
+		a.Run = s.run
+	}
+	if err := s.store.Arena(r.Context(), a); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
