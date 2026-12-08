@@ -11,7 +11,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-100000}"
+py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-2000}"
 [[ $py = /* && -x $py && $work = /* && -f $current ]] || {
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
@@ -33,6 +33,8 @@ br_lr="${HAWK_BR_LR:-1e-5}"
 br_epochs="${HAWK_BR_EPOCHS:-3}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
 kl_beta="${HAWK_BR_KL_BETA:-0.5}"
+regret_state="$work/br-regret-$iteration.npz"
+rm -f "$regret_state"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
@@ -44,7 +46,7 @@ for round in $(seq 1 "$br_rounds"); do
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 2048 --microbatch 1024 \
-      --mode regret --aggregate --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta "$kl_beta" \
+      --mode regret --regret-state "$regret_state" --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta "$kl_beta" \
       --freeze-encoder --unfreeze-last-block --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round"
   cp "$train/model-$br_epochs.pt" "$br"

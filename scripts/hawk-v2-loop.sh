@@ -136,7 +136,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
   br_every="${HAWK_BR_EVERY:-10}"
   if (( i % br_every == 0 )); then
     echo "=== cycle $i best response" >&2
-    bash scripts/hawk-br.sh "$py" "$work" "$model" "$i" "${HAWK_BR_HANDS:-100000}"
+    bash scripts/hawk-br.sh "$py" "$work" "$model" "$i" "${HAWK_BR_HANDS:-2000}"
     if [[ -f $work/br-ready && -f $br ]]; then
       echo "=== cycle $i BR arena" >&2
       run_arena br "$br" "$br" "current / BR / BR" "current,BR,BR"

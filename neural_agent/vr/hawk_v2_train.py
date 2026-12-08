@@ -1,5 +1,6 @@
 """Mirror Ascent (or BR-lite) over bounded Hawk external-sampling rows."""
 import argparse
+import hashlib
 import json
 import urllib.error
 import urllib.request
@@ -33,6 +34,39 @@ def build_dataset(rows, aggregate=False):
     adv = torch.tensor([r[1] for r in rows], dtype=torch.float32)
     iterations = torch.tensor([r[2] for r in rows], dtype=torch.float32)
     return obs, adv, iterations
+
+
+class RegretBook:
+    def __init__(self, path):
+        self.path = Path(path) if path else None
+        self.entries = {}
+        if self.path and self.path.exists():
+            data = np.load(self.path, allow_pickle=True)
+            for obs, regret in zip(data["obs"], data["regrets"]):
+                self.entries[hashlib.sha256(bytes(obs)).hexdigest()] = [bytes(obs), np.asarray(regret, dtype=np.float64)]
+
+    def update(self, rows):
+        for obs, target, _ in rows:
+            key = hashlib.sha256(obs).hexdigest()
+            item = self.entries.get(key)
+            if item is None:
+                self.entries[key] = [obs, np.asarray(target, dtype=np.float64)]
+            else:
+                item[1] += np.asarray(target, dtype=np.float64)
+
+    def dataset(self):
+        obs = [item[0] for item in self.entries.values()]
+        adv = torch.from_numpy(np.stack([item[1] for item in self.entries.values()], axis=0).astype(np.float32))
+        iterations = torch.ones(len(obs), dtype=torch.float32)
+        return obs, adv, iterations
+
+    def save(self):
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(self.path,
+                            obs=np.asarray([item[0] for item in self.entries.values()], dtype=object),
+                            regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
 def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5):
@@ -87,6 +121,7 @@ def main():
     p.add_argument("--eta", type=float, default=0.01)
     p.add_argument("--mode", choices=["mirror", "br", "regret"], default="mirror")
     p.add_argument("--aggregate", action="store_true", help="average advantage rows by info-state before fitting")
+    p.add_argument("--regret-state", type=Path, default=None, help="persistent cumulative regret table")
     p.add_argument("--br-temperature", type=float, default=0.5)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
@@ -108,7 +143,13 @@ def main():
 
     dev = configure_device(a.device, 2)
     corpus = load_reservoir(a.rows, a.reservoir, a.seed)
-    obs, adv, iterations = build_dataset(corpus.rows, a.aggregate)
+    regret_book = None
+    if a.mode == "regret" and a.regret_state is not None:
+        regret_book = RegretBook(a.regret_state)
+        regret_book.update(corpus.rows)
+        obs, adv, iterations = regret_book.dataset()
+    else:
+        obs, adv, iterations = build_dataset(corpus.rows, a.aggregate)
     current = a.iteration or corpus.max_iteration or 1
     weights = age_weights(iterations, current)
     weights = (weights / weights.max().clamp_min(1e-6)).clamp_min(1e-6)
@@ -227,6 +268,8 @@ def main():
         torch.jit.save(model, str(a.out / f"model-{epoch}.pt"))
         (a.out / "history.json").write_text(json.dumps(history, indent=2))
         print(json.dumps(row), flush=True)
+    if regret_book is not None:
+        regret_book.save()
     ingest(a.api, "/api/v1/ingest/stage", {
         "run": a.run, "iteration": current, "stage": "train",
         "detail": "Hawk fit complete", "done": total_step, "total": max(1, planned_steps),
