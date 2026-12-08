@@ -74,6 +74,7 @@ def main():
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
     p.add_argument("--kl-beta", type=float, default=0.0)
+    p.add_argument("--freeze-encoder", action="store_true", help="train only the policy head")
     p.add_argument("--weight-decay", type=float, default=1e-5)
     p.add_argument("--entropy-beta", type=float, default=0.01)
     p.add_argument("--entropy-threshold", type=float, default=0.1)
@@ -111,8 +112,8 @@ def main():
     planned_steps = ((len(obs) + a.batch - 1) // a.batch) * a.epochs
 
     model = torch.jit.load(str(a.model), map_location=dev)
-    for q in model.parameters():
-        q.requires_grad_(True)
+    for name, q in model.named_parameters():
+        q.requires_grad_(not a.freeze_encoder or name.startswith("head."))
     # Mirror Ascent targets come from the policy that generated the corpus,
     # not from the policy being updated in this epoch. Recomputing targets
     # from the updated model creates a self-sharpening fixed point.
@@ -125,8 +126,10 @@ def main():
         for q in reference_model.parameters():
             q.requires_grad_(False)
     model.train()
-    opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad],
-                            lr=a.lr, weight_decay=a.weight_decay)
+    trainable = [q for q in model.parameters() if q.requires_grad]
+    if not trainable:
+        raise SystemExit("no trainable parameters after freeze")
+    opt = torch.optim.AdamW(trainable, lr=a.lr, weight_decay=a.weight_decay)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
     ingest(a.api, "/api/v1/ingest/stage", {
