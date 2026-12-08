@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS hawk.metrics (
   loss double precision,
   validation_loss double precision,
   accuracy double precision,
-  rows bigint NOT NULL DEFAULT 0
+  rows bigint NOT NULL DEFAULT 0,
+  peak_allocated_bytes bigint NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS hawk.arena (
   run_id text NOT NULL,
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS hawk.arena (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, iteration, label)
 );
+ALTER TABLE hawk.metrics ADD COLUMN IF NOT EXISTS peak_allocated_bytes bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS hawk.models (
   run_id text NOT NULL,
   iteration integer NOT NULL,
@@ -288,13 +290,14 @@ type Metric struct {
 	ValidationLoss float64 `json:"validation_loss"`
 	Accuracy       float64 `json:"accuracy"`
 	Rows           int64   `json:"rows"`
+	PeakAllocated  int64   `json:"peak_allocated_bytes"`
 }
 
 func (s *Store) Metric(ctx context.Context, m Metric) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.metrics(run_id,iteration,head,line,step,steps,loss,validation_loss,accuracy,rows)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, m.Run, m.Iteration, m.Head, m.Line, m.Step, m.Steps, m.Loss, m.ValidationLoss, m.Accuracy, m.Rows)
+	_, err := s.conn.Exec(ctx, `INSERT INTO hawk.metrics(run_id,iteration,head,line,step,steps,loss,validation_loss,accuracy,rows,peak_allocated_bytes)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, m.Run, m.Iteration, m.Head, m.Line, m.Step, m.Steps, m.Loss, m.ValidationLoss, m.Accuracy, m.Rows, m.PeakAllocated)
 	return err
 }
 
@@ -505,12 +508,13 @@ type MetricRow struct {
 	ValidationLoss float64 `json:"validation_loss"`
 	Accuracy       float64 `json:"accuracy"`
 	Rows           int64   `json:"rows"`
+	PeakAllocated  int64   `json:"peak_allocated_bytes"`
 }
 
 func (s *Store) MetricRows(ctx context.Context, run string) ([]MetricRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.Query(ctx, `SELECT seq,iteration,head,line,step,steps,COALESCE(loss,0),COALESCE(validation_loss,0),COALESCE(accuracy,0),rows
+	rows, err := s.conn.Query(ctx, `SELECT seq,iteration,head,line,step,steps,COALESCE(loss,0),COALESCE(validation_loss,0),COALESCE(accuracy,0),rows,peak_allocated_bytes
 		FROM hawk.metrics WHERE run_id=$1 ORDER BY seq`, run)
 	if err != nil {
 		return nil, err
@@ -519,7 +523,7 @@ func (s *Store) MetricRows(ctx context.Context, run string) ([]MetricRow, error)
 	var out []MetricRow
 	for rows.Next() {
 		var x MetricRow
-		if err := rows.Scan(&x.Seq, &x.Iteration, &x.Head, &x.Line, &x.Step, &x.Steps, &x.Loss, &x.ValidationLoss, &x.Accuracy, &x.Rows); err != nil {
+		if err := rows.Scan(&x.Seq, &x.Iteration, &x.Head, &x.Line, &x.Step, &x.Steps, &x.Loss, &x.ValidationLoss, &x.Accuracy, &x.Rows, &x.PeakAllocated); err != nil {
 			return nil, err
 		}
 		out = append(out, x)

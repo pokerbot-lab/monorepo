@@ -195,18 +195,34 @@ func (s *server) models(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	latest := map[string]hawkstore.MetricRow{}
+	final := map[string]hawkstore.MetricRow{}
 	for _, m := range metrics {
-		latest[m.Head] = m
+		key := fmt.Sprintf("%d/%s/%s", m.Iteration, m.Head, m.Line)
+		if old, ok := final[key]; !ok || m.Step >= old.Step {
+			final[key] = m
+		}
 	}
-	out := make([]map[string]any, 0, len(latest))
-	for head, m := range latest {
+	out := make([]map[string]any, 0, len(final))
+	for _, m := range final {
+		accuracy := map[string]any{
+			"metric": "holdout_top1", "eligible": m.Rows,
+			"correct":     int64(m.Accuracy * float64(m.Rows)),
+			"loss_metric": "holdout_ce", "validation_loss": m.ValidationLoss,
+		}
 		out = append(out, map[string]any{
-			"line": "line-00", "head": head, "iteration": m.Iteration, "step": m.Step, "steps": m.Steps,
-			"loss": m.Loss, "rows": m.Rows, "validation_iteration": m.Iteration, "accuracy": nil,
+			"line": m.Line, "head": m.Head, "iteration": m.Iteration, "step": m.Step, "steps": m.Steps,
+			"loss": m.Loss, "rows": m.Rows, "validation_iteration": m.Iteration,
+			"accuracy": accuracy, "effective_batch_size": 2048,
+			"peak_allocated_bytes": m.PeakAllocated,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["head"].(string) < out[j]["head"].(string) })
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i]["iteration"].(int), out[j]["iteration"].(int)
+		if a != b {
+			return a < b
+		}
+		return out[i]["head"].(string) < out[j]["head"].(string)
+	})
 	writeJSON(w, map[string]any{"models": out, "action_order": []string{"Fold", "Check", "Call", "Min-raise", "Half-pot", "Pot", "All-in"}})
 }
 

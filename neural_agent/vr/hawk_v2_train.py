@@ -21,8 +21,8 @@ def build_dataset(rows):
     return obs, adv, iterations
 
 
-def evaluate(model, obs, adv, legal_weights, dev, batch=512):
-    total = n = 0
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512):
+    total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
         for k in range(0, len(obs), batch):
@@ -30,10 +30,17 @@ def evaluate(model, obs, adv, legal_weights, dev, batch=512):
             a = adv[k:k + batch].to(dev)
             legal = x[-1]
             p = model(*x).float()
+            target_policy = target_model(*x).float()
+            target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+            logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
+            ce += float(masked_cross_entropy(target, logp, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
+            correct += int((p.argmax(1) == target.argmax(1)).mul(legal_weights[k:k + batch].to(dev)).sum())
+            eligible += int(round(float(legal_weights[k:k + batch].sum())))
             total += float((p * a * legal).sum())
             entropy += float(policy_entropy(p, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
             n += len(obs[k:k + batch])
-    return {"value": total / n, "entropy": entropy / n}
+    return {"value": total / n, "entropy": entropy / n, "cross_entropy": ce / n,
+            "top1": correct / max(1, eligible), "eligible": eligible}
 
 
 def ingest(api, path, payload):
@@ -158,10 +165,10 @@ def main():
                 ingest(a.api, "/api/v1/ingest/metrics", {
                     "run": a.run, "iteration": current, "head": a.head, "line": a.line,
                     "step": total_step, "steps": planned_steps, "loss": float(loss.detach()),
-                    "validation_loss": 0.0, "accuracy": 0.0, "rows": len(obs),
+                    "validation_loss": 0.0, "accuracy": 0.0, "rows": len(obs), "peak_allocated_bytes": 0,
                 })
         model.eval()
-        metrics = evaluate(model, hold_obs, hold_adv, hold_weights, dev)
+        metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)
@@ -169,7 +176,8 @@ def main():
         ingest(a.api, "/api/v1/ingest/metrics", {
             "run": a.run, "iteration": current, "head": a.head, "line": a.line,
             "step": total_step, "steps": planned_steps, "loss": row["train_loss"],
-            "validation_loss": metrics.get("value", 0.0), "accuracy": 0.0, "rows": len(obs),
+            "validation_loss": metrics.get("cross_entropy", 0.0), "accuracy": metrics.get("top1", 0.0),
+            "rows": len(obs), "peak_allocated_bytes": int(torch.cuda.max_memory_allocated(dev)) if dev.type == "cuda" else 0,
         })
         torch.jit.save(model, str(a.out / f"model-{epoch}.pt"))
         (a.out / "history.json").write_text(json.dumps(history, indent=2))

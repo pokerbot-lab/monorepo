@@ -19,6 +19,7 @@ const phases = {
 const metrics = {
   teacher_action_top1: "Совпадение с учителем", regret_action_top1: "Совпадение лучшего regret-действия",
   policy_cross_entropy: "Cross-entropy", regret_rmse: "Regret RMSE",
+  holdout_top1: "Holdout top-1", holdout_ce: "Holdout CE",
 };
 const int = x => Number.isFinite(x) ? x.toLocaleString("ru-RU") : "—";
 const num = (x, n = 3) => Number.isFinite(x) ? x.toFixed(n) : "—";

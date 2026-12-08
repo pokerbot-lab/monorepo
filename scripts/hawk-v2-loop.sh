@@ -51,7 +51,8 @@ if (( keep_iterations < 3 || keep_iterations > 5 )); then
   echo "HAWK_KEEP_ITERATIONS must be 3..5" >&2
   exit 2
 fi
-arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-256}"
+arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1024}"
+start_cycle="${HAWK_START_CYCLE:-1}"
 arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
@@ -59,7 +60,7 @@ entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
 leader="${HAWK_LEADER:-$work/leader.pt}"
 [[ -f $leader ]] || cp "$model" "$leader"
-for i in $(seq 1 "$cycles"); do
+for i in $(seq "$start_cycle" "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"
   previous="$model"
   echo "=== cycle $i collect $hands tournament roots; replay window $keep_iterations; epochs 1" >&2
