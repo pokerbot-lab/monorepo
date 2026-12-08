@@ -46,7 +46,7 @@ for round in $(seq 1 "$br_rounds"); do
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 2048 --microbatch 1024 \
       --mode br --br-temperature "$temperature" --lr "$br_lr" --reference "$current" --kl-beta "$kl_beta" \
       --weight-decay 1e-5 --entropy-beta 0 --device cuda \
-      --api "$api" --run "$run_name" --head br --line br
+      --api "$api" --run "$run_name" --head br --line "br-I$round"
   cp "$train/model-$br_epochs.pt" "$br"
 done
 

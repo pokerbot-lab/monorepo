@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -218,8 +219,12 @@ func (s *server) models(w http.ResponseWriter, _ *http.Request) {
 			"correct":     int64(m.Accuracy * float64(m.Rows)),
 			"loss_metric": "holdout_ce", "validation_loss": m.ValidationLoss,
 		}
+		fitLabel := fmt.Sprintf("G%d", m.Iteration)
+		if strings.HasPrefix(m.Line, "br-I") {
+			fitLabel = fmt.Sprintf("G%d-%s", m.Iteration, strings.TrimPrefix(m.Line, "br-"))
+		}
 		out = append(out, map[string]any{
-			"line": m.Line, "head": m.Head, "iteration": m.Iteration, "step": m.Step, "steps": m.Steps,
+			"fit_label": fitLabel, "line": m.Line, "head": m.Head, "iteration": m.Iteration, "step": m.Step, "steps": m.Steps,
 			"loss": m.Loss, "entropy": m.Entropy, "rows": m.Rows, "validation_iteration": m.Iteration,
 			"accuracy": accuracy, "effective_batch_size": 2048,
 			"peak_allocated_bytes": m.PeakAllocated,

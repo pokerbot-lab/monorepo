@@ -246,8 +246,8 @@ function training() {
     const q = x.accuracy;
     const acc = q?.eligible ? q.correct / q.eligible : undefined;
     return [
-      x.line, `G${x.iteration}`, x.steps ? `${int(x.step)} / ${int(x.steps)}` : "—", num(x.loss, 5),
-      x.validation_iteration ? `G${x.validation_iteration}` : "—",
+      x.line, x.fit_label || `G${x.iteration}`, x.steps ? `${int(x.step)} / ${int(x.steps)}` : "—", num(x.loss, 5),
+      x.validation_iteration ? (x.fit_label || `G${x.validation_iteration}`) : "—",
       q?.metric ? metrics[q.metric] : "—",
       pct(acc), int(q?.eligible),
       q?.loss_metric ? `${metrics[q.loss_metric]} · ${num(q.validation_loss, 5)}` : "—",
