@@ -99,6 +99,98 @@ func (x *Observation) GetExactBlindClock() bool {
 	return false
 }
 
+type Model struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	Id                       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // SHA-256 of the immutable weights file.
+	Head                     string                 `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
+	Path                     string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                                                                            // Local path or stable s3:// artifact reference.
+	ProfileId                string                 `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`                                                 // Legacy metadata, empty for new heads.
+	ExactBlindClock          bool                   `protobuf:"varint,5,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // obs-v2 checkpoint.
+	StableAdvantageInference bool                   `protobuf:"varint,6,opt,name=stable_advantage_inference,json=stableAdvantageInference,proto3" json:"stable_advantage_inference,omitempty"` // Use the training encoder path; Advantage only.
+	Architecture             string                 `protobuf:"bytes,7,opt,name=architecture,proto3" json:"architecture,omitempty"`                                                            // Empty for historical weights; descriptive for a portable graph.
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *Model) Reset() {
+	*x = Model{}
+	mi := &file_lab_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Model) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Model) ProtoMessage() {}
+
+func (x *Model) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Model.ProtoReflect.Descriptor instead.
+func (*Model) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Model) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Model) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *Model) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Model) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *Model) GetExactBlindClock() bool {
+	if x != nil {
+		return x.ExactBlindClock
+	}
+	return false
+}
+
+func (x *Model) GetStableAdvantageInference() bool {
+	if x != nil {
+		return x.StableAdvantageInference
+	}
+	return false
+}
+
+func (x *Model) GetArchitecture() string {
+	if x != nil {
+		return x.Architecture
+	}
+	return ""
+}
+
 type ArtifactLink struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
@@ -110,7 +202,7 @@ type ArtifactLink struct {
 
 func (x *ArtifactLink) Reset() {
 	*x = ArtifactLink{}
-	mi := &file_lab_proto_msgTypes[1]
+	mi := &file_lab_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -122,7 +214,7 @@ func (x *ArtifactLink) String() string {
 func (*ArtifactLink) ProtoMessage() {}
 
 func (x *ArtifactLink) ProtoReflect() protoreflect.Message {
-	mi := &file_lab_proto_msgTypes[1]
+	mi := &file_lab_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -135,7 +227,7 @@ func (x *ArtifactLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArtifactLink.ProtoReflect.Descriptor instead.
 func (*ArtifactLink) Descriptor() ([]byte, []int) {
-	return file_lab_proto_rawDescGZIP(), []int{1}
+	return file_lab_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ArtifactLink) GetUrl() string {
@@ -159,6 +251,2820 @@ func (x *ArtifactLink) GetSize() int64 {
 	return 0
 }
 
+type Inference struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Model         *Model                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
+	Observations  [][]byte               `protobuf:"bytes,2,rep,name=observations,proto3" json:"observations,omitempty"` // Serialized Observation messages.
+	Checkpoint    *ArtifactLink          `protobuf:"bytes,3,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`     // For S3 mode only.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Inference) Reset() {
+	*x = Inference{}
+	mi := &file_lab_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Inference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Inference) ProtoMessage() {}
+
+func (x *Inference) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Inference.ProtoReflect.Descriptor instead.
+func (*Inference) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Inference) GetModel() *Model {
+	if x != nil {
+		return x.Model
+	}
+	return nil
+}
+
+func (x *Inference) GetObservations() [][]byte {
+	if x != nil {
+		return x.Observations
+	}
+	return nil
+}
+
+func (x *Inference) GetCheckpoint() *ArtifactLink {
+	if x != nil {
+		return x.Checkpoint
+	}
+	return nil
+}
+
+type Prediction struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []float32              `protobuf:"fixed32,1,rep,packed,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Prediction) Reset() {
+	*x = Prediction{}
+	mi := &file_lab_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Prediction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Prediction) ProtoMessage() {}
+
+func (x *Prediction) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Prediction.ProtoReflect.Descriptor instead.
+func (*Prediction) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Prediction) GetValues() []float32 {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type Predictions struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rows          []*Prediction          `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Predictions) Reset() {
+	*x = Predictions{}
+	mi := &file_lab_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Predictions) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Predictions) ProtoMessage() {}
+
+func (x *Predictions) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Predictions.ProtoReflect.Descriptor instead.
+func (*Predictions) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Predictions) GetRows() []*Prediction {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+type PolicyInit struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Base          *Model                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	Donor         *Model                 `protobuf:"bytes,2,opt,name=donor,proto3" json:"donor,omitempty"`  // Optional second parent; replaces one complete encoder block.
+	Block         int32                  `protobuf:"varint,3,opt,name=block,proto3" json:"block,omitempty"` // Zero-based block index, used only when a donor is supplied.
+	BaseLink      *ArtifactLink          `protobuf:"bytes,4,opt,name=base_link,json=baseLink,proto3" json:"base_link,omitempty"`
+	DonorLink     *ArtifactLink          `protobuf:"bytes,5,opt,name=donor_link,json=donorLink,proto3" json:"donor_link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PolicyInit) Reset() {
+	*x = PolicyInit{}
+	mi := &file_lab_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PolicyInit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PolicyInit) ProtoMessage() {}
+
+func (x *PolicyInit) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PolicyInit.ProtoReflect.Descriptor instead.
+func (*PolicyInit) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PolicyInit) GetBase() *Model {
+	if x != nil {
+		return x.Base
+	}
+	return nil
+}
+
+func (x *PolicyInit) GetDonor() *Model {
+	if x != nil {
+		return x.Donor
+	}
+	return nil
+}
+
+func (x *PolicyInit) GetBlock() int32 {
+	if x != nil {
+		return x.Block
+	}
+	return 0
+}
+
+func (x *PolicyInit) GetBaseLink() *ArtifactLink {
+	if x != nil {
+		return x.BaseLink
+	}
+	return nil
+}
+
+func (x *PolicyInit) GetDonorLink() *ArtifactLink {
+	if x != nil {
+		return x.DonorLink
+	}
+	return nil
+}
+
+type AdvantageReplayCap struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Iteration     int32                  `protobuf:"varint,1,opt,name=iteration,proto3" json:"iteration,omitempty"`                        // Only rows from this generation can be dropped.
+	CurrentRows   int64                  `protobuf:"varint,2,opt,name=current_rows,json=currentRows,proto3" json:"current_rows,omitempty"` // Raw committed count, verified while reading.
+	MaxRows       int64                  `protobuf:"varint,3,opt,name=max_rows,json=maxRows,proto3" json:"max_rows,omitempty"`             // Uniform subset before ordinary reservoir sampling.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdvantageReplayCap) Reset() {
+	*x = AdvantageReplayCap{}
+	mi := &file_lab_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdvantageReplayCap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdvantageReplayCap) ProtoMessage() {}
+
+func (x *AdvantageReplayCap) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdvantageReplayCap.ProtoReflect.Descriptor instead.
+func (*AdvantageReplayCap) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AdvantageReplayCap) GetIteration() int32 {
+	if x != nil {
+		return x.Iteration
+	}
+	return 0
+}
+
+func (x *AdvantageReplayCap) GetCurrentRows() int64 {
+	if x != nil {
+		return x.CurrentRows
+	}
+	return 0
+}
+
+func (x *AdvantageReplayCap) GetMaxRows() int64 {
+	if x != nil {
+		return x.MaxRows
+	}
+	return 0
+}
+
+type Training struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	Head                     string                 `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
+	Shards                   []string               `protobuf:"bytes,2,rep,name=shards,proto3" json:"shards,omitempty"`
+	Output                   string                 `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
+	Seed                     uint64                 `protobuf:"varint,4,opt,name=seed,proto3" json:"seed,omitempty"`
+	Steps                    int32                  `protobuf:"varint,5,opt,name=steps,proto3" json:"steps,omitempty"`
+	BatchSize                int32                  `protobuf:"varint,6,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
+	ReservoirSize            int32                  `protobuf:"varint,7,opt,name=reservoir_size,json=reservoirSize,proto3" json:"reservoir_size,omitempty"`
+	Width                    int32                  `protobuf:"varint,8,opt,name=width,proto3" json:"width,omitempty"`
+	Blocks                   int32                  `protobuf:"varint,9,opt,name=blocks,proto3" json:"blocks,omitempty"`
+	ProfileId                string                 `protobuf:"bytes,10,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	DatasetIndex             *ArtifactLink          `protobuf:"bytes,11,opt,name=dataset_index,json=datasetIndex,proto3" json:"dataset_index,omitempty"` // Signed JSONL manifest of Parquet downloads.
+	UploadUrl                string                 `protobuf:"bytes,12,opt,name=upload_url,json=uploadUrl,proto3" json:"upload_url,omitempty"`          // Writes only to a staging key.
+	CheckpointEvery          int32                  `protobuf:"varint,13,opt,name=checkpoint_every,json=checkpointEvery,proto3" json:"checkpoint_every,omitempty"`
+	CheckpointUploadUrl      string                 `protobuf:"bytes,14,opt,name=checkpoint_upload_url,json=checkpointUploadUrl,proto3" json:"checkpoint_upload_url,omitempty"` // Reusable staging key; wait for each ACK before overwriting.
+	ResumeCheckpoint         *ArtifactLink          `protobuf:"bytes,15,opt,name=resume_checkpoint,json=resumeCheckpoint,proto3" json:"resume_checkpoint,omitempty"`
+	ResumeStep               int32                  `protobuf:"varint,16,opt,name=resume_step,json=resumeStep,proto3" json:"resume_step,omitempty"`
+	PlanId                   string                 `protobuf:"bytes,17,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"` // SHA-256 of the immutable training descriptor.
+	PolicyInit               *PolicyInit            `protobuf:"bytes,18,opt,name=policy_init,json=policyInit,proto3" json:"policy_init,omitempty"`
+	AdvantageOpeningQuota    int32                  `protobuf:"varint,19,opt,name=advantage_opening_quota,json=advantageOpeningQuota,proto3" json:"advantage_opening_quota,omitempty"` // First decisions per minibatch, if available (Advantage only).
+	AdvantageReplayCap       *AdvantageReplayCap    `protobuf:"bytes,20,opt,name=advantage_replay_cap,json=advantageReplayCap,proto3" json:"advantage_replay_cap,omitempty"`
+	PolicyLearningRate       float64                `protobuf:"fixed64,21,opt,name=policy_learning_rate,json=policyLearningRate,proto3" json:"policy_learning_rate,omitempty"` // 0 uses the existing AdamW default.
+	LineageParent            *Model                 `protobuf:"bytes,22,opt,name=lineage_parent,json=lineageParent,proto3" json:"lineage_parent,omitempty"`                    // Same head and slot from the previous committed cohort iteration.
+	LineageParentLink        *ArtifactLink          `protobuf:"bytes,23,opt,name=lineage_parent_link,json=lineageParentLink,proto3" json:"lineage_parent_link,omitempty"`
+	ExactBlindClock          bool                   `protobuf:"varint,24,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                            // Require obs-v2 training rows and parents.
+	StableAdvantageInference bool                   `protobuf:"varint,25,opt,name=stable_advantage_inference,json=stableAdvantageInference,proto3" json:"stable_advantage_inference,omitempty"` // Record the inference recipe in this Advantage checkpoint.
+	Advantage_3MaxReplay     bool                   `protobuf:"varint,26,opt,name=advantage_3max_replay,json=advantage3maxReplay,proto3" json:"advantage_3max_replay,omitempty"`                // Mild, duplicate-free 3-Max replay sampler, v1.
+	AdvantageMicrobatches    int32                  `protobuf:"varint,27,opt,name=advantage_microbatches,json=advantageMicrobatches,proto3" json:"advantage_microbatches,omitempty"`            // 0: ordinary fit; 2: one AdamW update over two disjoint microbatches.
+	AdvantageFitCoverage     bool                   `protobuf:"varint,28,opt,name=advantage_fit_coverage,json=advantageFitCoverage,proto3" json:"advantage_fit_coverage,omitempty"`             // Preselect one coverage-aware, no-repeat sequence for the entire fit.
+	Architecture             string                 `protobuf:"bytes,29,opt,name=architecture,proto3" json:"architecture,omitempty"`                                                            // Empty preserves the legacy eager checkpoint recipe.
+	Ffn                      int32                  `protobuf:"varint,30,opt,name=ffn,proto3" json:"ffn,omitempty"`
+	RulesJson                []byte                 `protobuf:"bytes,31,opt,name=rules_json,json=rulesJson,proto3" json:"rules_json,omitempty"` // Public rules snapshot embedded in the portable model manifest.
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *Training) Reset() {
+	*x = Training{}
+	mi := &file_lab_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Training) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Training) ProtoMessage() {}
+
+func (x *Training) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Training.ProtoReflect.Descriptor instead.
+func (*Training) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Training) GetHead() string {
+	if x != nil {
+		return x.Head
+	}
+	return ""
+}
+
+func (x *Training) GetShards() []string {
+	if x != nil {
+		return x.Shards
+	}
+	return nil
+}
+
+func (x *Training) GetOutput() string {
+	if x != nil {
+		return x.Output
+	}
+	return ""
+}
+
+func (x *Training) GetSeed() uint64 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
+func (x *Training) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *Training) GetBatchSize() int32 {
+	if x != nil {
+		return x.BatchSize
+	}
+	return 0
+}
+
+func (x *Training) GetReservoirSize() int32 {
+	if x != nil {
+		return x.ReservoirSize
+	}
+	return 0
+}
+
+func (x *Training) GetWidth() int32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Training) GetBlocks() int32 {
+	if x != nil {
+		return x.Blocks
+	}
+	return 0
+}
+
+func (x *Training) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *Training) GetDatasetIndex() *ArtifactLink {
+	if x != nil {
+		return x.DatasetIndex
+	}
+	return nil
+}
+
+func (x *Training) GetUploadUrl() string {
+	if x != nil {
+		return x.UploadUrl
+	}
+	return ""
+}
+
+func (x *Training) GetCheckpointEvery() int32 {
+	if x != nil {
+		return x.CheckpointEvery
+	}
+	return 0
+}
+
+func (x *Training) GetCheckpointUploadUrl() string {
+	if x != nil {
+		return x.CheckpointUploadUrl
+	}
+	return ""
+}
+
+func (x *Training) GetResumeCheckpoint() *ArtifactLink {
+	if x != nil {
+		return x.ResumeCheckpoint
+	}
+	return nil
+}
+
+func (x *Training) GetResumeStep() int32 {
+	if x != nil {
+		return x.ResumeStep
+	}
+	return 0
+}
+
+func (x *Training) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
+func (x *Training) GetPolicyInit() *PolicyInit {
+	if x != nil {
+		return x.PolicyInit
+	}
+	return nil
+}
+
+func (x *Training) GetAdvantageOpeningQuota() int32 {
+	if x != nil {
+		return x.AdvantageOpeningQuota
+	}
+	return 0
+}
+
+func (x *Training) GetAdvantageReplayCap() *AdvantageReplayCap {
+	if x != nil {
+		return x.AdvantageReplayCap
+	}
+	return nil
+}
+
+func (x *Training) GetPolicyLearningRate() float64 {
+	if x != nil {
+		return x.PolicyLearningRate
+	}
+	return 0
+}
+
+func (x *Training) GetLineageParent() *Model {
+	if x != nil {
+		return x.LineageParent
+	}
+	return nil
+}
+
+func (x *Training) GetLineageParentLink() *ArtifactLink {
+	if x != nil {
+		return x.LineageParentLink
+	}
+	return nil
+}
+
+func (x *Training) GetExactBlindClock() bool {
+	if x != nil {
+		return x.ExactBlindClock
+	}
+	return false
+}
+
+func (x *Training) GetStableAdvantageInference() bool {
+	if x != nil {
+		return x.StableAdvantageInference
+	}
+	return false
+}
+
+func (x *Training) GetAdvantage_3MaxReplay() bool {
+	if x != nil {
+		return x.Advantage_3MaxReplay
+	}
+	return false
+}
+
+func (x *Training) GetAdvantageMicrobatches() int32 {
+	if x != nil {
+		return x.AdvantageMicrobatches
+	}
+	return 0
+}
+
+func (x *Training) GetAdvantageFitCoverage() bool {
+	if x != nil {
+		return x.AdvantageFitCoverage
+	}
+	return false
+}
+
+func (x *Training) GetArchitecture() string {
+	if x != nil {
+		return x.Architecture
+	}
+	return ""
+}
+
+func (x *Training) GetFfn() int32 {
+	if x != nil {
+		return x.Ffn
+	}
+	return 0
+}
+
+func (x *Training) GetRulesJson() []byte {
+	if x != nil {
+		return x.RulesJson
+	}
+	return nil
+}
+
+type Progress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Step          int32                  `protobuf:"varint,1,opt,name=step,proto3" json:"step,omitempty"`
+	Steps         int32                  `protobuf:"varint,2,opt,name=steps,proto3" json:"steps,omitempty"`
+	Loss          float64                `protobuf:"fixed64,3,opt,name=loss,proto3" json:"loss,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Progress) Reset() {
+	*x = Progress{}
+	mi := &file_lab_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Progress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Progress) ProtoMessage() {}
+
+func (x *Progress) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Progress.ProtoReflect.Descriptor instead.
+func (*Progress) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Progress) GetStep() int32 {
+	if x != nil {
+		return x.Step
+	}
+	return 0
+}
+
+func (x *Progress) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *Progress) GetLoss() float64 {
+	if x != nil {
+		return x.Loss
+	}
+	return 0
+}
+
+type CudaMemory struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	PeakAllocatedBytes uint64                 `protobuf:"varint,1,opt,name=peak_allocated_bytes,json=peakAllocatedBytes,proto3" json:"peak_allocated_bytes,omitempty"` // Live tensor allocations tracked by PyTorch.
+	PeakReservedBytes  uint64                 `protobuf:"varint,2,opt,name=peak_reserved_bytes,json=peakReservedBytes,proto3" json:"peak_reserved_bytes,omitempty"`    // Includes blocks held by its caching allocator.
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *CudaMemory) Reset() {
+	*x = CudaMemory{}
+	mi := &file_lab_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CudaMemory) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CudaMemory) ProtoMessage() {}
+
+func (x *CudaMemory) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CudaMemory.ProtoReflect.Descriptor instead.
+func (*CudaMemory) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CudaMemory) GetPeakAllocatedBytes() uint64 {
+	if x != nil {
+		return x.PeakAllocatedBytes
+	}
+	return 0
+}
+
+func (x *CudaMemory) GetPeakReservedBytes() uint64 {
+	if x != nil {
+		return x.PeakReservedBytes
+	}
+	return 0
+}
+
+type Trained struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Model                 *Model                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
+	Examples              int64                  `protobuf:"varint,2,opt,name=examples,proto3" json:"examples,omitempty"`
+	Seen                  int64                  `protobuf:"varint,3,opt,name=seen,proto3" json:"seen,omitempty"`
+	Loss                  float64                `protobuf:"fixed64,4,opt,name=loss,proto3" json:"loss,omitempty"`
+	CudaMemory            *CudaMemory            `protobuf:"bytes,5,opt,name=cuda_memory,json=cudaMemory,proto3" json:"cuda_memory,omitempty"` // Present only for CUDA training.
+	ResumedFromStep       int32                  `protobuf:"varint,6,opt,name=resumed_from_step,json=resumedFromStep,proto3" json:"resumed_from_step,omitempty"`
+	PolicyInitialized     bool                   `protobuf:"varint,7,opt,name=policy_initialized,json=policyInitialized,proto3" json:"policy_initialized,omitempty"`
+	AdvantageOpeningQuota int32                  `protobuf:"varint,8,opt,name=advantage_opening_quota,json=advantageOpeningQuota,proto3" json:"advantage_opening_quota,omitempty"`
+	AdvantageOpeningPool  int64                  `protobuf:"varint,9,opt,name=advantage_opening_pool,json=advantageOpeningPool,proto3" json:"advantage_opening_pool,omitempty"`
+	AdvantageReplayCap    *AdvantageReplayCap    `protobuf:"bytes,10,opt,name=advantage_replay_cap,json=advantageReplayCap,proto3" json:"advantage_replay_cap,omitempty"`   // Echoed only after verifying and applying the plan.
+	PolicyLearningRate    float64                `protobuf:"fixed64,11,opt,name=policy_learning_rate,json=policyLearningRate,proto3" json:"policy_learning_rate,omitempty"` // Echoed override, zero for the legacy recipe.
+	LineageParentId       string                 `protobuf:"bytes,12,opt,name=lineage_parent_id,json=lineageParentId,proto3" json:"lineage_parent_id,omitempty"`            // Echoed only with a validated lineage initialization.
+	ThreeMaxReplay        *ThreeMaxReplay        `protobuf:"bytes,13,opt,name=three_max_replay,json=threeMaxReplay,proto3" json:"three_max_replay,omitempty"`
+	AdvantageMicrobatches int32                  `protobuf:"varint,14,opt,name=advantage_microbatches,json=advantageMicrobatches,proto3" json:"advantage_microbatches,omitempty"` // Echoed only after applying the accumulation plan.
+	FitCoverage           *FitCoverageReplay     `protobuf:"bytes,15,opt,name=fit_coverage,json=fitCoverage,proto3" json:"fit_coverage,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *Trained) Reset() {
+	*x = Trained{}
+	mi := &file_lab_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Trained) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Trained) ProtoMessage() {}
+
+func (x *Trained) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Trained.ProtoReflect.Descriptor instead.
+func (*Trained) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Trained) GetModel() *Model {
+	if x != nil {
+		return x.Model
+	}
+	return nil
+}
+
+func (x *Trained) GetExamples() int64 {
+	if x != nil {
+		return x.Examples
+	}
+	return 0
+}
+
+func (x *Trained) GetSeen() int64 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *Trained) GetLoss() float64 {
+	if x != nil {
+		return x.Loss
+	}
+	return 0
+}
+
+func (x *Trained) GetCudaMemory() *CudaMemory {
+	if x != nil {
+		return x.CudaMemory
+	}
+	return nil
+}
+
+func (x *Trained) GetResumedFromStep() int32 {
+	if x != nil {
+		return x.ResumedFromStep
+	}
+	return 0
+}
+
+func (x *Trained) GetPolicyInitialized() bool {
+	if x != nil {
+		return x.PolicyInitialized
+	}
+	return false
+}
+
+func (x *Trained) GetAdvantageOpeningQuota() int32 {
+	if x != nil {
+		return x.AdvantageOpeningQuota
+	}
+	return 0
+}
+
+func (x *Trained) GetAdvantageOpeningPool() int64 {
+	if x != nil {
+		return x.AdvantageOpeningPool
+	}
+	return 0
+}
+
+func (x *Trained) GetAdvantageReplayCap() *AdvantageReplayCap {
+	if x != nil {
+		return x.AdvantageReplayCap
+	}
+	return nil
+}
+
+func (x *Trained) GetPolicyLearningRate() float64 {
+	if x != nil {
+		return x.PolicyLearningRate
+	}
+	return 0
+}
+
+func (x *Trained) GetLineageParentId() string {
+	if x != nil {
+		return x.LineageParentId
+	}
+	return ""
+}
+
+func (x *Trained) GetThreeMaxReplay() *ThreeMaxReplay {
+	if x != nil {
+		return x.ThreeMaxReplay
+	}
+	return nil
+}
+
+func (x *Trained) GetAdvantageMicrobatches() int32 {
+	if x != nil {
+		return x.AdvantageMicrobatches
+	}
+	return 0
+}
+
+func (x *Trained) GetFitCoverage() *FitCoverageReplay {
+	if x != nil {
+		return x.FitCoverage
+	}
+	return nil
+}
+
+type FitCoverageAxis struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Available     []int64                `protobuf:"varint,2,rep,packed,name=available,proto3" json:"available,omitempty"` // Unique observations available by bin.
+	Sampled       []int64                `protobuf:"varint,3,rep,packed,name=sampled,proto3" json:"sampled,omitempty"`     // Observations actually consumed by the completed fit.
+	Goal          []int64                `protobuf:"varint,4,rep,packed,name=goal,proto3" json:"goal,omitempty"`           // Soft target, only for primary axes.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FitCoverageAxis) Reset() {
+	*x = FitCoverageAxis{}
+	mi := &file_lab_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FitCoverageAxis) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FitCoverageAxis) ProtoMessage() {}
+
+func (x *FitCoverageAxis) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FitCoverageAxis.ProtoReflect.Descriptor instead.
+func (*FitCoverageAxis) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *FitCoverageAxis) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FitCoverageAxis) GetAvailable() []int64 {
+	if x != nil {
+		return x.Available
+	}
+	return nil
+}
+
+func (x *FitCoverageAxis) GetSampled() []int64 {
+	if x != nil {
+		return x.Sampled
+	}
+	return nil
+}
+
+func (x *FitCoverageAxis) GetGoal() []int64 {
+	if x != nil {
+		return x.Goal
+	}
+	return nil
+}
+
+type FitCoverageReplay struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	UniquePool          int64                  `protobuf:"varint,1,opt,name=unique_pool,json=uniquePool,proto3" json:"unique_pool,omitempty"`
+	SampledRows         int64                  `protobuf:"varint,2,opt,name=sampled_rows,json=sampledRows,proto3" json:"sampled_rows,omitempty"`    // All distinct, ordered and hashed in selection_sha256.
+	PriorityRows        int64                  `protobuf:"varint,3,opt,name=priority_rows,json=priorityRows,proto3" json:"priority_rows,omitempty"` // Filled through the coverage reserve rather than the natural queue.
+	SelectionSha256     string                 `protobuf:"bytes,4,opt,name=selection_sha256,json=selectionSha256,proto3" json:"selection_sha256,omitempty"`
+	PostflopCardPool    int64                  `protobuf:"varint,5,opt,name=postflop_card_pool,json=postflopCardPool,proto3" json:"postflop_card_pool,omitempty"`
+	PostflopCardSampled int64                  `protobuf:"varint,6,opt,name=postflop_card_sampled,json=postflopCardSampled,proto3" json:"postflop_card_sampled,omitempty"`
+	Axes                []*FitCoverageAxis     `protobuf:"bytes,7,rep,name=axes,proto3" json:"axes,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *FitCoverageReplay) Reset() {
+	*x = FitCoverageReplay{}
+	mi := &file_lab_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FitCoverageReplay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FitCoverageReplay) ProtoMessage() {}
+
+func (x *FitCoverageReplay) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FitCoverageReplay.ProtoReflect.Descriptor instead.
+func (*FitCoverageReplay) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *FitCoverageReplay) GetUniquePool() int64 {
+	if x != nil {
+		return x.UniquePool
+	}
+	return 0
+}
+
+func (x *FitCoverageReplay) GetSampledRows() int64 {
+	if x != nil {
+		return x.SampledRows
+	}
+	return 0
+}
+
+func (x *FitCoverageReplay) GetPriorityRows() int64 {
+	if x != nil {
+		return x.PriorityRows
+	}
+	return 0
+}
+
+func (x *FitCoverageReplay) GetSelectionSha256() string {
+	if x != nil {
+		return x.SelectionSha256
+	}
+	return ""
+}
+
+func (x *FitCoverageReplay) GetPostflopCardPool() int64 {
+	if x != nil {
+		return x.PostflopCardPool
+	}
+	return 0
+}
+
+func (x *FitCoverageReplay) GetPostflopCardSampled() int64 {
+	if x != nil {
+		return x.PostflopCardSampled
+	}
+	return 0
+}
+
+func (x *FitCoverageReplay) GetAxes() []*FitCoverageAxis {
+	if x != nil {
+		return x.Axes
+	}
+	return nil
+}
+
+type ThreeMaxReplay struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	UniqueObservations int64                  `protobuf:"varint,1,opt,name=unique_observations,json=uniqueObservations,proto3" json:"unique_observations,omitempty"`
+	// Four streets for each band: <=6 (multiway postflop or a contested side pot),
+	// 7–10, 11–15, and 16+. All require 3-Max tournament format.
+	Pool                  []int64 `protobuf:"varint,2,rep,packed,name=pool,proto3" json:"pool,omitempty"`                                                                    // Retained rows before sampling (includes repeated observations).
+	Draws                 []int64 `protobuf:"varint,3,rep,packed,name=draws,proto3" json:"draws,omitempty"`                                                                  // Actual rows in optimizer minibatches, cumulative through resume.
+	Bonus                 []int64 `protobuf:"varint,4,rep,packed,name=bonus,proto3" json:"bonus,omitempty"`                                                                  // Subset of draws added by the second lottery.
+	SampledRows           int64   `protobuf:"varint,5,opt,name=sampled_rows,json=sampledRows,proto3" json:"sampled_rows,omitempty"`                                          // All optimizer minibatch entries, including non-target rows.
+	SampledByFormatStreet []int64 `protobuf:"varint,6,rep,packed,name=sampled_by_format_street,json=sampledByFormatStreet,proto3" json:"sampled_by_format_street,omitempty"` // Accumulated fits: four streets for HU, then four for 3-Max.
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ThreeMaxReplay) Reset() {
+	*x = ThreeMaxReplay{}
+	mi := &file_lab_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreeMaxReplay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreeMaxReplay) ProtoMessage() {}
+
+func (x *ThreeMaxReplay) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreeMaxReplay.ProtoReflect.Descriptor instead.
+func (*ThreeMaxReplay) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ThreeMaxReplay) GetUniqueObservations() int64 {
+	if x != nil {
+		return x.UniqueObservations
+	}
+	return 0
+}
+
+func (x *ThreeMaxReplay) GetPool() []int64 {
+	if x != nil {
+		return x.Pool
+	}
+	return nil
+}
+
+func (x *ThreeMaxReplay) GetDraws() []int64 {
+	if x != nil {
+		return x.Draws
+	}
+	return nil
+}
+
+func (x *ThreeMaxReplay) GetBonus() []int64 {
+	if x != nil {
+		return x.Bonus
+	}
+	return nil
+}
+
+func (x *ThreeMaxReplay) GetSampledRows() int64 {
+	if x != nil {
+		return x.SampledRows
+	}
+	return 0
+}
+
+func (x *ThreeMaxReplay) GetSampledByFormatStreet() []int64 {
+	if x != nil {
+		return x.SampledByFormatStreet
+	}
+	return nil
+}
+
+type TrainingCheckpoint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Step          int32                  `protobuf:"varint,1,opt,name=step,proto3" json:"step,omitempty"`
+	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TrainingCheckpoint) Reset() {
+	*x = TrainingCheckpoint{}
+	mi := &file_lab_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrainingCheckpoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrainingCheckpoint) ProtoMessage() {}
+
+func (x *TrainingCheckpoint) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrainingCheckpoint.ProtoReflect.Descriptor instead.
+func (*TrainingCheckpoint) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TrainingCheckpoint) GetStep() int32 {
+	if x != nil {
+		return x.Step
+	}
+	return 0
+}
+
+func (x *TrainingCheckpoint) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+type Request struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Types that are valid to be assigned to Job:
+	//
+	//	*Request_Inference
+	//	*Request_Training
+	//	*Request_CheckpointAck
+	Job           isRequest_Job `protobuf_oneof:"job"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Request) Reset() {
+	*x = Request{}
+	mi := &file_lab_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Request) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Request) ProtoMessage() {}
+
+func (x *Request) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Request.ProtoReflect.Descriptor instead.
+func (*Request) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *Request) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *Request) GetJob() isRequest_Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *Request) GetInference() *Inference {
+	if x != nil {
+		if x, ok := x.Job.(*Request_Inference); ok {
+			return x.Inference
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetTraining() *Training {
+	if x != nil {
+		if x, ok := x.Job.(*Request_Training); ok {
+			return x.Training
+		}
+	}
+	return nil
+}
+
+func (x *Request) GetCheckpointAck() int32 {
+	if x != nil {
+		if x, ok := x.Job.(*Request_CheckpointAck); ok {
+			return x.CheckpointAck
+		}
+	}
+	return 0
+}
+
+type isRequest_Job interface {
+	isRequest_Job()
+}
+
+type Request_Inference struct {
+	Inference *Inference `protobuf:"bytes,2,opt,name=inference,proto3,oneof"`
+}
+
+type Request_Training struct {
+	Training *Training `protobuf:"bytes,3,opt,name=training,proto3,oneof"`
+}
+
+type Request_CheckpointAck struct {
+	CheckpointAck int32 `protobuf:"varint,4,opt,name=checkpoint_ack,json=checkpointAck,proto3,oneof"` // Same request ID, accepted optimizer step.
+}
+
+func (*Request_Inference) isRequest_Job() {}
+
+func (*Request_Training) isRequest_Job() {}
+
+func (*Request_CheckpointAck) isRequest_Job() {}
+
+type Event struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*Event_Ready
+	//	*Event_Error
+	//	*Event_Predictions
+	//	*Event_Progress
+	//	*Event_Trained
+	//	*Event_TrainingCheckpoint
+	Event                            isEvent_Event `protobuf_oneof:"event"`
+	SupportsOptimizerCheckpoints     bool          `protobuf:"varint,8,opt,name=supports_optimizer_checkpoints,json=supportsOptimizerCheckpoints,proto3" json:"supports_optimizer_checkpoints,omitempty"`                // Set on readiness.
+	SupportsPolicyInitialization     bool          `protobuf:"varint,9,opt,name=supports_policy_initialization,json=supportsPolicyInitialization,proto3" json:"supports_policy_initialization,omitempty"`                // Set on readiness.
+	SupportsAdvantageOpeningQuota    bool          `protobuf:"varint,10,opt,name=supports_advantage_opening_quota,json=supportsAdvantageOpeningQuota,proto3" json:"supports_advantage_opening_quota,omitempty"`          // Set on readiness.
+	SupportsAdvantageReplayCap       bool          `protobuf:"varint,11,opt,name=supports_advantage_replay_cap,json=supportsAdvantageReplayCap,proto3" json:"supports_advantage_replay_cap,omitempty"`                   // Set on readiness.
+	SupportsPolicyLearningRate       bool          `protobuf:"varint,12,opt,name=supports_policy_learning_rate,json=supportsPolicyLearningRate,proto3" json:"supports_policy_learning_rate,omitempty"`                   // Set on readiness.
+	SupportsLineageInitialization    bool          `protobuf:"varint,13,opt,name=supports_lineage_initialization,json=supportsLineageInitialization,proto3" json:"supports_lineage_initialization,omitempty"`            // Set on readiness.
+	SupportsExactBlindClock          bool          `protobuf:"varint,14,opt,name=supports_exact_blind_clock,json=supportsExactBlindClock,proto3" json:"supports_exact_blind_clock,omitempty"`                            // Set on readiness.
+	SupportsStableAdvantageInference bool          `protobuf:"varint,15,opt,name=supports_stable_advantage_inference,json=supportsStableAdvantageInference,proto3" json:"supports_stable_advantage_inference,omitempty"` // Set on readiness.
+	SupportsAdvantage_3MaxReplay     bool          `protobuf:"varint,16,opt,name=supports_advantage_3max_replay,json=supportsAdvantage3maxReplay,proto3" json:"supports_advantage_3max_replay,omitempty"`                // Set on readiness.
+	SupportsAdvantageMicrobatches    bool          `protobuf:"varint,17,opt,name=supports_advantage_microbatches,json=supportsAdvantageMicrobatches,proto3" json:"supports_advantage_microbatches,omitempty"`            // Set on readiness.
+	SupportsAdvantageFitCoverage     bool          `protobuf:"varint,18,opt,name=supports_advantage_fit_coverage,json=supportsAdvantageFitCoverage,proto3" json:"supports_advantage_fit_coverage,omitempty"`             // Set on readiness.
+	SupportsStructuredAdvantage      bool          `protobuf:"varint,19,opt,name=supports_structured_advantage,json=supportsStructuredAdvantage,proto3" json:"supports_structured_advantage,omitempty"`                  // Set on readiness.
+	unknownFields                    protoimpl.UnknownFields
+	sizeCache                        protoimpl.SizeCache
+}
+
+func (x *Event) Reset() {
+	*x = Event{}
+	mi := &file_lab_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Event) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Event) ProtoMessage() {}
+
+func (x *Event) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Event.ProtoReflect.Descriptor instead.
+func (*Event) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *Event) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *Event) GetEvent() isEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *Event) GetReady() string {
+	if x != nil {
+		if x, ok := x.Event.(*Event_Ready); ok {
+			return x.Ready
+		}
+	}
+	return ""
+}
+
+func (x *Event) GetError() string {
+	if x != nil {
+		if x, ok := x.Event.(*Event_Error); ok {
+			return x.Error
+		}
+	}
+	return ""
+}
+
+func (x *Event) GetPredictions() *Predictions {
+	if x != nil {
+		if x, ok := x.Event.(*Event_Predictions); ok {
+			return x.Predictions
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetProgress() *Progress {
+	if x != nil {
+		if x, ok := x.Event.(*Event_Progress); ok {
+			return x.Progress
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetTrained() *Trained {
+	if x != nil {
+		if x, ok := x.Event.(*Event_Trained); ok {
+			return x.Trained
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetTrainingCheckpoint() *TrainingCheckpoint {
+	if x != nil {
+		if x, ok := x.Event.(*Event_TrainingCheckpoint); ok {
+			return x.TrainingCheckpoint
+		}
+	}
+	return nil
+}
+
+func (x *Event) GetSupportsOptimizerCheckpoints() bool {
+	if x != nil {
+		return x.SupportsOptimizerCheckpoints
+	}
+	return false
+}
+
+func (x *Event) GetSupportsPolicyInitialization() bool {
+	if x != nil {
+		return x.SupportsPolicyInitialization
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageOpeningQuota() bool {
+	if x != nil {
+		return x.SupportsAdvantageOpeningQuota
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageReplayCap() bool {
+	if x != nil {
+		return x.SupportsAdvantageReplayCap
+	}
+	return false
+}
+
+func (x *Event) GetSupportsPolicyLearningRate() bool {
+	if x != nil {
+		return x.SupportsPolicyLearningRate
+	}
+	return false
+}
+
+func (x *Event) GetSupportsLineageInitialization() bool {
+	if x != nil {
+		return x.SupportsLineageInitialization
+	}
+	return false
+}
+
+func (x *Event) GetSupportsExactBlindClock() bool {
+	if x != nil {
+		return x.SupportsExactBlindClock
+	}
+	return false
+}
+
+func (x *Event) GetSupportsStableAdvantageInference() bool {
+	if x != nil {
+		return x.SupportsStableAdvantageInference
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantage_3MaxReplay() bool {
+	if x != nil {
+		return x.SupportsAdvantage_3MaxReplay
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageMicrobatches() bool {
+	if x != nil {
+		return x.SupportsAdvantageMicrobatches
+	}
+	return false
+}
+
+func (x *Event) GetSupportsAdvantageFitCoverage() bool {
+	if x != nil {
+		return x.SupportsAdvantageFitCoverage
+	}
+	return false
+}
+
+func (x *Event) GetSupportsStructuredAdvantage() bool {
+	if x != nil {
+		return x.SupportsStructuredAdvantage
+	}
+	return false
+}
+
+type isEvent_Event interface {
+	isEvent_Event()
+}
+
+type Event_Ready struct {
+	Ready string `protobuf:"bytes,2,opt,name=ready,proto3,oneof"`
+}
+
+type Event_Error struct {
+	Error string `protobuf:"bytes,3,opt,name=error,proto3,oneof"`
+}
+
+type Event_Predictions struct {
+	Predictions *Predictions `protobuf:"bytes,4,opt,name=predictions,proto3,oneof"`
+}
+
+type Event_Progress struct {
+	Progress *Progress `protobuf:"bytes,5,opt,name=progress,proto3,oneof"`
+}
+
+type Event_Trained struct {
+	Trained *Trained `protobuf:"bytes,6,opt,name=trained,proto3,oneof"`
+}
+
+type Event_TrainingCheckpoint struct {
+	TrainingCheckpoint *TrainingCheckpoint `protobuf:"bytes,7,opt,name=training_checkpoint,json=trainingCheckpoint,proto3,oneof"`
+}
+
+func (*Event_Ready) isEvent_Event() {}
+
+func (*Event_Error) isEvent_Event() {}
+
+func (*Event_Predictions) isEvent_Event() {}
+
+func (*Event_Progress) isEvent_Event() {}
+
+func (*Event_Trained) isEvent_Event() {}
+
+func (*Event_TrainingCheckpoint) isEvent_Event() {}
+
+// A traversal stream leases one shard. Checkpoints are referenced by ID;
+// the CPU worker never opens model or shard files.
+type TraverseRoot struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Seed              uint64                 `protobuf:"varint,1,opt,name=seed,proto3" json:"seed,omitempty"`
+	Seat              int32                  `protobuf:"varint,2,opt,name=seat,proto3" json:"seat,omitempty"`                                                   // -1 when averaging all seats.
+	ModelIds          []string               `protobuf:"bytes,3,rep,name=model_ids,json=modelIds,proto3" json:"model_ids,omitempty"`                            // Absolute seats; empty ID = uniform legal.
+	TrainingOpponents []string               `protobuf:"bytes,4,rep,name=training_opponents,json=trainingOpponents,proto3" json:"training_opponents,omitempty"` // Optional fixed styles by absolute seat, regret only.
+	LateCoverageMode  int32                  `protobuf:"varint,5,opt,name=late_coverage_mode,json=lateCoverageMode,proto3" json:"late_coverage_mode,omitempty"` // 0 ordinary; 3 late 3-max; 2 late HU.
+	BankedHand        *TraverseHandStart     `protobuf:"bytes,6,opt,name=banked_hand,json=bankedHand,proto3" json:"banked_hand,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *TraverseRoot) Reset() {
+	*x = TraverseRoot{}
+	mi := &file_lab_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseRoot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseRoot) ProtoMessage() {}
+
+func (x *TraverseRoot) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseRoot.ProtoReflect.Descriptor instead.
+func (*TraverseRoot) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *TraverseRoot) GetSeed() uint64 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
+func (x *TraverseRoot) GetSeat() int32 {
+	if x != nil {
+		return x.Seat
+	}
+	return 0
+}
+
+func (x *TraverseRoot) GetModelIds() []string {
+	if x != nil {
+		return x.ModelIds
+	}
+	return nil
+}
+
+func (x *TraverseRoot) GetTrainingOpponents() []string {
+	if x != nil {
+		return x.TrainingOpponents
+	}
+	return nil
+}
+
+func (x *TraverseRoot) GetLateCoverageMode() int32 {
+	if x != nil {
+		return x.LateCoverageMode
+	}
+	return 0
+}
+
+func (x *TraverseRoot) GetBankedHand() *TraverseHandStart {
+	if x != nil {
+		return x.BankedHand
+	}
+	return nil
+}
+
+type TraverseHandStart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hand          uint32                 `protobuf:"varint,1,opt,name=hand,proto3" json:"hand,omitempty"`
+	Button        uint32                 `protobuf:"varint,2,opt,name=button,proto3" json:"button,omitempty"`
+	Clock         uint32                 `protobuf:"varint,3,opt,name=clock,proto3" json:"clock,omitempty"`
+	Stacks        []uint32               `protobuf:"varint,4,rep,packed,name=stacks,proto3" json:"stacks,omitempty"` // Absolute seats before blinds. Empty = unfilled quota slot.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseHandStart) Reset() {
+	*x = TraverseHandStart{}
+	mi := &file_lab_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseHandStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseHandStart) ProtoMessage() {}
+
+func (x *TraverseHandStart) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseHandStart.ProtoReflect.Descriptor instead.
+func (*TraverseHandStart) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *TraverseHandStart) GetHand() uint32 {
+	if x != nil {
+		return x.Hand
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetButton() uint32 {
+	if x != nil {
+		return x.Button
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetClock() uint32 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *TraverseHandStart) GetStacks() []uint32 {
+	if x != nil {
+		return x.Stacks
+	}
+	return nil
+}
+
+type TraverseTeacher struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Weight        int32                  `protobuf:"varint,2,opt,name=weight,proto3" json:"weight,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseTeacher) Reset() {
+	*x = TraverseTeacher{}
+	mi := &file_lab_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseTeacher) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseTeacher) ProtoMessage() {}
+
+func (x *TraverseTeacher) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseTeacher.ProtoReflect.Descriptor instead.
+func (*TraverseTeacher) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TraverseTeacher) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *TraverseTeacher) GetWeight() int32 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+type TraverseJob struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Shard                string                 `protobuf:"bytes,1,opt,name=shard,proto3" json:"shard,omitempty"`
+	Kind                 string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Iteration            int32                  `protobuf:"varint,3,opt,name=iteration,proto3" json:"iteration,omitempty"`
+	RulesJson            []byte                 `protobuf:"bytes,4,opt,name=rules_json,json=rulesJson,proto3" json:"rules_json,omitempty"`
+	Models               []*Model               `protobuf:"bytes,5,rep,name=models,proto3" json:"models,omitempty"` // Paths are omitted.
+	Roots                []*TraverseRoot        `protobuf:"bytes,6,rep,name=roots,proto3" json:"roots,omitempty"`
+	Teachers             []*TraverseTeacher     `protobuf:"bytes,7,rep,name=teachers,proto3" json:"teachers,omitempty"`
+	StrategyLabelModelId string                 `protobuf:"bytes,9,opt,name=strategy_label_model_id,json=strategyLabelModelId,proto3" json:"strategy_label_model_id,omitempty"` // Focal Strategy labels only; does not drive actions.
+	WideRegretHands      bool                   `protobuf:"varint,10,opt,name=wide_regret_hands,json=wideRegretHands,proto3" json:"wide_regret_hands,omitempty"`                // Pre-sampled 1, 2–9, or 10+ target bands.
+	ExactBlindClock      bool                   `protobuf:"varint,11,opt,name=exact_blind_clock,json=exactBlindClock,proto3" json:"exact_blind_clock,omitempty"`                // Requires a traverser that knows obs-v2.
+	LateRegretCoverage   bool                   `protobuf:"varint,12,opt,name=late_regret_coverage,json=lateRegretCoverage,proto3" json:"late_regret_coverage,omitempty"`
+	CommonRolloutRng     bool                   `protobuf:"varint,13,opt,name=common_rollout_rng,json=commonRolloutRng,proto3" json:"common_rollout_rng,omitempty"`             // Restart the same independent action stream at each cutoff of a regret root.
+	FullTournamentRegret bool                   `protobuf:"varint,14,opt,name=full_tournament_regret,json=fullTournamentRegret,proto3" json:"full_tournament_regret,omitempty"` // From the tournament start, expand every focal action until win/bust.
+	FullRegretMaxHands   int32                  `protobuf:"varint,15,opt,name=full_regret_max_hands,json=fullRegretMaxHands,proto3" json:"full_regret_max_hands,omitempty"`     // Both guards zero preserves the original serial experiment.
+	FullRegretMaxActions int32                  `protobuf:"varint,16,opt,name=full_regret_max_actions,json=fullRegretMaxActions,proto3" json:"full_regret_max_actions,omitempty"`
+	HandChipRegret       bool                   `protobuf:"varint,17,opt,name=hand_chip_regret,json=handChipRegret,proto3" json:"hand_chip_regret,omitempty"`               // Expand through settlement of one sampled hand; reward is final chip share.
+	MatchedHandLeaf      string                 `protobuf:"bytes,18,opt,name=matched_hand_leaf,json=matchedHandLeaf,proto3" json:"matched_hand_leaf,omitempty"`             // Empty for legacy bench jobs; chip for Chip EV.
+	MatchedPolicyRoster  []string               `protobuf:"bytes,19,rep,name=matched_policy_roster,json=matchedPolicyRoster,proto3" json:"matched_policy_roster,omitempty"` // Ordered frozen Policy IDs; empty in G1.
+	MatchedHeroPolicyId  string                 `protobuf:"bytes,20,opt,name=matched_hero_policy_id,json=matchedHeroPolicyId,proto3" json:"matched_hero_policy_id,omitempty"`
+	BankedHandRegret     bool                   `protobuf:"varint,23,opt,name=banked_hand_regret,json=bankedHandRegret,proto3" json:"banked_hand_regret,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *TraverseJob) Reset() {
+	*x = TraverseJob{}
+	mi := &file_lab_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseJob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseJob) ProtoMessage() {}
+
+func (x *TraverseJob) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseJob.ProtoReflect.Descriptor instead.
+func (*TraverseJob) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *TraverseJob) GetShard() string {
+	if x != nil {
+		return x.Shard
+	}
+	return ""
+}
+
+func (x *TraverseJob) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *TraverseJob) GetIteration() int32 {
+	if x != nil {
+		return x.Iteration
+	}
+	return 0
+}
+
+func (x *TraverseJob) GetRulesJson() []byte {
+	if x != nil {
+		return x.RulesJson
+	}
+	return nil
+}
+
+func (x *TraverseJob) GetModels() []*Model {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+func (x *TraverseJob) GetRoots() []*TraverseRoot {
+	if x != nil {
+		return x.Roots
+	}
+	return nil
+}
+
+func (x *TraverseJob) GetTeachers() []*TraverseTeacher {
+	if x != nil {
+		return x.Teachers
+	}
+	return nil
+}
+
+func (x *TraverseJob) GetStrategyLabelModelId() string {
+	if x != nil {
+		return x.StrategyLabelModelId
+	}
+	return ""
+}
+
+func (x *TraverseJob) GetWideRegretHands() bool {
+	if x != nil {
+		return x.WideRegretHands
+	}
+	return false
+}
+
+func (x *TraverseJob) GetExactBlindClock() bool {
+	if x != nil {
+		return x.ExactBlindClock
+	}
+	return false
+}
+
+func (x *TraverseJob) GetLateRegretCoverage() bool {
+	if x != nil {
+		return x.LateRegretCoverage
+	}
+	return false
+}
+
+func (x *TraverseJob) GetCommonRolloutRng() bool {
+	if x != nil {
+		return x.CommonRolloutRng
+	}
+	return false
+}
+
+func (x *TraverseJob) GetFullTournamentRegret() bool {
+	if x != nil {
+		return x.FullTournamentRegret
+	}
+	return false
+}
+
+func (x *TraverseJob) GetFullRegretMaxHands() int32 {
+	if x != nil {
+		return x.FullRegretMaxHands
+	}
+	return 0
+}
+
+func (x *TraverseJob) GetFullRegretMaxActions() int32 {
+	if x != nil {
+		return x.FullRegretMaxActions
+	}
+	return 0
+}
+
+func (x *TraverseJob) GetHandChipRegret() bool {
+	if x != nil {
+		return x.HandChipRegret
+	}
+	return false
+}
+
+func (x *TraverseJob) GetMatchedHandLeaf() string {
+	if x != nil {
+		return x.MatchedHandLeaf
+	}
+	return ""
+}
+
+func (x *TraverseJob) GetMatchedPolicyRoster() []string {
+	if x != nil {
+		return x.MatchedPolicyRoster
+	}
+	return nil
+}
+
+func (x *TraverseJob) GetMatchedHeroPolicyId() string {
+	if x != nil {
+		return x.MatchedHeroPolicyId
+	}
+	return ""
+}
+
+func (x *TraverseJob) GetBankedHandRegret() bool {
+	if x != nil {
+		return x.BankedHandRegret
+	}
+	return false
+}
+
+type TraverseExample struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Observation   []byte                 `protobuf:"bytes,1,opt,name=observation,proto3" json:"observation,omitempty"`
+	Target        []float32              `protobuf:"fixed32,2,rep,packed,name=target,proto3" json:"target,omitempty"`
+	Iteration     int32                  `protobuf:"varint,3,opt,name=iteration,proto3" json:"iteration,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseExample) Reset() {
+	*x = TraverseExample{}
+	mi := &file_lab_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseExample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseExample) ProtoMessage() {}
+
+func (x *TraverseExample) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseExample.ProtoReflect.Descriptor instead.
+func (*TraverseExample) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *TraverseExample) GetObservation() []byte {
+	if x != nil {
+		return x.Observation
+	}
+	return nil
+}
+
+func (x *TraverseExample) GetTarget() []float32 {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *TraverseExample) GetIteration() int32 {
+	if x != nil {
+		return x.Iteration
+	}
+	return 0
+}
+
+type TraverseExamples struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rows          []*TraverseExample     `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseExamples) Reset() {
+	*x = TraverseExamples{}
+	mi := &file_lab_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseExamples) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseExamples) ProtoMessage() {}
+
+func (x *TraverseExamples) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseExamples.ProtoReflect.Descriptor instead.
+func (*TraverseExamples) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *TraverseExamples) GetRows() []*TraverseExample {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+type LateRegretCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Attempted     []uint64               `protobuf:"varint,1,rep,packed,name=attempted,proto3" json:"attempted,omitempty"` // In order: targeted late 3-max, targeted late HU.
+	Reached       []uint64               `protobuf:"varint,2,rep,packed,name=reached,proto3" json:"reached,omitempty"`
+	Examples      []uint64               `protobuf:"varint,3,rep,packed,name=examples,proto3" json:"examples,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LateRegretCounts) Reset() {
+	*x = LateRegretCounts{}
+	mi := &file_lab_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LateRegretCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LateRegretCounts) ProtoMessage() {}
+
+func (x *LateRegretCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LateRegretCounts.ProtoReflect.Descriptor instead.
+func (*LateRegretCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LateRegretCounts) GetAttempted() []uint64 {
+	if x != nil {
+		return x.Attempted
+	}
+	return nil
+}
+
+func (x *LateRegretCounts) GetReached() []uint64 {
+	if x != nil {
+		return x.Reached
+	}
+	return nil
+}
+
+func (x *LateRegretCounts) GetExamples() []uint64 {
+	if x != nil {
+		return x.Examples
+	}
+	return nil
+}
+
+type FullRegretCounts struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	ExamplesByHandBand []uint64               `protobuf:"varint,1,rep,packed,name=examples_by_hand_band,json=examplesByHandBand,proto3" json:"examples_by_hand_band,omitempty"` // Hand 1, hands 2-9, hands 10+.
+	MaxLabelHand       uint64                 `protobuf:"varint,2,opt,name=max_label_hand,json=maxLabelHand,proto3" json:"max_label_hand,omitempty"`
+	DealtHandVisits    uint64                 `protobuf:"varint,3,opt,name=dealt_hand_visits,json=dealtHandVisits,proto3" json:"dealt_hand_visits,omitempty"`
+	WinLeaves          uint64                 `protobuf:"varint,4,opt,name=win_leaves,json=winLeaves,proto3" json:"win_leaves,omitempty"`
+	LossLeaves         uint64                 `protobuf:"varint,5,opt,name=loss_leaves,json=lossLeaves,proto3" json:"loss_leaves,omitempty"`
+	AbortedRoots       uint64                 `protobuf:"varint,6,opt,name=aborted_roots,json=abortedRoots,proto3" json:"aborted_roots,omitempty"` // Depth-aborted trees contributed no examples or leaves.
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *FullRegretCounts) Reset() {
+	*x = FullRegretCounts{}
+	mi := &file_lab_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FullRegretCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FullRegretCounts) ProtoMessage() {}
+
+func (x *FullRegretCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FullRegretCounts.ProtoReflect.Descriptor instead.
+func (*FullRegretCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *FullRegretCounts) GetExamplesByHandBand() []uint64 {
+	if x != nil {
+		return x.ExamplesByHandBand
+	}
+	return nil
+}
+
+func (x *FullRegretCounts) GetMaxLabelHand() uint64 {
+	if x != nil {
+		return x.MaxLabelHand
+	}
+	return 0
+}
+
+func (x *FullRegretCounts) GetDealtHandVisits() uint64 {
+	if x != nil {
+		return x.DealtHandVisits
+	}
+	return 0
+}
+
+func (x *FullRegretCounts) GetWinLeaves() uint64 {
+	if x != nil {
+		return x.WinLeaves
+	}
+	return 0
+}
+
+func (x *FullRegretCounts) GetLossLeaves() uint64 {
+	if x != nil {
+		return x.LossLeaves
+	}
+	return 0
+}
+
+func (x *FullRegretCounts) GetAbortedRoots() uint64 {
+	if x != nil {
+		return x.AbortedRoots
+	}
+	return 0
+}
+
+type TraverseCounts struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Nodes                 uint64                 `protobuf:"varint,1,opt,name=nodes,proto3" json:"nodes,omitempty"`
+	Examples              uint64                 `protobuf:"varint,2,opt,name=examples,proto3" json:"examples,omitempty"`
+	Roots                 uint64                 `protobuf:"varint,3,opt,name=roots,proto3" json:"roots,omitempty"`
+	Games                 uint64                 `protobuf:"varint,4,opt,name=games,proto3" json:"games,omitempty"`
+	Cuts                  uint64                 `protobuf:"varint,5,opt,name=cuts,proto3" json:"cuts,omitempty"`
+	ParallelRollouts      uint64                 `protobuf:"varint,6,opt,name=parallel_rollouts,json=parallelRollouts,proto3" json:"parallel_rollouts,omitempty"`       // Scheduling telemetry, not part of the job descriptor.
+	RegretHandRoots       []uint64               `protobuf:"varint,7,rep,packed,name=regret_hand_roots,json=regretHandRoots,proto3" json:"regret_hand_roots,omitempty"` // Attempted roots in three bands, only with wide_regret_hands.
+	RegretHandReached     []uint64               `protobuf:"varint,8,rep,packed,name=regret_hand_reached,json=regretHandReached,proto3" json:"regret_hand_reached,omitempty"`
+	RegretHandExamples    []uint64               `protobuf:"varint,9,rep,packed,name=regret_hand_examples,json=regretHandExamples,proto3" json:"regret_hand_examples,omitempty"`
+	LateRegret            *LateRegretCounts      `protobuf:"bytes,10,opt,name=late_regret,json=lateRegret,proto3" json:"late_regret,omitempty"`
+	CommonRolloutRng      bool                   `protobuf:"varint,11,opt,name=common_rollout_rng,json=commonRolloutRng,proto3" json:"common_rollout_rng,omitempty"` // Echo only from a traversal that applied the recipe.
+	FullRegret            *FullRegretCounts      `protobuf:"bytes,12,opt,name=full_regret,json=fullRegret,proto3" json:"full_regret,omitempty"`                      // Only for completed full tournament trees.
+	ChipRegret            *ChipRegretCounts      `protobuf:"bytes,13,opt,name=chip_regret,json=chipRegret,proto3" json:"chip_regret,omitempty"`
+	MatchedHand           *MatchedHandCounts     `protobuf:"bytes,14,opt,name=matched_hand,json=matchedHand,proto3" json:"matched_hand,omitempty"`
+	TraversalActions      *TraversalActionCounts `protobuf:"bytes,15,opt,name=traversal_actions,json=traversalActions,proto3" json:"traversal_actions,omitempty"`
+	BankedTargets         []uint32               `protobuf:"varint,16,rep,packed,name=banked_targets,json=bankedTargets,proto3" json:"banked_targets,omitempty"`                           // One target per quota slot, in root order.
+	BankedDecisionPlayers []uint32               `protobuf:"varint,17,rep,packed,name=banked_decision_players,json=bankedDecisionPlayers,proto3" json:"banked_decision_players,omitempty"` // 0 without decisions, 2 or 3 otherwise.
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *TraverseCounts) Reset() {
+	*x = TraverseCounts{}
+	mi := &file_lab_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseCounts) ProtoMessage() {}
+
+func (x *TraverseCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseCounts.ProtoReflect.Descriptor instead.
+func (*TraverseCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *TraverseCounts) GetNodes() uint64 {
+	if x != nil {
+		return x.Nodes
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetExamples() uint64 {
+	if x != nil {
+		return x.Examples
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetRoots() uint64 {
+	if x != nil {
+		return x.Roots
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetGames() uint64 {
+	if x != nil {
+		return x.Games
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetCuts() uint64 {
+	if x != nil {
+		return x.Cuts
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetParallelRollouts() uint64 {
+	if x != nil {
+		return x.ParallelRollouts
+	}
+	return 0
+}
+
+func (x *TraverseCounts) GetRegretHandRoots() []uint64 {
+	if x != nil {
+		return x.RegretHandRoots
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetRegretHandReached() []uint64 {
+	if x != nil {
+		return x.RegretHandReached
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetRegretHandExamples() []uint64 {
+	if x != nil {
+		return x.RegretHandExamples
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetLateRegret() *LateRegretCounts {
+	if x != nil {
+		return x.LateRegret
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetCommonRolloutRng() bool {
+	if x != nil {
+		return x.CommonRolloutRng
+	}
+	return false
+}
+
+func (x *TraverseCounts) GetFullRegret() *FullRegretCounts {
+	if x != nil {
+		return x.FullRegret
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetChipRegret() *ChipRegretCounts {
+	if x != nil {
+		return x.ChipRegret
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetMatchedHand() *MatchedHandCounts {
+	if x != nil {
+		return x.MatchedHand
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetTraversalActions() *TraversalActionCounts {
+	if x != nil {
+		return x.TraversalActions
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetBankedTargets() []uint32 {
+	if x != nil {
+		return x.BankedTargets
+	}
+	return nil
+}
+
+func (x *TraverseCounts) GetBankedDecisionPlayers() []uint32 {
+	if x != nil {
+		return x.BankedDecisionPlayers
+	}
+	return nil
+}
+
+type TraversalActionCounts struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Layout for each vector: HU then 3-Max; preflop to river; fold,
+	// check, call, min-raise, half-pot, pot, all-in.
+	PrefixHero      []uint64 `protobuf:"varint,1,rep,packed,name=prefix_hero,json=prefixHero,proto3" json:"prefix_hero,omitempty"`
+	PrefixOpponents []uint64 `protobuf:"varint,2,rep,packed,name=prefix_opponents,json=prefixOpponents,proto3" json:"prefix_opponents,omitempty"`
+	TreeOpponents   []uint64 `protobuf:"varint,3,rep,packed,name=tree_opponents,json=treeOpponents,proto3" json:"tree_opponents,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *TraversalActionCounts) Reset() {
+	*x = TraversalActionCounts{}
+	mi := &file_lab_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraversalActionCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraversalActionCounts) ProtoMessage() {}
+
+func (x *TraversalActionCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraversalActionCounts.ProtoReflect.Descriptor instead.
+func (*TraversalActionCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *TraversalActionCounts) GetPrefixHero() []uint64 {
+	if x != nil {
+		return x.PrefixHero
+	}
+	return nil
+}
+
+func (x *TraversalActionCounts) GetPrefixOpponents() []uint64 {
+	if x != nil {
+		return x.PrefixOpponents
+	}
+	return nil
+}
+
+func (x *TraversalActionCounts) GetTreeOpponents() []uint64 {
+	if x != nil {
+		return x.TreeOpponents
+	}
+	return nil
+}
+
+type MatchedHandCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Leaf          string                 `protobuf:"bytes,1,opt,name=leaf,proto3" json:"leaf,omitempty"`
+	SettledLeaves uint64                 `protobuf:"varint,2,opt,name=settled_leaves,json=settledLeaves,proto3" json:"settled_leaves,omitempty"`
+	AbortedRoots  uint64                 `protobuf:"varint,3,opt,name=aborted_roots,json=abortedRoots,proto3" json:"aborted_roots,omitempty"`
+	ChipLeaves    uint64                 `protobuf:"varint,8,opt,name=chip_leaves,json=chipLeaves,proto3" json:"chip_leaves,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchedHandCounts) Reset() {
+	*x = MatchedHandCounts{}
+	mi := &file_lab_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchedHandCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchedHandCounts) ProtoMessage() {}
+
+func (x *MatchedHandCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchedHandCounts.ProtoReflect.Descriptor instead.
+func (*MatchedHandCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *MatchedHandCounts) GetLeaf() string {
+	if x != nil {
+		return x.Leaf
+	}
+	return ""
+}
+
+func (x *MatchedHandCounts) GetSettledLeaves() uint64 {
+	if x != nil {
+		return x.SettledLeaves
+	}
+	return 0
+}
+
+func (x *MatchedHandCounts) GetAbortedRoots() uint64 {
+	if x != nil {
+		return x.AbortedRoots
+	}
+	return 0
+}
+
+func (x *MatchedHandCounts) GetChipLeaves() uint64 {
+	if x != nil {
+		return x.ChipLeaves
+	}
+	return 0
+}
+
+type ChipRegretCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SettledLeaves uint64                 `protobuf:"varint,1,opt,name=settled_leaves,json=settledLeaves,proto3" json:"settled_leaves,omitempty"`
+	AbortedRoots  uint64                 `protobuf:"varint,2,opt,name=aborted_roots,json=abortedRoots,proto3" json:"aborted_roots,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChipRegretCounts) Reset() {
+	*x = ChipRegretCounts{}
+	mi := &file_lab_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChipRegretCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChipRegretCounts) ProtoMessage() {}
+
+func (x *ChipRegretCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChipRegretCounts.ProtoReflect.Descriptor instead.
+func (*ChipRegretCounts) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ChipRegretCounts) GetSettledLeaves() uint64 {
+	if x != nil {
+		return x.SettledLeaves
+	}
+	return 0
+}
+
+func (x *ChipRegretCounts) GetAbortedRoots() uint64 {
+	if x != nil {
+		return x.AbortedRoots
+	}
+	return 0
+}
+
+type TraverseInference struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Observation   []byte                 `protobuf:"bytes,2,opt,name=observation,proto3" json:"observation,omitempty"`
+	RequestId     uint64                 `protobuf:"varint,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"` // Nonzero within a multiplexed lease.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseInference) Reset() {
+	*x = TraverseInference{}
+	mi := &file_lab_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseInference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseInference) ProtoMessage() {}
+
+func (x *TraverseInference) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseInference.ProtoReflect.Descriptor instead.
+func (*TraverseInference) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *TraverseInference) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *TraverseInference) GetObservation() []byte {
+	if x != nil {
+		return x.Observation
+	}
+	return nil
+}
+
+func (x *TraverseInference) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+type TraverseEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*TraverseEvent_Ready
+	//	*TraverseEvent_Inference
+	//	*TraverseEvent_Examples
+	//	*TraverseEvent_Completed
+	//	*TraverseEvent_Error
+	Event         isTraverseEvent_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraverseEvent) Reset() {
+	*x = TraverseEvent{}
+	mi := &file_lab_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseEvent) ProtoMessage() {}
+
+func (x *TraverseEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseEvent.ProtoReflect.Descriptor instead.
+func (*TraverseEvent) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *TraverseEvent) GetEvent() isTraverseEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *TraverseEvent) GetReady() string {
+	if x != nil {
+		if x, ok := x.Event.(*TraverseEvent_Ready); ok {
+			return x.Ready
+		}
+	}
+	return ""
+}
+
+func (x *TraverseEvent) GetInference() *TraverseInference {
+	if x != nil {
+		if x, ok := x.Event.(*TraverseEvent_Inference); ok {
+			return x.Inference
+		}
+	}
+	return nil
+}
+
+func (x *TraverseEvent) GetExamples() *TraverseExamples {
+	if x != nil {
+		if x, ok := x.Event.(*TraverseEvent_Examples); ok {
+			return x.Examples
+		}
+	}
+	return nil
+}
+
+func (x *TraverseEvent) GetCompleted() *TraverseCounts {
+	if x != nil {
+		if x, ok := x.Event.(*TraverseEvent_Completed); ok {
+			return x.Completed
+		}
+	}
+	return nil
+}
+
+func (x *TraverseEvent) GetError() string {
+	if x != nil {
+		if x, ok := x.Event.(*TraverseEvent_Error); ok {
+			return x.Error
+		}
+	}
+	return ""
+}
+
+type isTraverseEvent_Event interface {
+	isTraverseEvent_Event()
+}
+
+type TraverseEvent_Ready struct {
+	Ready string `protobuf:"bytes,1,opt,name=ready,proto3,oneof"`
+}
+
+type TraverseEvent_Inference struct {
+	Inference *TraverseInference `protobuf:"bytes,2,opt,name=inference,proto3,oneof"`
+}
+
+type TraverseEvent_Examples struct {
+	Examples *TraverseExamples `protobuf:"bytes,3,opt,name=examples,proto3,oneof"`
+}
+
+type TraverseEvent_Completed struct {
+	Completed *TraverseCounts `protobuf:"bytes,4,opt,name=completed,proto3,oneof"`
+}
+
+type TraverseEvent_Error struct {
+	Error string `protobuf:"bytes,5,opt,name=error,proto3,oneof"`
+}
+
+func (*TraverseEvent_Ready) isTraverseEvent_Event() {}
+
+func (*TraverseEvent_Inference) isTraverseEvent_Event() {}
+
+func (*TraverseEvent_Examples) isTraverseEvent_Event() {}
+
+func (*TraverseEvent_Completed) isTraverseEvent_Event() {}
+
+func (*TraverseEvent_Error) isTraverseEvent_Event() {}
+
+type TraverseCommand struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Command:
+	//
+	//	*TraverseCommand_Job
+	//	*TraverseCommand_Prediction
+	//	*TraverseCommand_Error
+	Command           isTraverseCommand_Command `protobuf_oneof:"command"`
+	RequestId         uint64                    `protobuf:"varint,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                           // Echoed with a prediction.
+	RootWorkers       int32                     `protobuf:"varint,5,opt,name=root_workers,json=rootWorkers,proto3" json:"root_workers,omitempty"`                     // Runtime concurrency; never part of the immutable job.
+	RolloutWorkers    int32                     `protobuf:"varint,6,opt,name=rollout_workers,json=rolloutWorkers,proto3" json:"rollout_workers,omitempty"`            // Extra continuation slots for a regret lease.
+	BankedTreeWorkers int32                     `protobuf:"varint,7,opt,name=banked_tree_workers,json=bankedTreeWorkers,proto3" json:"banked_tree_workers,omitempty"` // Independent whole trees; their branches run serially.
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *TraverseCommand) Reset() {
+	*x = TraverseCommand{}
+	mi := &file_lab_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraverseCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraverseCommand) ProtoMessage() {}
+
+func (x *TraverseCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_lab_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraverseCommand.ProtoReflect.Descriptor instead.
+func (*TraverseCommand) Descriptor() ([]byte, []int) {
+	return file_lab_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *TraverseCommand) GetCommand() isTraverseCommand_Command {
+	if x != nil {
+		return x.Command
+	}
+	return nil
+}
+
+func (x *TraverseCommand) GetJob() *TraverseJob {
+	if x != nil {
+		if x, ok := x.Command.(*TraverseCommand_Job); ok {
+			return x.Job
+		}
+	}
+	return nil
+}
+
+func (x *TraverseCommand) GetPrediction() *Prediction {
+	if x != nil {
+		if x, ok := x.Command.(*TraverseCommand_Prediction); ok {
+			return x.Prediction
+		}
+	}
+	return nil
+}
+
+func (x *TraverseCommand) GetError() string {
+	if x != nil {
+		if x, ok := x.Command.(*TraverseCommand_Error); ok {
+			return x.Error
+		}
+	}
+	return ""
+}
+
+func (x *TraverseCommand) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+func (x *TraverseCommand) GetRootWorkers() int32 {
+	if x != nil {
+		return x.RootWorkers
+	}
+	return 0
+}
+
+func (x *TraverseCommand) GetRolloutWorkers() int32 {
+	if x != nil {
+		return x.RolloutWorkers
+	}
+	return 0
+}
+
+func (x *TraverseCommand) GetBankedTreeWorkers() int32 {
+	if x != nil {
+		return x.BankedTreeWorkers
+	}
+	return 0
+}
+
+type isTraverseCommand_Command interface {
+	isTraverseCommand_Command()
+}
+
+type TraverseCommand_Job struct {
+	Job *TraverseJob `protobuf:"bytes,1,opt,name=job,proto3,oneof"`
+}
+
+type TraverseCommand_Prediction struct {
+	Prediction *Prediction `protobuf:"bytes,2,opt,name=prediction,proto3,oneof"`
+}
+
+type TraverseCommand_Error struct {
+	Error string `protobuf:"bytes,3,opt,name=error,proto3,oneof"`
+}
+
+func (*TraverseCommand_Job) isTraverseCommand_Command() {}
+
+func (*TraverseCommand_Prediction) isTraverseCommand_Command() {}
+
+func (*TraverseCommand_Error) isTraverseCommand_Command() {}
+
 var File_lab_proto protoreflect.FileDescriptor
 
 const file_lab_proto_rawDesc = "" +
@@ -169,11 +3075,283 @@ const file_lab_proto_rawDesc = "" +
 	"\aglobals\x18\x02 \x03(\x05R\aglobals\x12\x18\n" +
 	"\ahistory\x18\x03 \x03(\x05R\ahistory\x12\x14\n" +
 	"\x05legal\x18\x04 \x01(\rR\x05legal\x12*\n" +
-	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\"L\n" +
+	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\"\xec\x01\n" +
+	"\x05Model\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04head\x18\x02 \x01(\tR\x04head\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x04 \x01(\tR\tprofileId\x12*\n" +
+	"\x11exact_blind_clock\x18\x05 \x01(\bR\x0fexactBlindClock\x12<\n" +
+	"\x1astable_advantage_inference\x18\x06 \x01(\bR\x18stableAdvantageInference\x12\"\n" +
+	"\farchitecture\x18\a \x01(\tR\farchitecture\"L\n" +
 	"\fArtifactLink\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x03R\x04sizeB\x18Z\x16pokerlab/internal/wireb\x06proto3"
+	"\x04size\x18\x03 \x01(\x03R\x04size\"\x94\x01\n" +
+	"\tInference\x12(\n" +
+	"\x05model\x18\x01 \x01(\v2\x12.pokerlab.v1.ModelR\x05model\x12\"\n" +
+	"\fobservations\x18\x02 \x03(\fR\fobservations\x129\n" +
+	"\n" +
+	"checkpoint\x18\x03 \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\n" +
+	"checkpoint\"$\n" +
+	"\n" +
+	"Prediction\x12\x16\n" +
+	"\x06values\x18\x01 \x03(\x02R\x06values\":\n" +
+	"\vPredictions\x12+\n" +
+	"\x04rows\x18\x01 \x03(\v2\x17.pokerlab.v1.PredictionR\x04rows\"\xe6\x01\n" +
+	"\n" +
+	"PolicyInit\x12&\n" +
+	"\x04base\x18\x01 \x01(\v2\x12.pokerlab.v1.ModelR\x04base\x12(\n" +
+	"\x05donor\x18\x02 \x01(\v2\x12.pokerlab.v1.ModelR\x05donor\x12\x14\n" +
+	"\x05block\x18\x03 \x01(\x05R\x05block\x126\n" +
+	"\tbase_link\x18\x04 \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\bbaseLink\x128\n" +
+	"\n" +
+	"donor_link\x18\x05 \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\tdonorLink\"p\n" +
+	"\x12AdvantageReplayCap\x12\x1c\n" +
+	"\titeration\x18\x01 \x01(\x05R\titeration\x12!\n" +
+	"\fcurrent_rows\x18\x02 \x01(\x03R\vcurrentRows\x12\x19\n" +
+	"\bmax_rows\x18\x03 \x01(\x03R\amaxRows\"\xa8\n" +
+	"\n" +
+	"\bTraining\x12\x12\n" +
+	"\x04head\x18\x01 \x01(\tR\x04head\x12\x16\n" +
+	"\x06shards\x18\x02 \x03(\tR\x06shards\x12\x16\n" +
+	"\x06output\x18\x03 \x01(\tR\x06output\x12\x12\n" +
+	"\x04seed\x18\x04 \x01(\x04R\x04seed\x12\x14\n" +
+	"\x05steps\x18\x05 \x01(\x05R\x05steps\x12\x1d\n" +
+	"\n" +
+	"batch_size\x18\x06 \x01(\x05R\tbatchSize\x12%\n" +
+	"\x0ereservoir_size\x18\a \x01(\x05R\rreservoirSize\x12\x14\n" +
+	"\x05width\x18\b \x01(\x05R\x05width\x12\x16\n" +
+	"\x06blocks\x18\t \x01(\x05R\x06blocks\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\n" +
+	" \x01(\tR\tprofileId\x12>\n" +
+	"\rdataset_index\x18\v \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\fdatasetIndex\x12\x1d\n" +
+	"\n" +
+	"upload_url\x18\f \x01(\tR\tuploadUrl\x12)\n" +
+	"\x10checkpoint_every\x18\r \x01(\x05R\x0fcheckpointEvery\x122\n" +
+	"\x15checkpoint_upload_url\x18\x0e \x01(\tR\x13checkpointUploadUrl\x12F\n" +
+	"\x11resume_checkpoint\x18\x0f \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\x10resumeCheckpoint\x12\x1f\n" +
+	"\vresume_step\x18\x10 \x01(\x05R\n" +
+	"resumeStep\x12\x17\n" +
+	"\aplan_id\x18\x11 \x01(\tR\x06planId\x128\n" +
+	"\vpolicy_init\x18\x12 \x01(\v2\x17.pokerlab.v1.PolicyInitR\n" +
+	"policyInit\x126\n" +
+	"\x17advantage_opening_quota\x18\x13 \x01(\x05R\x15advantageOpeningQuota\x12Q\n" +
+	"\x14advantage_replay_cap\x18\x14 \x01(\v2\x1f.pokerlab.v1.AdvantageReplayCapR\x12advantageReplayCap\x120\n" +
+	"\x14policy_learning_rate\x18\x15 \x01(\x01R\x12policyLearningRate\x129\n" +
+	"\x0elineage_parent\x18\x16 \x01(\v2\x12.pokerlab.v1.ModelR\rlineageParent\x12I\n" +
+	"\x13lineage_parent_link\x18\x17 \x01(\v2\x19.pokerlab.v1.ArtifactLinkR\x11lineageParentLink\x12*\n" +
+	"\x11exact_blind_clock\x18\x18 \x01(\bR\x0fexactBlindClock\x12<\n" +
+	"\x1astable_advantage_inference\x18\x19 \x01(\bR\x18stableAdvantageInference\x122\n" +
+	"\x15advantage_3max_replay\x18\x1a \x01(\bR\x13advantage3maxReplay\x125\n" +
+	"\x16advantage_microbatches\x18\x1b \x01(\x05R\x15advantageMicrobatches\x124\n" +
+	"\x16advantage_fit_coverage\x18\x1c \x01(\bR\x14advantageFitCoverage\x12\"\n" +
+	"\farchitecture\x18\x1d \x01(\tR\farchitecture\x12\x10\n" +
+	"\x03ffn\x18\x1e \x01(\x05R\x03ffn\x12\x1d\n" +
+	"\n" +
+	"rules_json\x18\x1f \x01(\fR\trulesJson\"H\n" +
+	"\bProgress\x12\x12\n" +
+	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x14\n" +
+	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x12\n" +
+	"\x04loss\x18\x03 \x01(\x01R\x04loss\"n\n" +
+	"\n" +
+	"CudaMemory\x120\n" +
+	"\x14peak_allocated_bytes\x18\x01 \x01(\x04R\x12peakAllocatedBytes\x12.\n" +
+	"\x13peak_reserved_bytes\x18\x02 \x01(\x04R\x11peakReservedBytes\"\xec\x05\n" +
+	"\aTrained\x12(\n" +
+	"\x05model\x18\x01 \x01(\v2\x12.pokerlab.v1.ModelR\x05model\x12\x1a\n" +
+	"\bexamples\x18\x02 \x01(\x03R\bexamples\x12\x12\n" +
+	"\x04seen\x18\x03 \x01(\x03R\x04seen\x12\x12\n" +
+	"\x04loss\x18\x04 \x01(\x01R\x04loss\x128\n" +
+	"\vcuda_memory\x18\x05 \x01(\v2\x17.pokerlab.v1.CudaMemoryR\n" +
+	"cudaMemory\x12*\n" +
+	"\x11resumed_from_step\x18\x06 \x01(\x05R\x0fresumedFromStep\x12-\n" +
+	"\x12policy_initialized\x18\a \x01(\bR\x11policyInitialized\x126\n" +
+	"\x17advantage_opening_quota\x18\b \x01(\x05R\x15advantageOpeningQuota\x124\n" +
+	"\x16advantage_opening_pool\x18\t \x01(\x03R\x14advantageOpeningPool\x12Q\n" +
+	"\x14advantage_replay_cap\x18\n" +
+	" \x01(\v2\x1f.pokerlab.v1.AdvantageReplayCapR\x12advantageReplayCap\x120\n" +
+	"\x14policy_learning_rate\x18\v \x01(\x01R\x12policyLearningRate\x12*\n" +
+	"\x11lineage_parent_id\x18\f \x01(\tR\x0flineageParentId\x12E\n" +
+	"\x10three_max_replay\x18\r \x01(\v2\x1b.pokerlab.v1.ThreeMaxReplayR\x0ethreeMaxReplay\x125\n" +
+	"\x16advantage_microbatches\x18\x0e \x01(\x05R\x15advantageMicrobatches\x12A\n" +
+	"\ffit_coverage\x18\x0f \x01(\v2\x1e.pokerlab.v1.FitCoverageReplayR\vfitCoverage\"q\n" +
+	"\x0fFitCoverageAxis\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
+	"\tavailable\x18\x02 \x03(\x03R\tavailable\x12\x18\n" +
+	"\asampled\x18\x03 \x03(\x03R\asampled\x12\x12\n" +
+	"\x04goal\x18\x04 \x03(\x03R\x04goal\"\xbb\x02\n" +
+	"\x11FitCoverageReplay\x12\x1f\n" +
+	"\vunique_pool\x18\x01 \x01(\x03R\n" +
+	"uniquePool\x12!\n" +
+	"\fsampled_rows\x18\x02 \x01(\x03R\vsampledRows\x12#\n" +
+	"\rpriority_rows\x18\x03 \x01(\x03R\fpriorityRows\x12)\n" +
+	"\x10selection_sha256\x18\x04 \x01(\tR\x0fselectionSha256\x12,\n" +
+	"\x12postflop_card_pool\x18\x05 \x01(\x03R\x10postflopCardPool\x122\n" +
+	"\x15postflop_card_sampled\x18\x06 \x01(\x03R\x13postflopCardSampled\x120\n" +
+	"\x04axes\x18\a \x03(\v2\x1c.pokerlab.v1.FitCoverageAxisR\x04axes\"\xdd\x01\n" +
+	"\x0eThreeMaxReplay\x12/\n" +
+	"\x13unique_observations\x18\x01 \x01(\x03R\x12uniqueObservations\x12\x12\n" +
+	"\x04pool\x18\x02 \x03(\x03R\x04pool\x12\x14\n" +
+	"\x05draws\x18\x03 \x03(\x03R\x05draws\x12\x14\n" +
+	"\x05bonus\x18\x04 \x03(\x03R\x05bonus\x12!\n" +
+	"\fsampled_rows\x18\x05 \x01(\x03R\vsampledRows\x127\n" +
+	"\x18sampled_by_format_street\x18\x06 \x03(\x03R\x15sampledByFormatStreet\"@\n" +
+	"\x12TrainingCheckpoint\x12\x12\n" +
+	"\x04step\x18\x01 \x01(\x05R\x04step\x12\x16\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\xb6\x01\n" +
+	"\aRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x126\n" +
+	"\tinference\x18\x02 \x01(\v2\x16.pokerlab.v1.InferenceH\x00R\tinference\x123\n" +
+	"\btraining\x18\x03 \x01(\v2\x15.pokerlab.v1.TrainingH\x00R\btraining\x12'\n" +
+	"\x0echeckpoint_ack\x18\x04 \x01(\x05H\x00R\rcheckpointAckB\x05\n" +
+	"\x03job\"\x90\t\n" +
+	"\x05Event\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
+	"\x05ready\x18\x02 \x01(\tH\x00R\x05ready\x12\x16\n" +
+	"\x05error\x18\x03 \x01(\tH\x00R\x05error\x12<\n" +
+	"\vpredictions\x18\x04 \x01(\v2\x18.pokerlab.v1.PredictionsH\x00R\vpredictions\x123\n" +
+	"\bprogress\x18\x05 \x01(\v2\x15.pokerlab.v1.ProgressH\x00R\bprogress\x120\n" +
+	"\atrained\x18\x06 \x01(\v2\x14.pokerlab.v1.TrainedH\x00R\atrained\x12R\n" +
+	"\x13training_checkpoint\x18\a \x01(\v2\x1f.pokerlab.v1.TrainingCheckpointH\x00R\x12trainingCheckpoint\x12D\n" +
+	"\x1esupports_optimizer_checkpoints\x18\b \x01(\bR\x1csupportsOptimizerCheckpoints\x12D\n" +
+	"\x1esupports_policy_initialization\x18\t \x01(\bR\x1csupportsPolicyInitialization\x12G\n" +
+	" supports_advantage_opening_quota\x18\n" +
+	" \x01(\bR\x1dsupportsAdvantageOpeningQuota\x12A\n" +
+	"\x1dsupports_advantage_replay_cap\x18\v \x01(\bR\x1asupportsAdvantageReplayCap\x12A\n" +
+	"\x1dsupports_policy_learning_rate\x18\f \x01(\bR\x1asupportsPolicyLearningRate\x12F\n" +
+	"\x1fsupports_lineage_initialization\x18\r \x01(\bR\x1dsupportsLineageInitialization\x12;\n" +
+	"\x1asupports_exact_blind_clock\x18\x0e \x01(\bR\x17supportsExactBlindClock\x12M\n" +
+	"#supports_stable_advantage_inference\x18\x0f \x01(\bR supportsStableAdvantageInference\x12C\n" +
+	"\x1esupports_advantage_3max_replay\x18\x10 \x01(\bR\x1bsupportsAdvantage3maxReplay\x12F\n" +
+	"\x1fsupports_advantage_microbatches\x18\x11 \x01(\bR\x1dsupportsAdvantageMicrobatches\x12E\n" +
+	"\x1fsupports_advantage_fit_coverage\x18\x12 \x01(\bR\x1csupportsAdvantageFitCoverage\x12B\n" +
+	"\x1dsupports_structured_advantage\x18\x13 \x01(\bR\x1bsupportsStructuredAdvantageB\a\n" +
+	"\x05event\"\xf1\x01\n" +
+	"\fTraverseRoot\x12\x12\n" +
+	"\x04seed\x18\x01 \x01(\x04R\x04seed\x12\x12\n" +
+	"\x04seat\x18\x02 \x01(\x05R\x04seat\x12\x1b\n" +
+	"\tmodel_ids\x18\x03 \x03(\tR\bmodelIds\x12-\n" +
+	"\x12training_opponents\x18\x04 \x03(\tR\x11trainingOpponents\x12,\n" +
+	"\x12late_coverage_mode\x18\x05 \x01(\x05R\x10lateCoverageMode\x12?\n" +
+	"\vbanked_hand\x18\x06 \x01(\v2\x1e.pokerlab.v1.TraverseHandStartR\n" +
+	"bankedHand\"m\n" +
+	"\x11TraverseHandStart\x12\x12\n" +
+	"\x04hand\x18\x01 \x01(\rR\x04hand\x12\x16\n" +
+	"\x06button\x18\x02 \x01(\rR\x06button\x12\x14\n" +
+	"\x05clock\x18\x03 \x01(\rR\x05clock\x12\x16\n" +
+	"\x06stacks\x18\x04 \x03(\rR\x06stacks\"D\n" +
+	"\x0fTraverseTeacher\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x16\n" +
+	"\x06weight\x18\x02 \x01(\x05R\x06weight\"\x99\a\n" +
+	"\vTraverseJob\x12\x14\n" +
+	"\x05shard\x18\x01 \x01(\tR\x05shard\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
+	"\titeration\x18\x03 \x01(\x05R\titeration\x12\x1d\n" +
+	"\n" +
+	"rules_json\x18\x04 \x01(\fR\trulesJson\x12*\n" +
+	"\x06models\x18\x05 \x03(\v2\x12.pokerlab.v1.ModelR\x06models\x12/\n" +
+	"\x05roots\x18\x06 \x03(\v2\x19.pokerlab.v1.TraverseRootR\x05roots\x128\n" +
+	"\bteachers\x18\a \x03(\v2\x1c.pokerlab.v1.TraverseTeacherR\bteachers\x125\n" +
+	"\x17strategy_label_model_id\x18\t \x01(\tR\x14strategyLabelModelId\x12*\n" +
+	"\x11wide_regret_hands\x18\n" +
+	" \x01(\bR\x0fwideRegretHands\x12*\n" +
+	"\x11exact_blind_clock\x18\v \x01(\bR\x0fexactBlindClock\x120\n" +
+	"\x14late_regret_coverage\x18\f \x01(\bR\x12lateRegretCoverage\x12,\n" +
+	"\x12common_rollout_rng\x18\r \x01(\bR\x10commonRolloutRng\x124\n" +
+	"\x16full_tournament_regret\x18\x0e \x01(\bR\x14fullTournamentRegret\x121\n" +
+	"\x15full_regret_max_hands\x18\x0f \x01(\x05R\x12fullRegretMaxHands\x125\n" +
+	"\x17full_regret_max_actions\x18\x10 \x01(\x05R\x14fullRegretMaxActions\x12(\n" +
+	"\x10hand_chip_regret\x18\x11 \x01(\bR\x0ehandChipRegret\x12*\n" +
+	"\x11matched_hand_leaf\x18\x12 \x01(\tR\x0fmatchedHandLeaf\x122\n" +
+	"\x15matched_policy_roster\x18\x13 \x03(\tR\x13matchedPolicyRoster\x123\n" +
+	"\x16matched_hero_policy_id\x18\x14 \x01(\tR\x13matchedHeroPolicyId\x12,\n" +
+	"\x12banked_hand_regret\x18\x17 \x01(\bR\x10bankedHandRegretJ\x04\b\b\x10\tJ\x04\b\x15\x10\x16J\x04\b\x16\x10\x17\"i\n" +
+	"\x0fTraverseExample\x12 \n" +
+	"\vobservation\x18\x01 \x01(\fR\vobservation\x12\x16\n" +
+	"\x06target\x18\x02 \x03(\x02R\x06target\x12\x1c\n" +
+	"\titeration\x18\x03 \x01(\x05R\titeration\"D\n" +
+	"\x10TraverseExamples\x120\n" +
+	"\x04rows\x18\x01 \x03(\v2\x1c.pokerlab.v1.TraverseExampleR\x04rows\"f\n" +
+	"\x10LateRegretCounts\x12\x1c\n" +
+	"\tattempted\x18\x01 \x03(\x04R\tattempted\x12\x18\n" +
+	"\areached\x18\x02 \x03(\x04R\areached\x12\x1a\n" +
+	"\bexamples\x18\x03 \x03(\x04R\bexamples\"\xfc\x01\n" +
+	"\x10FullRegretCounts\x121\n" +
+	"\x15examples_by_hand_band\x18\x01 \x03(\x04R\x12examplesByHandBand\x12$\n" +
+	"\x0emax_label_hand\x18\x02 \x01(\x04R\fmaxLabelHand\x12*\n" +
+	"\x11dealt_hand_visits\x18\x03 \x01(\x04R\x0fdealtHandVisits\x12\x1d\n" +
+	"\n" +
+	"win_leaves\x18\x04 \x01(\x04R\twinLeaves\x12\x1f\n" +
+	"\vloss_leaves\x18\x05 \x01(\x04R\n" +
+	"lossLeaves\x12#\n" +
+	"\raborted_roots\x18\x06 \x01(\x04R\fabortedRoots\"\x9e\x06\n" +
+	"\x0eTraverseCounts\x12\x14\n" +
+	"\x05nodes\x18\x01 \x01(\x04R\x05nodes\x12\x1a\n" +
+	"\bexamples\x18\x02 \x01(\x04R\bexamples\x12\x14\n" +
+	"\x05roots\x18\x03 \x01(\x04R\x05roots\x12\x14\n" +
+	"\x05games\x18\x04 \x01(\x04R\x05games\x12\x12\n" +
+	"\x04cuts\x18\x05 \x01(\x04R\x04cuts\x12+\n" +
+	"\x11parallel_rollouts\x18\x06 \x01(\x04R\x10parallelRollouts\x12*\n" +
+	"\x11regret_hand_roots\x18\a \x03(\x04R\x0fregretHandRoots\x12.\n" +
+	"\x13regret_hand_reached\x18\b \x03(\x04R\x11regretHandReached\x120\n" +
+	"\x14regret_hand_examples\x18\t \x03(\x04R\x12regretHandExamples\x12>\n" +
+	"\vlate_regret\x18\n" +
+	" \x01(\v2\x1d.pokerlab.v1.LateRegretCountsR\n" +
+	"lateRegret\x12,\n" +
+	"\x12common_rollout_rng\x18\v \x01(\bR\x10commonRolloutRng\x12>\n" +
+	"\vfull_regret\x18\f \x01(\v2\x1d.pokerlab.v1.FullRegretCountsR\n" +
+	"fullRegret\x12>\n" +
+	"\vchip_regret\x18\r \x01(\v2\x1d.pokerlab.v1.ChipRegretCountsR\n" +
+	"chipRegret\x12A\n" +
+	"\fmatched_hand\x18\x0e \x01(\v2\x1e.pokerlab.v1.MatchedHandCountsR\vmatchedHand\x12O\n" +
+	"\x11traversal_actions\x18\x0f \x01(\v2\".pokerlab.v1.TraversalActionCountsR\x10traversalActions\x12%\n" +
+	"\x0ebanked_targets\x18\x10 \x03(\rR\rbankedTargets\x126\n" +
+	"\x17banked_decision_players\x18\x11 \x03(\rR\x15bankedDecisionPlayers\"\x8a\x01\n" +
+	"\x15TraversalActionCounts\x12\x1f\n" +
+	"\vprefix_hero\x18\x01 \x03(\x04R\n" +
+	"prefixHero\x12)\n" +
+	"\x10prefix_opponents\x18\x02 \x03(\x04R\x0fprefixOpponents\x12%\n" +
+	"\x0etree_opponents\x18\x03 \x03(\x04R\rtreeOpponents\"\x9a\x01\n" +
+	"\x11MatchedHandCounts\x12\x12\n" +
+	"\x04leaf\x18\x01 \x01(\tR\x04leaf\x12%\n" +
+	"\x0esettled_leaves\x18\x02 \x01(\x04R\rsettledLeaves\x12#\n" +
+	"\raborted_roots\x18\x03 \x01(\x04R\fabortedRoots\x12\x1f\n" +
+	"\vchip_leaves\x18\b \x01(\x04R\n" +
+	"chipLeavesJ\x04\b\x04\x10\b\"^\n" +
+	"\x10ChipRegretCounts\x12%\n" +
+	"\x0esettled_leaves\x18\x01 \x01(\x04R\rsettledLeaves\x12#\n" +
+	"\raborted_roots\x18\x02 \x01(\x04R\fabortedRoots\"o\n" +
+	"\x11TraverseInference\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12 \n" +
+	"\vobservation\x18\x02 \x01(\fR\vobservation\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\x04R\trequestId\"\x82\x02\n" +
+	"\rTraverseEvent\x12\x16\n" +
+	"\x05ready\x18\x01 \x01(\tH\x00R\x05ready\x12>\n" +
+	"\tinference\x18\x02 \x01(\v2\x1e.pokerlab.v1.TraverseInferenceH\x00R\tinference\x12;\n" +
+	"\bexamples\x18\x03 \x01(\v2\x1d.pokerlab.v1.TraverseExamplesH\x00R\bexamples\x12;\n" +
+	"\tcompleted\x18\x04 \x01(\v2\x1b.pokerlab.v1.TraverseCountsH\x00R\tcompleted\x12\x16\n" +
+	"\x05error\x18\x05 \x01(\tH\x00R\x05errorB\a\n" +
+	"\x05event\"\xb8\x02\n" +
+	"\x0fTraverseCommand\x12,\n" +
+	"\x03job\x18\x01 \x01(\v2\x18.pokerlab.v1.TraverseJobH\x00R\x03job\x129\n" +
+	"\n" +
+	"prediction\x18\x02 \x01(\v2\x17.pokerlab.v1.PredictionH\x00R\n" +
+	"prediction\x12\x16\n" +
+	"\x05error\x18\x03 \x01(\tH\x00R\x05error\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\x04R\trequestId\x12!\n" +
+	"\froot_workers\x18\x05 \x01(\x05R\vrootWorkers\x12'\n" +
+	"\x0frollout_workers\x18\x06 \x01(\x05R\x0erolloutWorkers\x12.\n" +
+	"\x13banked_tree_workers\x18\a \x01(\x05R\x11bankedTreeWorkersB\t\n" +
+	"\acommand2A\n" +
+	"\x06Neural\x127\n" +
+	"\aConnect\x12\x12.pokerlab.v1.Event\x1a\x14.pokerlab.v1.Request(\x010\x012T\n" +
+	"\tTraverser\x12G\n" +
+	"\aConnect\x12\x1a.pokerlab.v1.TraverseEvent\x1a\x1c.pokerlab.v1.TraverseCommand(\x010\x01B\x18Z\x16pokerlab/internal/wireb\x06proto3"
 
 var (
 	file_lab_proto_rawDescOnce sync.Once
@@ -187,17 +3365,92 @@ func file_lab_proto_rawDescGZIP() []byte {
 	return file_lab_proto_rawDescData
 }
 
-var file_lab_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_lab_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_lab_proto_goTypes = []any{
-	(*Observation)(nil),  // 0: pokerlab.v1.Observation
-	(*ArtifactLink)(nil), // 1: pokerlab.v1.ArtifactLink
+	(*Observation)(nil),           // 0: pokerlab.v1.Observation
+	(*Model)(nil),                 // 1: pokerlab.v1.Model
+	(*ArtifactLink)(nil),          // 2: pokerlab.v1.ArtifactLink
+	(*Inference)(nil),             // 3: pokerlab.v1.Inference
+	(*Prediction)(nil),            // 4: pokerlab.v1.Prediction
+	(*Predictions)(nil),           // 5: pokerlab.v1.Predictions
+	(*PolicyInit)(nil),            // 6: pokerlab.v1.PolicyInit
+	(*AdvantageReplayCap)(nil),    // 7: pokerlab.v1.AdvantageReplayCap
+	(*Training)(nil),              // 8: pokerlab.v1.Training
+	(*Progress)(nil),              // 9: pokerlab.v1.Progress
+	(*CudaMemory)(nil),            // 10: pokerlab.v1.CudaMemory
+	(*Trained)(nil),               // 11: pokerlab.v1.Trained
+	(*FitCoverageAxis)(nil),       // 12: pokerlab.v1.FitCoverageAxis
+	(*FitCoverageReplay)(nil),     // 13: pokerlab.v1.FitCoverageReplay
+	(*ThreeMaxReplay)(nil),        // 14: pokerlab.v1.ThreeMaxReplay
+	(*TrainingCheckpoint)(nil),    // 15: pokerlab.v1.TrainingCheckpoint
+	(*Request)(nil),               // 16: pokerlab.v1.Request
+	(*Event)(nil),                 // 17: pokerlab.v1.Event
+	(*TraverseRoot)(nil),          // 18: pokerlab.v1.TraverseRoot
+	(*TraverseHandStart)(nil),     // 19: pokerlab.v1.TraverseHandStart
+	(*TraverseTeacher)(nil),       // 20: pokerlab.v1.TraverseTeacher
+	(*TraverseJob)(nil),           // 21: pokerlab.v1.TraverseJob
+	(*TraverseExample)(nil),       // 22: pokerlab.v1.TraverseExample
+	(*TraverseExamples)(nil),      // 23: pokerlab.v1.TraverseExamples
+	(*LateRegretCounts)(nil),      // 24: pokerlab.v1.LateRegretCounts
+	(*FullRegretCounts)(nil),      // 25: pokerlab.v1.FullRegretCounts
+	(*TraverseCounts)(nil),        // 26: pokerlab.v1.TraverseCounts
+	(*TraversalActionCounts)(nil), // 27: pokerlab.v1.TraversalActionCounts
+	(*MatchedHandCounts)(nil),     // 28: pokerlab.v1.MatchedHandCounts
+	(*ChipRegretCounts)(nil),      // 29: pokerlab.v1.ChipRegretCounts
+	(*TraverseInference)(nil),     // 30: pokerlab.v1.TraverseInference
+	(*TraverseEvent)(nil),         // 31: pokerlab.v1.TraverseEvent
+	(*TraverseCommand)(nil),       // 32: pokerlab.v1.TraverseCommand
 }
 var file_lab_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	1,  // 0: pokerlab.v1.Inference.model:type_name -> pokerlab.v1.Model
+	2,  // 1: pokerlab.v1.Inference.checkpoint:type_name -> pokerlab.v1.ArtifactLink
+	4,  // 2: pokerlab.v1.Predictions.rows:type_name -> pokerlab.v1.Prediction
+	1,  // 3: pokerlab.v1.PolicyInit.base:type_name -> pokerlab.v1.Model
+	1,  // 4: pokerlab.v1.PolicyInit.donor:type_name -> pokerlab.v1.Model
+	2,  // 5: pokerlab.v1.PolicyInit.base_link:type_name -> pokerlab.v1.ArtifactLink
+	2,  // 6: pokerlab.v1.PolicyInit.donor_link:type_name -> pokerlab.v1.ArtifactLink
+	2,  // 7: pokerlab.v1.Training.dataset_index:type_name -> pokerlab.v1.ArtifactLink
+	2,  // 8: pokerlab.v1.Training.resume_checkpoint:type_name -> pokerlab.v1.ArtifactLink
+	6,  // 9: pokerlab.v1.Training.policy_init:type_name -> pokerlab.v1.PolicyInit
+	7,  // 10: pokerlab.v1.Training.advantage_replay_cap:type_name -> pokerlab.v1.AdvantageReplayCap
+	1,  // 11: pokerlab.v1.Training.lineage_parent:type_name -> pokerlab.v1.Model
+	2,  // 12: pokerlab.v1.Training.lineage_parent_link:type_name -> pokerlab.v1.ArtifactLink
+	1,  // 13: pokerlab.v1.Trained.model:type_name -> pokerlab.v1.Model
+	10, // 14: pokerlab.v1.Trained.cuda_memory:type_name -> pokerlab.v1.CudaMemory
+	7,  // 15: pokerlab.v1.Trained.advantage_replay_cap:type_name -> pokerlab.v1.AdvantageReplayCap
+	14, // 16: pokerlab.v1.Trained.three_max_replay:type_name -> pokerlab.v1.ThreeMaxReplay
+	13, // 17: pokerlab.v1.Trained.fit_coverage:type_name -> pokerlab.v1.FitCoverageReplay
+	12, // 18: pokerlab.v1.FitCoverageReplay.axes:type_name -> pokerlab.v1.FitCoverageAxis
+	3,  // 19: pokerlab.v1.Request.inference:type_name -> pokerlab.v1.Inference
+	8,  // 20: pokerlab.v1.Request.training:type_name -> pokerlab.v1.Training
+	5,  // 21: pokerlab.v1.Event.predictions:type_name -> pokerlab.v1.Predictions
+	9,  // 22: pokerlab.v1.Event.progress:type_name -> pokerlab.v1.Progress
+	11, // 23: pokerlab.v1.Event.trained:type_name -> pokerlab.v1.Trained
+	15, // 24: pokerlab.v1.Event.training_checkpoint:type_name -> pokerlab.v1.TrainingCheckpoint
+	19, // 25: pokerlab.v1.TraverseRoot.banked_hand:type_name -> pokerlab.v1.TraverseHandStart
+	1,  // 26: pokerlab.v1.TraverseJob.models:type_name -> pokerlab.v1.Model
+	18, // 27: pokerlab.v1.TraverseJob.roots:type_name -> pokerlab.v1.TraverseRoot
+	20, // 28: pokerlab.v1.TraverseJob.teachers:type_name -> pokerlab.v1.TraverseTeacher
+	22, // 29: pokerlab.v1.TraverseExamples.rows:type_name -> pokerlab.v1.TraverseExample
+	24, // 30: pokerlab.v1.TraverseCounts.late_regret:type_name -> pokerlab.v1.LateRegretCounts
+	25, // 31: pokerlab.v1.TraverseCounts.full_regret:type_name -> pokerlab.v1.FullRegretCounts
+	29, // 32: pokerlab.v1.TraverseCounts.chip_regret:type_name -> pokerlab.v1.ChipRegretCounts
+	28, // 33: pokerlab.v1.TraverseCounts.matched_hand:type_name -> pokerlab.v1.MatchedHandCounts
+	27, // 34: pokerlab.v1.TraverseCounts.traversal_actions:type_name -> pokerlab.v1.TraversalActionCounts
+	30, // 35: pokerlab.v1.TraverseEvent.inference:type_name -> pokerlab.v1.TraverseInference
+	23, // 36: pokerlab.v1.TraverseEvent.examples:type_name -> pokerlab.v1.TraverseExamples
+	26, // 37: pokerlab.v1.TraverseEvent.completed:type_name -> pokerlab.v1.TraverseCounts
+	21, // 38: pokerlab.v1.TraverseCommand.job:type_name -> pokerlab.v1.TraverseJob
+	4,  // 39: pokerlab.v1.TraverseCommand.prediction:type_name -> pokerlab.v1.Prediction
+	17, // 40: pokerlab.v1.Neural.Connect:input_type -> pokerlab.v1.Event
+	31, // 41: pokerlab.v1.Traverser.Connect:input_type -> pokerlab.v1.TraverseEvent
+	16, // 42: pokerlab.v1.Neural.Connect:output_type -> pokerlab.v1.Request
+	32, // 43: pokerlab.v1.Traverser.Connect:output_type -> pokerlab.v1.TraverseCommand
+	42, // [42:44] is the sub-list for method output_type
+	40, // [40:42] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_lab_proto_init() }
@@ -205,15 +3458,40 @@ func file_lab_proto_init() {
 	if File_lab_proto != nil {
 		return
 	}
+	file_lab_proto_msgTypes[16].OneofWrappers = []any{
+		(*Request_Inference)(nil),
+		(*Request_Training)(nil),
+		(*Request_CheckpointAck)(nil),
+	}
+	file_lab_proto_msgTypes[17].OneofWrappers = []any{
+		(*Event_Ready)(nil),
+		(*Event_Error)(nil),
+		(*Event_Predictions)(nil),
+		(*Event_Progress)(nil),
+		(*Event_Trained)(nil),
+		(*Event_TrainingCheckpoint)(nil),
+	}
+	file_lab_proto_msgTypes[31].OneofWrappers = []any{
+		(*TraverseEvent_Ready)(nil),
+		(*TraverseEvent_Inference)(nil),
+		(*TraverseEvent_Examples)(nil),
+		(*TraverseEvent_Completed)(nil),
+		(*TraverseEvent_Error)(nil),
+	}
+	file_lab_proto_msgTypes[32].OneofWrappers = []any{
+		(*TraverseCommand_Job)(nil),
+		(*TraverseCommand_Prediction)(nil),
+		(*TraverseCommand_Error)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lab_proto_rawDesc), len(file_lab_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   33,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   2,
 		},
 		GoTypes:           file_lab_proto_goTypes,
 		DependencyIndexes: file_lab_proto_depIdxs,

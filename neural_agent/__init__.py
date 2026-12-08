@@ -1,1 +1,1 @@
-"""PyTorch worker and artifact helpers for PokerLab VR."""
+"""Local PyTorch worker for the PokerLab sandbox."""
