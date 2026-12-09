@@ -61,7 +61,47 @@ func newOracle(py, model string) (inferenceServer, error) {
 	return &oracle{cmd: c, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: map[string][6]float32{}}, nil
 }
 func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
+
+// InferBatch keeps one policy call within a bounded batch. A single huge
+// batch can exhaust the server's GPU memory and used to abort the whole run;
+// oversized batches are split and a failed chunk is retried in halves.
 func (o *oracle) InferBatch(ctx context.Context, rs []batchbroker.Request) ([]batchbroker.Response, error) {
+	const maxBatch = 1024
+	if len(rs) > maxBatch {
+		out := make([]batchbroker.Response, len(rs))
+		for start := 0; start < len(rs); start += maxBatch {
+			end := start + maxBatch
+			if end > len(rs) {
+				end = len(rs)
+			}
+			part, err := o.InferBatch(ctx, rs[start:end])
+			if err != nil {
+				return nil, err
+			}
+			copy(out[start:end], part)
+		}
+		return out, nil
+	}
+	out, err := o.inferBatch(ctx, rs)
+	if err == nil {
+		return out, nil
+	}
+	if len(rs) <= 1 {
+		return nil, err
+	}
+	half := len(rs) / 2
+	left, lerr := o.InferBatch(ctx, rs[:half])
+	if lerr != nil {
+		return nil, lerr
+	}
+	right, rerr := o.InferBatch(ctx, rs[half:])
+	if rerr != nil {
+		return nil, rerr
+	}
+	return append(left, right...), nil
+}
+
+func (o *oracle) inferBatch(ctx context.Context, rs []batchbroker.Request) ([]batchbroker.Response, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	out := make([]batchbroker.Response, len(rs))

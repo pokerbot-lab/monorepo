@@ -27,7 +27,8 @@ def main():
                 probs = model(*x).float().cpu()
             out = {"id": job["id"], "rows": probs.tolist()}
         except Exception as exc:
-            out = {"id": job.get("id") if "job" in locals() else None, "error": type(exc).__name__}
+            out = {"id": job.get("id") if "job" in locals() else None,
+                   "error": f"{type(exc).__name__}: {exc}"[:400]}
         sys.stdout.write(json.dumps(out, separators=(",", ":")) + "\n")
         sys.stdout.flush()
 

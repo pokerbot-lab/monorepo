@@ -25,18 +25,18 @@ type Pool struct {
 }
 
 type request struct {
-	ID     int      `json:"id"`
-	Cmd    string   `json:"cmd"`
-	Model  string   `json:"model,omitempty"`
-	Obs    []string `json:"observations,omitempty"`
-	Args   []string `json:"args,omitempty"`
+	ID    int      `json:"id"`
+	Cmd   string   `json:"cmd"`
+	Model string   `json:"model,omitempty"`
+	Obs   []string `json:"observations,omitempty"`
+	Args  []string `json:"args,omitempty"`
 }
 
 type response struct {
-	ID    *int      `json:"id"`
+	ID    *int        `json:"id"`
 	Rows  [][]float32 `json:"rows"`
-	Error string    `json:"error"`
-	OK    bool      `json:"ok"`
+	Error string      `json:"error"`
+	OK    bool        `json:"ok"`
 }
 
 // Dial connects to a running hawk-daemon socket.
@@ -127,18 +127,25 @@ func (o *Oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 	if len(obs) == 0 {
 		return out, nil
 	}
-	var resp response
-	if err := o.pool.do(request{Cmd: "infer", Model: o.model, Obs: obs}, &resp); err != nil {
-		return nil, err
-	}
-	if len(resp.Rows) != len(obs) {
-		return nil, fmt.Errorf("hawk daemon returned %d rows for %d observations", len(resp.Rows), len(obs))
-	}
-	for j, i := range miss {
-		var values [6]float32
-		copy(values[:], resp.Rows[j])
-		out[i].Values = values
-		o.cache[base64.StdEncoding.EncodeToString(reqs[i].Observation)] = values
+	const maxBatch = 1024
+	for start := 0; start < len(obs); start += maxBatch {
+		end := start + maxBatch
+		if end > len(obs) {
+			end = len(obs)
+		}
+		var resp response
+		if err := o.pool.do(request{Cmd: "infer", Model: o.model, Obs: obs[start:end]}, &resp); err != nil {
+			return nil, err
+		}
+		if len(resp.Rows) != end-start {
+			return nil, fmt.Errorf("hawk daemon returned %d rows for %d observations", len(resp.Rows), end-start)
+		}
+		for j := start; j < end; j++ {
+			var values [6]float32
+			copy(values[:], resp.Rows[j-start])
+			out[miss[j]].Values = values
+			o.cache[base64.StdEncoding.EncodeToString(reqs[miss[j]].Observation)] = values
+		}
 	}
 	return out, nil
 }
