@@ -83,7 +83,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
   fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   if [[ -n ${HAWK_CRITIC:-} && -f ${HAWK_CRITIC:-} ]]; then
-    args+=(--critic "$HAWK_CRITIC" --critic-blend "${HAWK_CRITIC_BLEND:-0.5}")
+    args+=(--critic "$HAWK_CRITIC" --critic-blend "${HAWK_CRITIC_BLEND:-0.35}")
   fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2

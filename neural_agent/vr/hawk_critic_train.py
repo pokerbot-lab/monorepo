@@ -68,6 +68,7 @@ def main():
     p.add_argument("--batch", type=int, default=512)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--clip", type=float, default=1.0)
+    p.add_argument("--weight-decay", type=float, default=1e-3)
     p.add_argument("--reservoir", type=int, default=5_000_000)
     p.add_argument("--seed", type=int, default=20261231)
     p.add_argument("--device", default="cuda")
@@ -87,11 +88,13 @@ def main():
         print(json.dumps({"init": str(a.init), "missing": len(missing), "unexpected": len(unexpected)}),
               file=sys.stderr, flush=True)
     model.train()
-    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-5)
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.weight_decay)
     rng = np.random.default_rng(a.seed ^ 0x5EED)
     print(json.dumps({"critic_rows": len(obs), "holdout_rows": len(hold_obs), "epochs": a.epochs}),
           file=sys.stderr, flush=True)
     history = []
+    best = None
+    best_mse = float("inf")
     for epoch in range(1, a.epochs + 1):
         perm = rng.permutation(len(obs))
         loss_sum = steps = 0
@@ -115,6 +118,11 @@ def main():
                    validation_loss=metrics["mse"], accuracy=metrics["r2"], rows=len(obs))
         history.append(row)
         print(json.dumps({"critic": row, "holdout": metrics}), file=sys.stderr, flush=True)
+        if metrics["mse"] < best_mse:
+            best_mse = metrics["mse"]
+            best = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    if best is not None:
+        model.load_state_dict(best)
     model.eval()
     a.out.parent.mkdir(parents=True, exist_ok=True)
     scripted = torch.jit.script(model)

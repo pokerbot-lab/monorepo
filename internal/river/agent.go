@@ -40,7 +40,7 @@ type Resolver struct {
 }
 
 func New(cfg Config) (*Resolver, error) {
-	if cfg.Iterations < 1 || cfg.Iterations > 512 || cfg.MaxNodes < 1 || cfg.MaxNodes > 2048 ||
+	if cfg.Iterations < 1 || cfg.Iterations > 512 || cfg.MaxNodes < 1 || cfg.MaxNodes > 4096 ||
 		cfg.MaxLikelihood < 1 || cfg.MaxLikelihood > 100000 || cfg.Workers < 1 || cfg.Workers > 128 ||
 		!(cfg.Blend > 0 && cfg.Blend <= 1) {
 		return nil, fmt.Errorf("invalid HU river search budget or blend")

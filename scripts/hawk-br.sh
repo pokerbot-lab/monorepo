@@ -67,7 +67,8 @@ done
 
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
-min_rate="${HAWK_BR_MIN_WIN_RATE:-0.35}"
+min_rate="${HAWK_BR_MIN_WIN_RATE:-0.345}"
+hu_rate="${HAWK_BR_MIN_HU_RATE:-0.515}"
 echo "=== BR arena: $tournaments tournaments vs current" >&2
 arena_json="$work/br-arena-$iteration.json"
 arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
@@ -82,17 +83,24 @@ if [[ -z $win ]]; then
   exit 1
 fi
 se=$(awk -v w="$win" -v n="$tournaments" 'BEGIN { printf "%.6f", sqrt(w * (1 - w) / n) }')
-printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"stderr":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d}\n' \
-  "$iteration" "$temperature" "$win" "$se" "${roi:-0}" "${bb:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
-if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b > 0) }'; then
+hu_tournaments="${HAWK_BR_HU_TOURNAMENTS:-1024}"
+hu_json="$work/br-hu-$iteration.json"
+hu_out=$("$work/bin/hawk-arena" --python "$py" --heads-up --challenger "$br" --opponent "$current" \
+  --tournaments "$hu_tournaments" --workers "$workers" --json "$hu_json" --label br-hu \
+  --lineup "BR / current" --names "BR,current,current" 2>&1 | tail -1)
+echo "$hu_out" >&2
+hu=$(printf '%s\n' "$hu_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
+printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"stderr":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d,"hu_win_rate":%s,"hu_tournaments":%d}\n' \
+  "$iteration" "$temperature" "$win" "$se" "${roi:-0}" "${bb:-0}" "$tournaments" "${hu:-0}" "$hu_tournaments" > "$work/br-gate-$iteration.json"
+if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" -v h="${hu:-0}" -v hm="$hu_rate" 'BEGIN { exit !(w >= m && b > 0 && h >= hm) }'; then
   if [[ -f $arena_json ]]; then
     "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
     curl -fsS -X POST "http://127.0.0.1:8788/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$arena_json" >/dev/null || true
   fi
   cp -f "$br" "$work/br-pool/br-ready-$iteration.pt"
   touch "$work/br-ready"
-  echo "BR ready: $br (win_rate=$win se=$se >= $min_rate)" >&2
+  echo "BR ready: $br (3max=$win se=$se >= $min_rate, hu=$hu >= $hu_rate)" >&2
 else
   touch "$work/br-weak"
-  echo "BR weak: win_rate=$win se=$se < $min_rate; not adding to the opponent pool" >&2
+  echo "BR weak: 3max=$win se=$se < $min_rate or hu=$hu < $hu_rate; not adding to the pool" >&2
 fi

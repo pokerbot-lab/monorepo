@@ -143,6 +143,7 @@ func main() {
 		huWorkers   = flag.Int("hu-search-workers", 8, "likelihood workers inside one river resolve")
 		huParallel  = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
 		huSeat      = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
+		headsUp     = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
 	)
 	flag.Parse()
 	var paths []string
@@ -220,6 +221,43 @@ func main() {
 			defer wg.Done()
 			rng := poker.RNG(poker.Seed(*seed, uint64(w)))
 			for id := range jobs {
+				if *headsUp {
+					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
+					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
+					handCount := 0
+					for state.Winner() == -1 && handCount < 1000 {
+						for !state.Terminal() {
+							slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[state.Actor]], rng)
+							if er != nil {
+								panic(er)
+							}
+							grid, _ := state.Grid()
+							state, er = state.NextInHand(grid[slot])
+							if er != nil {
+								panic(er)
+							}
+						}
+						if state.Winner() != -1 {
+							break
+						}
+						var er error
+						if _, state, er = state.FollowingTournamentHand(); er != nil {
+							panic(er)
+						}
+						handCount++
+					}
+					winner := state.Winner()
+					mu.Lock()
+					for seat := 0; seat < 2; seat++ {
+						hands[seatPlayer[seat]] += int64(handCount)
+						profit[seatPlayer[seat]] += int64(state.Players[seat].Stack - 500)
+					}
+					if winner >= 0 {
+						wins[seatPlayer[winner]]++
+					}
+					mu.Unlock()
+					continue
+				}
 				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(*seed, uint64(w), uint64(id), 1))
 				rot := id % 3
 				var seatPlayer [poker.Seats]int
@@ -282,6 +320,10 @@ func main() {
 	}
 	close(jobs)
 	wg.Wait()
+	if *headsUp {
+		huTournaments = int64(*tournaments)
+		huWins = wins[0]
+	}
 	rate := func(i int) float64 { return float64(wins[i]) / float64(*tournaments) }
 	bb := func(i int) float64 {
 		if hands[i] == 0 {
