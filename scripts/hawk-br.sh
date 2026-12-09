@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Train a fresh Hawk BR-lite policy against a frozen V2 snapshot.
+# Train a fresh Hawk BR-lite policy against the current V2 snapshot.
 #
 # BR is a separate policy network. Every invocation:
 #   1. archives the previous BR;
-#   2. re-forks the current V2 weights into br.pt;
-#   3. collects only BR-vs-V2 hands (--opponents v2);
-#   4. trains on softmax(advantage / temperature);
-#   5. evaluates BR as the hero against two V2 copies.
+#   2. re-forks the current policy weights into br.pt;
+#   3. collects only BR-vs-current hands (--opponents v2);
+#   4. trains with the Advantage-Weighted Regression target;
+#   5. evaluates BR as the hero against two current copies.
 # br-ready is written only when the measured win rate clears the threshold.
 set -euo pipefail
 umask 077
@@ -68,10 +68,10 @@ done
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
 min_rate="${HAWK_BR_MIN_WIN_RATE:-0.35}"
-echo "=== BR arena: $tournaments tournaments vs V2" >&2
+echo "=== BR arena: $tournaments tournaments vs current" >&2
 arena_json="$work/br-arena-$iteration.json"
 arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
-  --tournaments "$tournaments" --workers "$workers" --json "$arena_json" --label br --lineup "BR / V2 / V2" 2>&1 | tail -1)
+  --tournaments "$tournaments" --workers "$workers" --json "$arena_json" --label br --lineup "BR / current / current" --names "BR,current,current" 2>&1 | tail -1)
 echo "$arena_out" >&2
 win=$(printf '%s\n' "$arena_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
 roi=$(printf '%s\n' "$arena_out" | sed -n 's/.*roi=\(-\?[0-9.]*\).*/\1/p')
@@ -92,5 +92,5 @@ if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b 
   echo "BR ready: $br (win_rate=$win >= $min_rate)" >&2
 else
   touch "$work/br-weak"
-  echo "BR weak: win_rate=$win < $min_rate; not adding to the V2 pool" >&2
+  echo "BR weak: win_rate=$win < $min_rate; not adding to the opponent pool" >&2
 fi
