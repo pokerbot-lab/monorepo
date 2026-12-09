@@ -106,7 +106,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
       --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
-      --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}"
+      --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}" ${HAWK_AGGREGATE:+--aggregate}
   model="$work/train-$i/model-1.pt"
   entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)
   if [[ -n $entropy ]]; then

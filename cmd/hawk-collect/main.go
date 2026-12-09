@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
+	"pokerlab/internal/hawkpool"
 	"pokerlab/internal/hawkstore"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
@@ -40,7 +41,19 @@ type oracle struct {
 	hits, sent, batches int
 }
 
-func newOracle(python, model, device string) (*oracle, error) {
+// inferenceServer is either a dedicated policy process or a pooled view of
+// one model inside the shared hawk-daemon.
+type inferenceServer interface {
+	batchbroker.BatchOracle
+	Close()
+}
+
+var modelPool *hawkpool.Pool
+
+func newOracle(python, model, device string) (inferenceServer, error) {
+	if modelPool != nil {
+		return modelPool.Oracle(model), nil
+	}
 	cmd := exec.Command(python, "-B", "-m", "neural_agent.vr.hawk_policy_server", model, "--device", device)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -1227,6 +1240,7 @@ func main() {
 		brDir      = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit    = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
+		poolSocket = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
 		criticW    = flag.Float64("critic-blend", 0.5, "weight of the critic against the rollout advantage")
 	)
 	flag.Parse()
@@ -1241,6 +1255,17 @@ func main() {
 	if *opponents != "mixed" && *opponents != "v2" {
 		fmt.Fprintln(os.Stderr, "--opponents must be mixed or v2")
 		os.Exit(2)
+	}
+	if *poolSocket == "" {
+		*poolSocket = os.Getenv("HAWK_POOL_SOCKET")
+	}
+	if *poolSocket != "" {
+		var perr error
+		modelPool, perr = hawkpool.Dial(*poolSocket)
+		if perr != nil {
+			panic(perr)
+		}
+		defer modelPool.Close()
 	}
 	rules, err := poker.LoadRules("config/spin3x4-vr.json")
 	if err != nil {

@@ -9,6 +9,8 @@ import json
 import sys
 from pathlib import Path
 
+import os
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -58,7 +60,15 @@ def report(model, obs, adv, dev, batch=512):
             "mean_abs": abs(sq) / max(count, 1.0), "target_mean": mean, "entries": int(count)}
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    socket_path = os.environ.get("HAWK_POOL_SOCKET")
+    if socket_path and os.environ.get("HAWK_POOL_INSIDE") != "1":
+        from .hawk_pool_client import call
+        reply = call(socket_path, {"id": 0, "cmd": "critic", "args": argv})
+        if reply.get("error"):
+            raise SystemExit(reply["error"])
+        return
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("rows", type=Path)
     p.add_argument("out", type=Path, help="TorchScript critic path")
@@ -72,7 +82,7 @@ def main():
     p.add_argument("--reservoir", type=int, default=5_000_000)
     p.add_argument("--seed", type=int, default=20261231)
     p.add_argument("--device", default="cuda")
-    a = p.parse_args()
+    a = p.parse_args(argv)
 
     dev = configure_device(a.device, 2)
     corpus = load_reservoir(a.rows, a.reservoir, a.seed)

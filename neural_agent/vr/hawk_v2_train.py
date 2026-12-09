@@ -7,6 +7,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import os
+
 import numpy as np
 import torch
 
@@ -160,7 +162,15 @@ def ingest(api, path, payload):
         print(f"hawk ingest {path}: {exc}", flush=True)
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    socket_path = os.environ.get("HAWK_POOL_SOCKET")
+    if socket_path and os.environ.get("HAWK_POOL_INSIDE") != "1":
+        from .hawk_pool_client import call
+        reply = call(socket_path, {"id": 0, "cmd": "train", "args": argv})
+        if reply.get("error"):
+            raise SystemExit(reply["error"])
+        return
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("rows", type=Path, help="Parquet/JSONL shard, or a directory of shards")
     p.add_argument("model", type=Path)
@@ -203,7 +213,7 @@ def main():
     p.add_argument("--run", default="vr-hawk-v24")
     p.add_argument("--line", default="line-00")
     p.add_argument("--head", default="policy")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.batch < 1 or a.microbatch < 1 or a.microbatch > a.batch:
         p.error("batch/microbatch must be positive and microbatch <= batch")
 

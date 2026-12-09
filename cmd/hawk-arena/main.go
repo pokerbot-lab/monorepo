@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
+	"pokerlab/internal/hawkpool"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
@@ -31,7 +32,17 @@ type oracle struct {
 	cache map[string][6]float32
 }
 
-func newOracle(py, model string) (*oracle, error) {
+type inferenceServer interface {
+	batchbroker.BatchOracle
+	Close()
+}
+
+var modelPool *hawkpool.Pool
+
+func newOracle(py, model string) (inferenceServer, error) {
+	if modelPool != nil {
+		return modelPool.Oracle(model), nil
+	}
 	c := exec.Command(py, "-B", "-m", "neural_agent.vr.hawk_policy_server", model, "--device", "cuda")
 	c.Stderr = os.Stderr
 	in, e := c.StdinPipe()
@@ -49,7 +60,7 @@ func newOracle(py, model string) (*oracle, error) {
 	s.Buffer(make([]byte, 1<<20), 64<<20)
 	return &oracle{cmd: c, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: map[string][6]float32{}}, nil
 }
-func (o *oracle) close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
+func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
 func (o *oracle) InferBatch(ctx context.Context, rs []batchbroker.Request) ([]batchbroker.Response, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -144,6 +155,7 @@ func main() {
 		huParallel  = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
 		huSeat      = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
 		headsUp     = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
+		poolSocket  = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
 	)
 	flag.Parse()
 	var paths []string
@@ -163,13 +175,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "arena requires exactly three players, Python, tournaments and workers")
 		os.Exit(2)
 	}
+	if *poolSocket == "" {
+		*poolSocket = os.Getenv("HAWK_POOL_SOCKET")
+	}
+	if *poolSocket != "" {
+		var perr error
+		modelPool, perr = hawkpool.Dial(*poolSocket)
+		if perr != nil {
+			panic(perr)
+		}
+		defer modelPool.Close()
+	}
 	rules, e := poker.LoadRules("config/spin3x4-vr.json")
 	if e != nil {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
-	cache := map[string]*oracle{}
-	agents := make([]*oracle, 0, 3)
+	cache := map[string]inferenceServer{}
+	agents := make([]inferenceServer, 0, 3)
 	for _, path := range paths {
 		o := cache[path]
 		if o == nil {
@@ -183,7 +206,7 @@ func main() {
 	}
 	defer func() {
 		for _, o := range cache {
-			o.close()
+			o.Close()
 		}
 	}()
 	brokers := make([]*batchbroker.Broker, 0, 3)
