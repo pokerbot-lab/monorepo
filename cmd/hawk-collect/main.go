@@ -155,19 +155,46 @@ func (a *agent) cfrAgent() cfr.Agent {
 type pool struct {
 	current    *agent
 	a2         *agent
-	br         *agent
+	br         []*agent
 	hof        []*agent
 	bots       []*agent
 	fixedV2    bool
 	fixedDraws atomic.Int64
 	brDraws    atomic.Int64
+	brTables   atomic.Int64
+	brPairs    atomic.Int64
+	brNewest   atomic.Int64
+	brPrevious atomic.Int64
+	brOlder    atomic.Int64
 	hofDraws   atomic.Int64
 	botDraws   atomic.Int64
 }
 
+var brWeights = [3]float64{0.5, 0.3, 0.2}
+
+// sampleBR picks one checkpoint from the recency-ordered BR pool.
+func (p *pool) sampleBR(rng *rand.Rand) int {
+	n := len(p.br)
+	if n == 0 {
+		return -1
+	}
+	total := 0.0
+	for i := 0; i < n; i++ {
+		total += brWeights[i]
+	}
+	u := rng.Float64() * total
+	for i := 0; i < n; i++ {
+		u -= brWeights[i]
+		if u < 0 {
+			return i
+		}
+	}
+	return n - 1
+}
+
 // table draws one complete table before cards. The learner always occupies
-// the traverser seat; the two opponents are independent draws:
-// 65% current, 25% BR/archive, 10% Hall of Fame.
+// the traverser seat; both opponent seats are independent draws:
+// 60% current, 25% BR, 10% Hall of Fame, 5% scripted bot.
 func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 	t := cfr.Table{p.current.cfrAgent(), p.current.cfrAgent(), p.current.cfrAgent()}
 	seats := make([]int, 0, poker.Seats-1)
@@ -184,29 +211,49 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 		p.fixedDraws.Add(1)
 		return t
 	}
-	opponent := seats[rng.IntN(len(seats))]
-	switch draw := rng.Float64(); {
-	case draw < 0.25:
-		if p.br != nil {
-			t[opponent] = p.br.cfrAgent()
-		} else if p.a2 != nil {
-			t[opponent] = p.a2.cfrAgent()
+	brCount := 0
+	for _, seat := range seats {
+		switch draw := rng.Float64(); {
+		case draw < 0.60:
+			// current
+		case draw < 0.85:
+			if len(p.br) > 0 {
+				idx := p.sampleBR(rng)
+				t[seat] = p.br[idx].cfrAgent()
+				brCount++
+				p.brDraws.Add(1)
+				switch idx {
+				case 0:
+					p.brNewest.Add(1)
+				case 1:
+					p.brPrevious.Add(1)
+				default:
+					p.brOlder.Add(1)
+				}
+			} else if p.a2 != nil {
+				t[seat] = p.a2.cfrAgent()
+			}
+		case draw < 0.95:
+			if len(p.hof) != 0 {
+				t[seat] = p.hof[rng.IntN(len(p.hof))].cfrAgent()
+				p.hofDraws.Add(1)
+			} else if p.a2 != nil {
+				t[seat] = p.a2.cfrAgent()
+			}
+		default:
+			if len(p.bots) != 0 {
+				t[seat] = p.bots[rng.IntN(len(p.bots))].cfrAgent()
+				p.botDraws.Add(1)
+			} else if p.a2 != nil {
+				t[seat] = p.a2.cfrAgent()
+			}
 		}
-		p.brDraws.Add(1)
-	case draw < 0.35:
-		if len(p.hof) != 0 {
-			t[opponent] = p.hof[rng.IntN(len(p.hof))].cfrAgent()
-		} else if p.a2 != nil {
-			t[opponent] = p.a2.cfrAgent()
-		}
-		p.hofDraws.Add(1)
-	case draw < 0.40:
-		if len(p.bots) != 0 {
-			t[opponent] = p.bots[rng.IntN(len(p.bots))].cfrAgent()
-		} else if p.a2 != nil {
-			t[opponent] = p.a2.cfrAgent()
-		}
-		p.botDraws.Add(1)
+	}
+	if brCount > 0 {
+		p.brTables.Add(1)
+	}
+	if brCount == 2 {
+		p.brPairs.Add(1)
 	}
 	return t
 }
@@ -388,14 +435,18 @@ func collect(ctx context.Context, cfg collectConfig) error {
 				if !cfg.successfulRoots {
 					doneCount = st.attempts.Load()
 				}
-				fmt.Printf("progress attempts=%d success=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
+				fmt.Printf("progress attempts=%d success=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br_seats=%d br_tables=%d br_pairs=%d br_newest=%d br_prev=%d br_older=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
 					st.attempts.Load(), st.success.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
-					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), elapsed, m.HeapAlloc>>20)
+					cfg.pool.brDraws.Load(), cfg.pool.brTables.Load(), cfg.pool.brPairs.Load(),
+					cfg.pool.brNewest.Load(), cfg.pool.brPrevious.Load(), cfg.pool.brOlder.Load(),
+					cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), elapsed, m.HeapAlloc>>20)
 				if cfg.api != nil {
 					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
 						Detail: "Hawk tournament roots", Done: int(doneCount), Total: cfg.hands,
 						Hands: st.attempts.Load(), Roots: st.success.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
-						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brDraws.Load(),
+						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brTables.Load(),
+						BRSeats: cfg.pool.brDraws.Load(), BRPairs: cfg.pool.brPairs.Load(),
+						BRNewest: cfg.pool.brNewest.Load(), BRPrevious: cfg.pool.brPrevious.Load(), BROlder: cfg.pool.brOlder.Load(),
 						Hof: cfg.pool.hofDraws.Load(), Fixed: cfg.pool.fixedDraws.Load(), Elapsed: elapsed.Seconds()})
 					if cfg.telemetry != nil {
 						targets, actions := cfg.telemetry.snapshot(cfg.run, cfg.iteration)
@@ -559,10 +610,12 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	if firstErr != nil {
 		return firstErr
 	}
-	fmt.Printf("hands=%d workers=%d attempts=%d roots=%d unreached=%d depth=%d partial=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d merged_adds=%d merged_unique=%d merged_multi=%d elapsed=%s\n",
+	fmt.Printf("hands=%d workers=%d attempts=%d roots=%d unreached=%d depth=%d partial=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br_seats=%d br_tables=%d br_pairs=%d br_newest=%d br_prev=%d br_older=%d hof=%d bots=%d merged_adds=%d merged_unique=%d merged_multi=%d elapsed=%s\n",
 		cfg.hands, cfg.workers, st.attempts.Load(), st.success.Load(), st.unreached.Load(), st.depth.Load(), st.partial.Load(),
 		st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(),
-		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(),
+		cfg.pool.fixedDraws.Load(), cfg.pool.brDraws.Load(), cfg.pool.brTables.Load(), cfg.pool.brPairs.Load(),
+		cfg.pool.brNewest.Load(), cfg.pool.brPrevious.Load(), cfg.pool.brOlder.Load(),
+		cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(),
 		st.mergeAdds.Load(), st.mergeUnique.Load(), st.mergeMulti.Load(), time.Since(start))
 
 	return nil
@@ -654,6 +707,57 @@ func collectSelfPlay(ctx context.Context, cfg collectConfig) error {
 	return nil
 }
 
+func findBRs(dir string, limit int, exclude string) []string {
+	if dir == "" || limit < 1 {
+		return nil
+	}
+	if limit > 3 {
+		limit = 3
+	}
+	var excludeSum [32]byte
+	if exclude != "" {
+		if data, err := os.ReadFile(exclude); err == nil {
+			excludeSum = sha256.Sum256(data)
+		}
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.pt"))
+	type entry struct {
+		path string
+		mod  time.Time
+		sum  [32]byte
+	}
+	entries := make([]entry, 0, len(matches))
+	for _, path := range matches {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		if exclude != "" && sum == excludeSum {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, entry{path: path, mod: info.ModTime(), sum: sum})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].mod.After(entries[j].mod) })
+	out := make([]string, 0, limit)
+	seen := make(map[[32]byte]bool)
+	for _, item := range entries {
+		if seen[item.sum] {
+			continue
+		}
+		seen[item.sum] = true
+		out = append(out, item.path)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func findHof(dirs string, limit int) []string {
 	var matches []string
 	for _, dir := range strings.Split(dirs, ",") {
@@ -695,6 +799,8 @@ func main() {
 		huMix      = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
 		successful = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 		selfPlay   = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
+		brDir      = flag.String("br-dir", "", "directory with ready BR checkpoints")
+		brLimit    = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -731,12 +837,26 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	var brAgent *agent
+	var brAgents []*agent
+	var brPaths []string
 	if *br != "" {
-		brAgent, err = makeAgent(*br, "br")
+		a, err := makeAgent(*br, "br-current")
 		if err != nil {
 			panic(err)
 		}
+		brAgents = append(brAgents, a)
+		brPaths = append(brPaths, *br)
+	}
+	for i, path := range findBRs(*brDir, *brLimit, *br) {
+		a, err := makeAgent(path, fmt.Sprintf("br-%d", i))
+		if err != nil {
+			panic(err)
+		}
+		brAgents = append(brAgents, a)
+		brPaths = append(brPaths, path)
+	}
+	if len(brAgents) > 0 {
+		fmt.Fprintf(os.Stderr, "br-pool models=%d paths=%v\n", len(brAgents), brPaths)
 	}
 	var hof []*agent
 	for i, path := range findHof(*hofDir, *hofLimit) {
@@ -747,7 +867,7 @@ func main() {
 		hof = append(hof, a)
 	}
 	bots := []*agent{{name: "nit-strict", bot: 1}, {name: "station-anypair", bot: 2}, {name: "maniac-push", bot: 3}, {name: "tag-20", bot: 6}}
-	p := &pool{current: current, a2: baseline, br: brAgent, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
+	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
 	if err := collect(context.Background(), collectConfig{

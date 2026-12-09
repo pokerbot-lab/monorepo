@@ -16,7 +16,7 @@ py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-5000}"
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
 }
-mkdir -p "$work/bin" "$work/br-rows" "$work/br-archive"
+mkdir -p "$work/bin" "$work/br-rows" "$work/br-archive" "$work/br-pool"
 go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
 go build -o "$work/bin/hawk-arena" ./cmd/hawk-arena
 br="$work/br.pt"
@@ -88,6 +88,7 @@ if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b 
     "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
     curl -fsS -X POST "http://127.0.0.1:8788/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$arena_json" >/dev/null || true
   fi
+  cp -f "$br" "$work/br-pool/br-ready-$iteration.pt"
   touch "$work/br-ready"
   echo "BR ready: $br (win_rate=$win >= $min_rate)" >&2
 else

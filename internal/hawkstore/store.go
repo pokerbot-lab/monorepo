@@ -185,22 +185,27 @@ func (s *Store) EnsureRun(ctx context.Context, run string, iterations int, seed 
 }
 
 type Collect struct {
-	Run       string  `json:"run"`
-	Iteration int     `json:"iteration"`
-	Stage     string  `json:"stage"`
-	Detail    string  `json:"detail"`
-	Done      int     `json:"done"`
-	Total     int     `json:"total"`
-	Hands     int64   `json:"hands"`
-	Roots     int64   `json:"roots"`
-	Nodes     int64   `json:"nodes"`
-	Rows      int64   `json:"rows"`
-	Capped    int64   `json:"capped"`
-	Aborted   int64   `json:"aborted"`
-	BR        int64   `json:"br"`
-	Hof       int64   `json:"hof"`
-	Fixed     int64   `json:"fixed"`
-	Elapsed   float64 `json:"elapsed_seconds"`
+	Run        string  `json:"run"`
+	Iteration  int     `json:"iteration"`
+	Stage      string  `json:"stage"`
+	Detail     string  `json:"detail"`
+	Done       int     `json:"done"`
+	Total      int     `json:"total"`
+	Hands      int64   `json:"hands"`
+	Roots      int64   `json:"roots"`
+	Nodes      int64   `json:"nodes"`
+	Rows       int64   `json:"rows"`
+	Capped     int64   `json:"capped"`
+	Aborted    int64   `json:"aborted"`
+	BR         int64   `json:"br"`
+	BRSeats    int64   `json:"br_seats"`
+	BRPairs    int64   `json:"br_pairs"`
+	BRNewest   int64   `json:"br_newest"`
+	BRPrevious int64   `json:"br_previous"`
+	BROlder    int64   `json:"br_older"`
+	Hof        int64   `json:"hof"`
+	Fixed      int64   `json:"fixed"`
+	Elapsed    float64 `json:"elapsed_seconds"`
 }
 
 func (s *Store) StartIteration(ctx context.Context, run string, iteration int) error {

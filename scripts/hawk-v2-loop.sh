@@ -7,7 +7,7 @@ umask 077
 cd "$(dirname "$0")/.."
 py="$1"; work="$2"; cycles="${3:-10}"
 [[ $py = /* && -x $py && $work = /* ]] || { echo "usage: $0 /abs/python /abs/workdir [cycles]" >&2; exit 2; }
-mkdir -p "$work/bin" "$work/rows" "$work/holdout"
+mkdir -p "$work/bin" "$work/rows" "$work/holdout" "$work/br-pool"
 if [[ -n ${HAWK_COLLECTOR_BIN:-} && -x ${HAWK_COLLECTOR_BIN:-} ]]; then
   cp "$HAWK_COLLECTOR_BIN" "$work/bin/hawk-collect"
 else
@@ -42,7 +42,7 @@ a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.
 [[ -f $a2 ]] || { echo "missing A2 I236 bundle: $a2" >&2; exit 2; }
 hof="${POKERLAB_HAWK_HOF:-$archive/vr-hawk-v2,$work/br-archive}"
 bundle_dir="${POKERLAB_HAWK_BUNDLE_DIR:-$archive/$run_name}"
-hands="${HAWK_HANDS:-5000}"
+hands="${HAWK_HANDS:-12000}"
 workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
 hold_workers="${HAWK_HOLDOUT_WORKERS:-128}"
@@ -68,6 +68,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
     --api "$api" --run "$run_name")
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
+  args+=(--br-dir "$work/br-pool" --br-limit 3)
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2
