@@ -888,6 +888,9 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 	var done atomic.Int64
 	var selectedN, worldsN, worldErrN, treeErrN atomic.Int64
 	start := time.Now()
+	if cfg.api != nil {
+		cfg.api.stage(cfg.run, cfg.iteration, "collect", "Hawk range roots", 0, cfg.hands)
+	}
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(5 * time.Second)
@@ -897,8 +900,23 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 			case <-stop:
 				return
 			case <-t.C:
+				elapsed := time.Since(start)
 				fmt.Printf("progress attempts=%d roots=%d rows=%d aborted=%d elapsed=%s\n",
-					done.Load(), st.success.Load(), st.rows.Load(), st.aborted.Load(), time.Since(start))
+					done.Load(), st.success.Load(), st.rows.Load(), st.aborted.Load(), elapsed)
+				if cfg.api != nil {
+					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
+						Detail: "Hawk range roots", Done: int(done.Load()), Total: cfg.hands,
+						Hands: done.Load(), Roots: st.success.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
+						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brTables.Load(),
+						BRSeats: cfg.pool.brDraws.Load(), BRPairs: cfg.pool.brPairs.Load(),
+						BRNewest: cfg.pool.brNewest.Load(), BRPrevious: cfg.pool.brPrevious.Load(), BROlder: cfg.pool.brOlder.Load(),
+						Hof: cfg.pool.hofDraws.Load(), Fixed: cfg.pool.fixedDraws.Load(), Elapsed: elapsed.Seconds()})
+					if cfg.telemetry != nil {
+						targets, actions := cfg.telemetry.snapshot(cfg.run, cfg.iteration)
+						cfg.api.targets(cfg.run, cfg.iteration, targets)
+						cfg.api.actions(cfg.run, cfg.iteration, actions)
+					}
+				}
 			}
 		}
 	}()
