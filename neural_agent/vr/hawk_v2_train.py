@@ -18,6 +18,19 @@ from .hawk_replay import load_all, load_reservoir
 from .observations import collate
 
 
+def mix_advantage(advantages, inputs, critic, blend):
+    """Blend the critic into the rollout advantage without touching the corpus.
+
+    Rows keep the raw empirical estimate so a refit never trains on its own
+    previous prediction; the critic only shapes the R-NaD target in memory.
+    """
+    if critic is None or blend <= 0:
+        return advantages
+    with torch.no_grad():
+        predicted = critic(*inputs).float()
+    return (1.0 - blend) * advantages + blend * predicted
+
+
 def build_dataset(rows, aggregate=False):
     if aggregate:
         merged = {}
@@ -72,7 +85,7 @@ class RegretBook:
                             regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0, critic=None, critic_blend=0.0):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -80,6 +93,7 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             x = collate(obs[k:k + batch], dev)
             a = adv[k:k + batch].to(dev)
             legal = x[-1]
+            a = mix_advantage(a, x, critic, critic_blend)
             p = model(*x).float()
             target_policy = target_model(*x).float()
             if mode == "mirror":
@@ -109,7 +123,7 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
 
 
 def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model, eta_reg,
-                 adv_scale=0.0, batch=512, prev_model=None):
+                 adv_scale=0.0, batch=512, prev_model=None, critic=None, critic_blend=0.0):
     """Measure how far one cycle actually moves the policy.
 
     `target_shift` is the logit distance the R-NaD target asks for; `drift_reg`
@@ -125,6 +139,7 @@ def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model
             x = collate(obs[k:k + batch], dev)
             a = adv[k:k + batch].to(dev)
             legal = x[-1]
+            a = mix_advantage(a, x, critic, critic_blend)
             w = legal_weights[k:k + batch].to(dev)
             p = model(*x).float()
             base = base_model(*x).float()
@@ -185,6 +200,8 @@ def main(argv=None):
     p.add_argument("--eta-reg", type=float, default=0.0, help="R-NaD anchor strength")
     p.add_argument("--reg-reference", type=Path, default=None, help="frozen R-NaD anchor policy")
     p.add_argument("--previous", type=Path, default=None, help="previous checkpoint for drift diagnostics")
+    p.add_argument("--critic", type=Path, default=None, help="TorchScript advantage critic mixed into the in-memory target")
+    p.add_argument("--critic-blend", type=float, default=0.0, help="critic weight in the in-memory advantage blend")
     p.add_argument("--adv-scale", type=float, default=0.0,
                    help="fixed advantage scale; 0 standardizes by the per-batch std")
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
@@ -275,6 +292,16 @@ def main(argv=None):
         prev_model = torch.jit.load(str(a.previous), map_location=dev).eval()
         for q in prev_model.parameters():
             q.requires_grad_(False)
+    critic_model = None
+    critic_blend = 0.0
+    if os.environ.get("HAWK_TRAIN_CRITIC") == "1":
+        critic_path = a.critic or os.environ.get("HAWK_CRITIC") or None
+        if critic_path:
+            critic_model = torch.jit.load(str(critic_path), map_location=dev).eval()
+            for q in critic_model.parameters():
+                q.requires_grad_(False)
+            critic_blend = a.critic_blend if a.critic_blend > 0 else float(os.environ.get("HAWK_CRITIC_BLEND", "0.35"))
+            print(json.dumps({"critic": str(critic_path), "blend": critic_blend}), file=sys.stderr, flush=True)
     reference_model = None
     if a.reference is not None:
         reference_model = torch.jit.load(str(a.reference), map_location=dev).eval()
@@ -315,6 +342,9 @@ def main(argv=None):
                 x = collate([obs[i] for i in sub], dev)
                 legal = x[-1]
                 target_adv_mb = adv[sub].to(dev)
+                if critic_model is not None:
+                    target_adv_mb = mix_advantage(target_adv_mb, x, critic_model, critic_blend)
+                    scale = target_adv_mb.std().clamp_min(1e-6)
                 legal_weight_mb = weights[sub].to(dev)
                 p = model(*x).float()
                 logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
@@ -370,11 +400,11 @@ def main(argv=None):
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
                            mode=a.mode, temperature=a.br_temperature, reference_model=reference_model,
                            awr_tau=a.awr_tau, awr_clip=a.awr_clip, reg_model=reg_model, eta_reg=a.eta_reg,
-                           adv_scale=a.adv_scale)
+                           adv_scale=a.adv_scale, critic=critic_model, critic_blend=critic_blend)
         if reg_model is not None and a.eta_reg > 0 and a.mode == "mirror":
             metrics["drift"] = drift_report(model, target_model, hold_obs, hold_adv, hold_weights, dev,
                                             a.eta, reg_model, a.eta_reg, adv_scale=a.adv_scale,
-                                            prev_model=prev_model)
+                                            prev_model=prev_model, critic=critic_model, critic_blend=critic_blend)
             print(json.dumps({"drift": metrics["drift"]}), file=sys.stderr, flush=True)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),

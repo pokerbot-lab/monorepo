@@ -41,11 +41,18 @@ class Pool:
     def get(self, path):
         with self.lock:
             item = self.models.get(path)
-            if item is not None:
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                stamp = 0.0
+            if item is not None and item[1] >= stamp:
                 self.models.move_to_end(path)
-                return item
+                return item[0]
+            if item is not None:
+                print(f"pool: reload {path}", file=sys.stderr, flush=True)
+                self.models.pop(path, None)
             model = torch.jit.load(path, map_location=self.device).eval()
-            self.models[path] = model
+            self.models[path] = (model, stamp)
             while len(self.models) > self.limit:
                 old, _ = self.models.popitem(last=False)
                 print(f"pool: evict {old}", file=sys.stderr, flush=True)

@@ -418,8 +418,6 @@ type collectConfig struct {
 	successfulRoots bool
 	selfPlay        bool
 	rangeParticles  int
-	critic          inferenceServer
-	criticBlend     float64
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -871,35 +869,6 @@ func selectParticles(logw []float64, n int, rng *rand.Rand) []int {
 	return out
 }
 
-// blendCritic mixes the trained advantage critic into the rollout estimate.
-// The critic regresses the same centered advantage target, so a convex blend
-// cuts Monte Carlo variance without shifting the expected target. One batched
-// request per root keeps the extra cost off the per-row path: a request per row
-// doubles collection time because roots rarely emit many rows concurrently.
-func blendCritic(ctx context.Context, cfg collectConfig, rows []cfr.Example) error {
-	if cfg.critic == nil || cfg.criticBlend <= 0 || len(rows) == 0 {
-		return nil
-	}
-	reqs := make([]batchbroker.Request, len(rows))
-	for i := range rows {
-		reqs[i] = batchbroker.Request{Observation: rows[i].Observation}
-	}
-	res, err := cfg.critic.InferBatch(ctx, reqs)
-	if err != nil {
-		return err
-	}
-	if len(res) != len(rows) {
-		return fmt.Errorf("critic returned %d rows for %d examples", len(res), len(rows))
-	}
-	w := cfg.criticBlend
-	for i := range rows {
-		for a := range rows[i].Target {
-			rows[i].Target[a] = float32((1-w)*float64(rows[i].Target[a]) + w*float64(res[i].Values[a]))
-		}
-	}
-	return nil
-}
-
 func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, merged *rolloutRows, target int, actions *cfr.TraversalActions, emit func(cfr.Example) error) error {
 	st.success.Add(1)
 	if cfg.telemetry != nil {
@@ -915,9 +884,6 @@ func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, 
 		if c.allow(e) {
 			keep = append(keep, e)
 		}
-	}
-	if err := blendCritic(ctx, cfg, keep); err != nil {
-		return err
 	}
 	for _, e := range keep {
 		if err := emit(e); err != nil {
@@ -1344,20 +1310,14 @@ func main() {
 	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
-	var criticServer inferenceServer
 	if *criticPath != "" {
-		o, err := newOracle(*python, *criticPath, *device)
-		if err != nil {
-			panic(err)
-		}
-		criticServer = o
-		defer criticServer.Close()
+		fmt.Fprintln(os.Stderr, "hawk-collect: --critic is ignored; set HAWK_TRAIN_CRITIC=1 so the trainer mixes it in memory")
 	}
+	_ = criticW
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
-		critic: criticServer, criticBlend: *criticW,
 	}); err != nil {
 		panic(err)
 	}
