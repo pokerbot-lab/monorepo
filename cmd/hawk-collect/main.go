@@ -418,7 +418,7 @@ type collectConfig struct {
 	successfulRoots bool
 	selfPlay        bool
 	rangeParticles  int
-	critic          *batchbroker.Broker
+	critic          inferenceServer
 	criticBlend     float64
 }
 
@@ -873,18 +873,29 @@ func selectParticles(logw []float64, n int, rng *rand.Rand) []int {
 
 // blendCritic mixes the trained advantage critic into the rollout estimate.
 // The critic regresses the same centered advantage target, so a convex blend
-// cuts Monte Carlo variance without shifting the expected target.
-func blendCritic(ctx context.Context, cfg collectConfig, e *cfr.Example) error {
-	if cfg.critic == nil || cfg.criticBlend <= 0 {
+// cuts Monte Carlo variance without shifting the expected target. One batched
+// request per root keeps the extra cost off the per-row path: a request per row
+// doubles collection time because roots rarely emit many rows concurrently.
+func blendCritic(ctx context.Context, cfg collectConfig, rows []cfr.Example) error {
+	if cfg.critic == nil || cfg.criticBlend <= 0 || len(rows) == 0 {
 		return nil
 	}
-	res, err := cfg.critic.Infer(ctx, batchbroker.Request{Observation: e.Observation})
+	reqs := make([]batchbroker.Request, len(rows))
+	for i := range rows {
+		reqs[i] = batchbroker.Request{Observation: rows[i].Observation}
+	}
+	res, err := cfg.critic.InferBatch(ctx, reqs)
 	if err != nil {
 		return err
 	}
+	if len(res) != len(rows) {
+		return fmt.Errorf("critic returned %d rows for %d examples", len(res), len(rows))
+	}
 	w := cfg.criticBlend
-	for i := range e.Target {
-		e.Target[i] = float32((1-w)*float64(e.Target[i]) + w*float64(res.Values[i]))
+	for i := range rows {
+		for a := range rows[i].Target {
+			rows[i].Target[a] = float32((1-w)*float64(rows[i].Target[a]) + w*float64(res[i].Values[a]))
+		}
 	}
 	return nil
 }
@@ -898,13 +909,17 @@ func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, 
 	st.mergeAdds.Add(int64(merged.adds))
 	st.mergeUnique.Add(int64(merged.unique()))
 	st.mergeMulti.Add(int64(merged.multi()))
-	for _, e := range merged.examples(cfg.iteration) {
-		if !c.allow(e) {
-			continue
+	examples := merged.examples(cfg.iteration)
+	keep := examples[:0]
+	for _, e := range examples {
+		if c.allow(e) {
+			keep = append(keep, e)
 		}
-		if err := blendCritic(ctx, cfg, &e); err != nil {
-			return err
-		}
+	}
+	if err := blendCritic(ctx, cfg, keep); err != nil {
+		return err
+	}
+	for _, e := range keep {
 		if err := emit(e); err != nil {
 			return err
 		}
@@ -1329,20 +1344,20 @@ func main() {
 	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
-	var criticBroker *batchbroker.Broker
+	var criticServer inferenceServer
 	if *criticPath != "" {
 		o, err := newOracle(*python, *criticPath, *device)
 		if err != nil {
 			panic(err)
 		}
-		criticBroker = batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-		defer criticBroker.Close()
+		criticServer = o
+		defer criticServer.Close()
 	}
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
-		critic: criticBroker, criticBlend: *criticW,
+		critic: criticServer, criticBlend: *criticW,
 	}); err != nil {
 		panic(err)
 	}
