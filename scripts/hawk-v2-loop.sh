@@ -65,8 +65,9 @@ reg="$work/reg.pt"
 leader="${HAWK_LEADER:-$work/leader.pt}"
 [[ -f $leader ]] || cp "$model" "$leader"
 for i in $(seq "$start_cycle" "$cycles"); do
-  rows="$work/rows/$i"; hold="$work/holdout/$i"
+  rows="$work/rows/$i"; hold="$work/holdout/$i"; train="$work/train-$i"
   previous="$model"
+  rm -rf "$rows" "$hold" "$train"
   echo "=== cycle $i collect $hands tournament roots; replay window $keep_iterations; epochs 1" >&2
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
@@ -90,12 +91,12 @@ for i in $(seq "$start_cycle" "$cycles"); do
   if (( (i - start_cycle) % reg_every == 0 )); then cp -f "$model" "$reg"; fi
   echo "=== cycle $i mirror ascent (eta_reg=$eta_reg)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-    "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$work/train-$i" \
+    "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
       --batch 2048 --microbatch 1024 --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name"
   model="$work/train-$i/model-1.pt"
-  entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$work/train-$i/history.json" 2>/dev/null || true)
+  entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)
   if [[ -n $entropy ]]; then
     if awk -v h="$entropy" -v f="$entropy_floor" 'BEGIN { exit !(h < f) }'; then
       eta=$(awk -v e="$eta" -v m="$eta_min" 'BEGIN { x=e*0.5; if (x < m) x=m; printf "%.6f", x }')
