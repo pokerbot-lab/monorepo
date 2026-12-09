@@ -17,7 +17,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"pokerlab/internal/batchbroker"
+	"pokerlab/internal/cfr"
 	"pokerlab/internal/poker"
+	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 )
 
@@ -134,6 +136,13 @@ func main() {
 		label       = flag.String("label", "set", "set label")
 		lineup      = flag.String("lineup", "", "human-readable player composition")
 		namesFlag   = flag.String("names", "", "comma-separated player names")
+		huIter      = flag.Int("hu-search-iterations", 0, "CFR+ passes per HU river resolve; 0 disables river search")
+		huNodes     = flag.Int("hu-search-nodes", 256, "river tree node cap")
+		huLikely    = flag.Int("hu-search-likelihood-rows", 16000, "max blueprint likelihood rows per river resolve")
+		huBlend     = flag.Float64("hu-search-blend", 0.5, "solver weight against the blueprint river strategy")
+		huWorkers   = flag.Int("hu-search-workers", 8, "likelihood workers inside one river resolve")
+		huParallel  = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
+		huSeat      = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
 	)
 	flag.Parse()
 	var paths []string
@@ -182,6 +191,24 @@ func main() {
 		brokers = append(brokers, b)
 		defer b.Close()
 	}
+	resolve := make([]cfr.Agent, len(brokers))
+	for i, b := range brokers {
+		resolve[i] = brokerAgent(b)
+	}
+	var resolver *river.Resolver
+	if *huIter > 0 {
+		resolver, e = river.New(river.Config{Iterations: *huIter, MaxNodes: *huNodes,
+			MaxLikelihood: *huLikely, Workers: *huWorkers, Blend: *huBlend})
+		if e != nil {
+			panic(e)
+		}
+		tokens := make(chan struct{}, max(1, *huParallel))
+		for i := range resolve {
+			if *huSeat < 0 || i == *huSeat {
+				resolve[i] = riverAgent(resolver, resolve[i], tokens)
+			}
+		}
+	}
 	var wins, profit, hands [3]int64
 	var huTournaments, huWins, threeMaxWins int64
 	var mu sync.Mutex
@@ -207,7 +234,7 @@ func main() {
 					}
 					for !state.Terminal() {
 						p := seatPlayer[state.Actor]
-						slot, er := choose(context.Background(), state, brokers[p], rng)
+						slot, er := chooseAgent(context.Background(), state, resolve[p], rng)
 						if er != nil {
 							panic(er)
 						}
@@ -276,6 +303,9 @@ func main() {
 			"profit_chips": profit[i], "hands": hands[i], "bb_per_hand": bb(i),
 		})
 	}
+	if resolver != nil {
+		fmt.Fprintf(os.Stderr, "hu-search %+v\n", resolver.Stats())
+	}
 	result := map[string]any{
 		"label": *label, "lineup": *lineup, "players": players,
 		"tournaments": *tournaments, "hands": hands[0],
@@ -289,6 +319,9 @@ func main() {
 		}(),
 		"profit_chips": profit[0], "roi": float64(profit[0]) / float64(*tournaments*500),
 		"bb_per_hand": bb(0),
+	}
+	if resolver != nil {
+		result["hu_search"] = resolver.Stats()
 	}
 	if *jsonOut != "" {
 		data, _ := json.Marshal(result)
