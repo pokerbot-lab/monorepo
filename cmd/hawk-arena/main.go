@@ -129,6 +129,7 @@ func main() {
 		opponent    = flag.String("opponent", "", "opponent policy (when --players is absent)")
 		tournaments = flag.Int("tournaments", 1000, "number of tournaments")
 		workers     = flag.Int("workers", 128, "concurrent tournaments")
+		seed        = flag.Uint64("seed", 9100, "master arena seed")
 		jsonOut     = flag.String("json", "", "optional JSON result path")
 		label       = flag.String("label", "set", "set label")
 		lineup      = flag.String("lineup", "", "human-readable player composition")
@@ -190,9 +191,9 @@ func main() {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			rng := poker.RNG(poker.Seed(9100, uint64(w)))
+			rng := poker.RNG(poker.Seed(*seed, uint64(w)))
 			for id := range jobs {
-				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(9100, uint64(w), uint64(id), 1))
+				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(*seed, uint64(w), uint64(id), 1))
 				rot := id % 3
 				var seatPlayer [poker.Seats]int
 				for i := range paths {

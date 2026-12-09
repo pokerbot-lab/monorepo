@@ -35,7 +35,7 @@ if ! curl -fsS "$api/api/v1/live" >/dev/null 2>&1; then
   nohup "$work/bin/hawk-api" --run "$run_name" --iterations "$cycles" --http "${api#http://}" > "$work/api.log" 2>&1 &
   echo $! > "$work/api.pid"
 fi
-model="$work/initial.pt"
+model="${HAWK_MODEL:-$work/initial.pt}"
 if [[ ! -f $model ]]; then echo "put the initial V2 policy at $model" >&2; exit 2; fi
 archive="${POKERLAB_PLAYGROUND_VR_ARCHIVE:-$HOME/.local/share/pokerlab/playground-vr}"
 a2="${POKERLAB_HAWK_A2:-$archive/vr-spin3x4-league-v17-20261204/i00236-a2/model.pt}"

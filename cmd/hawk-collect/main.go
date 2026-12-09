@@ -337,21 +337,22 @@ func targetHand(rng *rand.Rand) int {
 var huStacks = [][2]int{{900, 600}, {1100, 400}, {800, 700}, {1000, 500}}
 
 type collectConfig struct {
-	rules        poker.Rules
-	pool         *pool
-	hands        int
-	workers      int
-	iteration    int
-	seed         uint64
-	out          string
-	cap          int
-	telemetry    *telemetry
-	api          *apiClient
-	run          string
-	brTournament bool
-	rollouts     int
-	runouts      int
-	huMix        float64
+	rules           poker.Rules
+	pool            *pool
+	hands           int
+	workers         int
+	iteration       int
+	seed            uint64
+	out             string
+	cap             int
+	telemetry       *telemetry
+	api             *apiClient
+	run             string
+	brTournament    bool
+	rollouts        int
+	runouts         int
+	huMix           float64
+	successfulRoots bool
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -379,12 +380,16 @@ func collect(ctx context.Context, cfg collectConfig) error {
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
 				elapsed := time.Since(start)
+				doneCount := st.success.Load()
+				if !cfg.successfulRoots {
+					doneCount = st.attempts.Load()
+				}
 				fmt.Printf("progress attempts=%d success=%d nodes=%d rows=%d capped=%d aborted=%d fixed=%d br=%d hof=%d bots=%d elapsed=%s heap=%dMB\n",
 					st.attempts.Load(), st.success.Load(), st.nodes.Load(), st.rows.Load(), st.capped.Load(), st.aborted.Load(), cfg.pool.fixedDraws.Load(),
 					cfg.pool.brDraws.Load(), cfg.pool.hofDraws.Load(), cfg.pool.botDraws.Load(), elapsed, m.HeapAlloc>>20)
 				if cfg.api != nil {
 					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
-						Detail: "Hawk tournament roots", Done: int(st.success.Load()), Total: cfg.hands,
+						Detail: "Hawk tournament roots", Done: int(doneCount), Total: cfg.hands,
 						Hands: st.attempts.Load(), Roots: st.success.Load(), Nodes: st.nodes.Load(), Rows: st.rows.Load(),
 						Capped: st.capped.Load(), Aborted: st.aborted.Load(), BR: cfg.pool.brDraws.Load(),
 						Hof: cfg.pool.hofDraws.Load(), Fixed: cfg.pool.fixedDraws.Load(), Elapsed: elapsed.Seconds()})
@@ -410,9 +415,19 @@ func collect(ctx context.Context, cfg collectConfig) error {
 			budget := &cfr.DatasetBudget{Limit: 0}
 			err := cfr.WriteShard(ctx, path, budget, func(emit func(cfr.Example) error) error {
 				rng := poker.RNG(poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), 17))
-				for st.success.Load() < int64(cfg.hands) {
+				for {
+					if cfg.successfulRoots {
+						if st.success.Load() >= int64(cfg.hands) {
+							return nil
+						}
+					} else if st.attempts.Load() >= int64(cfg.hands) {
+						return nil
+					}
 					attempt := st.attempts.Add(1)
-					if attempt > maxAttempts {
+					if cfg.successfulRoots && attempt > maxAttempts {
+						return nil
+					}
+					if !cfg.successfulRoots && attempt > int64(cfg.hands) {
 						return nil
 					}
 					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(attempt), 1)
@@ -495,19 +510,23 @@ func collect(ctx context.Context, cfg collectConfig) error {
 						st.aborted.Add(1)
 						continue
 					}
-					reserved := false
-					for {
-						n := st.success.Load()
-						if n >= int64(cfg.hands) {
-							break
+					if cfg.successfulRoots {
+						reserved := false
+						for {
+							n := st.success.Load()
+							if n >= int64(cfg.hands) {
+								break
+							}
+							if st.success.CompareAndSwap(n, n+1) {
+								reserved = true
+								break
+							}
 						}
-						if st.success.CompareAndSwap(n, n+1) {
-							reserved = true
-							break
+						if !reserved {
+							continue
 						}
-					}
-					if !reserved {
-						continue
+					} else {
+						st.success.Add(1)
 					}
 					st.mergeAdds.Add(int64(merged.adds))
 					st.mergeUnique.Add(int64(merged.unique()))
@@ -564,26 +583,27 @@ func findHof(dirs string, limit int) []string {
 
 func main() {
 	var (
-		python    = flag.String("python", "", "Python executable")
-		model     = flag.String("model", "", "current V2 TorchScript policy")
-		a2        = flag.String("a2", "", "A2-I236 baseline TorchScript policy")
-		br        = flag.String("br", "", "optional BR TorchScript policy")
-		hofDir    = flag.String("hof-dir", "", "directory with archived V2 bundles")
-		hofLimit  = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
-		out       = flag.String("out", "", "output directory for Parquet shards")
-		opponents = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
-		hands     = flag.Int("hands", 50000, "number of tournament roots")
-		workers   = flag.Int("workers", 512, "concurrent roots")
-		iteration = flag.Int("iteration", 1, "iteration number written into every row")
-		seed      = flag.Uint64("seed", 424242, "master seed")
-		capRows   = flag.Int("cap", 10, "maximum rows per info-state")
-		device    = flag.String("device", "cuda", "policy server device")
-		apiURL    = flag.String("api", "", "optional Hawk dashboard API")
-		runID     = flag.String("run", "vr-hawk-v24", "Hawk run id")
-		brTourn   = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
-		rollouts  = flag.Int("rollouts", 1, "paired opponent samples per root")
-		runouts   = flag.Int("runouts", 1, "all-in board runouts per settlement")
-		huMix     = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
+		python     = flag.String("python", "", "Python executable")
+		model      = flag.String("model", "", "current V2 TorchScript policy")
+		a2         = flag.String("a2", "", "A2-I236 baseline TorchScript policy")
+		br         = flag.String("br", "", "optional BR TorchScript policy")
+		hofDir     = flag.String("hof-dir", "", "directory with archived V2 bundles")
+		hofLimit   = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
+		out        = flag.String("out", "", "output directory for Parquet shards")
+		opponents  = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
+		hands      = flag.Int("hands", 50000, "number of tournament roots")
+		workers    = flag.Int("workers", 512, "concurrent roots")
+		iteration  = flag.Int("iteration", 1, "iteration number written into every row")
+		seed       = flag.Uint64("seed", 424242, "master seed")
+		capRows    = flag.Int("cap", 10, "maximum rows per info-state")
+		device     = flag.String("device", "cuda", "policy server device")
+		apiURL     = flag.String("api", "", "optional Hawk dashboard API")
+		runID      = flag.String("run", "vr-hawk-v24", "Hawk run id")
+		brTourn    = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
+		rollouts   = flag.Int("rollouts", 1, "paired opponent samples per root")
+		runouts    = flag.Int("runouts", 1, "all-in board runouts per settlement")
+		huMix      = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
+		successful = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -642,7 +662,7 @@ func main() {
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
-		rollouts: *rollouts, runouts: *runouts, huMix: *huMix,
+		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful,
 	}); err != nil {
 		panic(err)
 	}

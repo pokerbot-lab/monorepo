@@ -47,7 +47,7 @@ for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
   echo "=== BR round $round / $br_rounds: collect $hands" >&2
-  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts" --hu-mix "$br_hu_mix")
+  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts" --hu-mix "$br_hu_mix" --successful-roots)
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
