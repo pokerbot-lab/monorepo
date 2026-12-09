@@ -6,12 +6,13 @@
 #   2. re-forks the current policy weights into br.pt;
 #   3. collects only BR-vs-current hands (--opponents v2);
 #   4. trains with the Advantage-Weighted Regression target;
-#   5. evaluates BR as the hero against two current copies.
+#   5. evaluates BR as the hero against two current copies and heads-up;
+#      the gate needs a 3-max edge and must not lose the heads-up matchup.
 # br-ready is written only when the measured win rate clears the threshold.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-3000}"
+py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-5000}"
 [[ $py = /* && -x $py && $work = /* && -f $current ]] || {
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
@@ -68,7 +69,7 @@ done
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
 min_rate="${HAWK_BR_MIN_WIN_RATE:-0.345}"
-hu_rate="${HAWK_BR_MIN_HU_RATE:-0.515}"
+hu_rate="${HAWK_BR_MIN_HU_RATE:-0.50}"
 echo "=== BR arena: $tournaments tournaments vs current" >&2
 arena_json="$work/br-arena-$iteration.json"
 arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
