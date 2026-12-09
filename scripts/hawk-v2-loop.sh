@@ -82,6 +82,9 @@ for i in $(seq "$start_cycle" "$cycles"); do
     args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
   fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
+  if [[ -n ${HAWK_CRITIC:-} && -f ${HAWK_CRITIC:-} ]]; then
+    args+=(--critic "$HAWK_CRITIC" --critic-blend "${HAWK_CRITIC_BLEND:-0.5}")
+  fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2
   curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
@@ -157,6 +160,11 @@ for i in $(seq "$start_cycle" "$cycles"); do
   find "$work/holdout" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
     awk -v keep="$i" -v span="$keep_iterations" '$1 ~ /^[0-9]+$/ && $1 < keep - span + 1' |
     while read -r old; do rm -rf "$work/holdout/$old"; done
+  critic_every="${HAWK_CRITIC_EVERY:-0}"
+  if (( critic_every > 0 && i % critic_every == 0 )); then
+    echo "=== cycle $i critic fit from $model" >&2
+    bash scripts/hawk-critic.sh "$py" "$work" "$model" "$i"
+  fi
   if (( i % br_every == 0 )); then
     echo "=== cycle $i best response from $model" >&2
     bash scripts/hawk-br.sh "$py" "$work" "$model" "$i" "${HAWK_BR_HANDS:-5000}"
