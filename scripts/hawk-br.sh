@@ -84,7 +84,7 @@ if [[ -z $win ]]; then
   exit 1
 fi
 se=$(awk -v w="$win" -v n="$tournaments" 'BEGIN { printf "%.6f", sqrt(w * (1 - w) / n) }')
-hu_tournaments="${HAWK_BR_HU_TOURNAMENTS:-1024}"
+hu_tournaments="${HAWK_BR_HU_MATCHES:-4096}"
 hu_json="$work/br-hu-$iteration.json"
 hu_out=$("$work/bin/hawk-arena" --python "$py" --heads-up --challenger "$br" --opponent "$current" \
   --tournaments "$hu_tournaments" --workers "$workers" --json "$hu_json" --label br-hu \
