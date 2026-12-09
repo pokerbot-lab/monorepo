@@ -11,7 +11,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-2000}"
+py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-5000}"
 [[ $py = /* && -x $py && $work = /* && -f $current ]] || {
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
@@ -31,7 +31,7 @@ rm -f "$work/br-ready" "$work/br-weak"
 temperature="${HAWK_BR_TEMPERATURE:-0.1}"
 br_lr="${HAWK_BR_LR:-3e-5}"
 br_head_lr="${HAWK_BR_HEAD_LR:-1e-4}"
-br_epochs="${HAWK_BR_EPOCHS:-2}"
+br_epochs="${HAWK_BR_EPOCHS:-1}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
 kl_beta="${HAWK_BR_KL_BETA:-0}"
 regret_state="$work/br-regret-$iteration.npz"
