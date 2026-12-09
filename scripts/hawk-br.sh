@@ -11,7 +11,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-5000}"
+py="$1"; work="$2"; current="$3"; iteration="$4"; hands="${5:-3000}"
 [[ $py = /* && -x $py && $work = /* && -f $current ]] || {
   echo "usage: $0 /abs/python /abs/workdir /abs/current.pt iteration [hands]" >&2
   exit 2
@@ -29,9 +29,9 @@ cp "$current" "$br"
 cp "$br" "$work/br-initial-$iteration.pt"
 rm -f "$work/br-ready" "$work/br-weak"
 temperature="${HAWK_BR_TEMPERATURE:-0.1}"
-br_lr="${HAWK_BR_LR:-3e-5}"
-br_head_lr="${HAWK_BR_HEAD_LR:-1e-4}"
-br_epochs="${HAWK_BR_EPOCHS:-1}"
+br_lr="${HAWK_BR_LR:-5e-5}"
+br_head_lr="${HAWK_BR_HEAD_LR:-2e-4}"
+br_epochs="${HAWK_BR_EPOCHS:-2}"
 br_rounds="${HAWK_BR_ROUNDS:-3}"
 kl_beta="${HAWK_BR_KL_BETA:-0}"
 regret_state="$work/br-regret-$iteration.npz"
@@ -41,7 +41,7 @@ br_rollouts="${HAWK_BR_ROLLOUTS:-4}"
 br_runouts="${HAWK_BR_RUNOUTS:-16}"
 br_hu_mix="${HAWK_BR_HU_MIX:-0}"
 br_spread_min="${HAWK_BR_SPREAD_MIN:-0}"
-br_tau="${HAWK_BR_TAU:-0.05}"
+br_tau="${HAWK_BR_TAU:-0.045}"
 br_freeze_feature="${HAWK_BR_FREEZE_FEATURE:-0}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
@@ -81,8 +81,9 @@ if [[ -z $win ]]; then
   touch "$work/br-weak"
   exit 1
 fi
-printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d}\n' \
-  "$iteration" "$temperature" "$win" "${roi:-0}" "${bb:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
+se=$(awk -v w="$win" -v n="$tournaments" 'BEGIN { printf "%.6f", sqrt(w * (1 - w) / n) }')
+printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"stderr":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d}\n' \
+  "$iteration" "$temperature" "$win" "$se" "${roi:-0}" "${bb:-0}" "$tournaments" > "$work/br-gate-$iteration.json"
 if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b > 0) }'; then
   if [[ -f $arena_json ]]; then
     "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
@@ -90,8 +91,8 @@ if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" 'BEGIN { exit !(w >= m && b 
   fi
   cp -f "$br" "$work/br-pool/br-ready-$iteration.pt"
   touch "$work/br-ready"
-  echo "BR ready: $br (win_rate=$win >= $min_rate)" >&2
+  echo "BR ready: $br (win_rate=$win se=$se >= $min_rate)" >&2
 else
   touch "$work/br-weak"
-  echo "BR weak: win_rate=$win < $min_rate; not adding to the opponent pool" >&2
+  echo "BR weak: win_rate=$win se=$se < $min_rate; not adding to the opponent pool" >&2
 fi
