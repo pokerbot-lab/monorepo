@@ -69,7 +69,7 @@ done
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
 workers="${HAWK_BR_ARENA_WORKERS:-128}"
 min_rate="${HAWK_BR_MIN_WIN_RATE:-0.345}"
-hu_rate="${HAWK_BR_MIN_HU_RATE:-0.50}"
+hu_rate="${HAWK_BR_HU_GATE:-0.50}"
 echo "=== BR arena: $tournaments tournaments vs current" >&2
 arena_json="$work/br-arena-$iteration.json"
 arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
