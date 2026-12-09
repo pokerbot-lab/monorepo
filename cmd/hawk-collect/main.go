@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -27,6 +28,7 @@ import (
 	"pokerlab/internal/hawkstore"
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
+	"pokerlab/internal/wire"
 )
 
 type oracle struct {
@@ -402,6 +404,7 @@ type collectConfig struct {
 	huMix           float64
 	successfulRoots bool
 	selfPlay        bool
+	rangeParticles  int
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -413,6 +416,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	}
 	if cfg.selfPlay {
 		return collectSelfPlay(ctx, cfg)
+	}
+	if cfg.rangeParticles > 0 {
+		return collectRange(ctx, cfg)
 	}
 	st := &stats{}
 	c := newCollector(cfg.cap, st)
@@ -708,6 +714,368 @@ func collectSelfPlay(ctx context.Context, cfg collectConfig) error {
 	return nil
 }
 
+func observationStreet(obs []byte) int {
+	var o wire.Observation
+	if err := proto.Unmarshal(obs, &o); err != nil || len(o.Globals) == 0 {
+		return -1
+	}
+	return int(o.Globals[0])
+}
+
+func reachPostflop(ctx context.Context, s poker.State, seat int, table cfr.Table, rng *rand.Rand, c *cfr.Counters) (poker.State, bool, error) {
+	for !s.Terminal() {
+		if s.Actor == seat && s.Street >= 1 {
+			return s, true, nil
+		}
+		p, err := table[s.Actor](ctx, s, nil)
+		if err != nil {
+			return s, false, err
+		}
+		grid, legal := s.Grid()
+		a := p.Sample(rng)
+		if a < 0 || legal&(1<<a) == 0 {
+			return s, false, fmt.Errorf("range prefix sampled an illegal action")
+		}
+		c.Nodes.Add(1)
+		s, err = s.NextInHand(grid[a])
+		if err != nil {
+			return s, false, err
+		}
+	}
+	return s, false, nil
+}
+
+func sampleRivals(view poker.SearchView, rng *rand.Rand) [poker.Seats][2]poker.Card {
+	var rivals [poker.Seats][2]poker.Card
+	used := make(map[poker.Card]bool)
+	hero := view.HeroHand()
+	used[hero[0]], used[hero[1]] = true, true
+	for _, c := range view.Board() {
+		used[c] = true
+	}
+	live := view.LiveSeats()
+	for seat := 0; seat < poker.Seats; seat++ {
+		if seat == view.Hero() || live&(1<<seat) == 0 {
+			continue
+		}
+		for k := 0; k < 2; k++ {
+			for {
+				c := poker.Card(rng.IntN(52))
+				if !used[c] {
+					used[c] = true
+					rivals[seat][k] = c
+					break
+				}
+			}
+		}
+	}
+	rivals[view.Hero()] = hero
+	return rivals
+}
+
+func prefixLogLikelihood(ctx context.Context, view poker.SearchView, table cfr.Table, hero int, rivals [poker.Seats][2]poker.Card) (float64, error) {
+	logw := 0.0
+	for _, step := range view.Prefix() {
+		if step.Seat == hero {
+			continue
+		}
+		p, err := table[step.Seat](ctx, step.WithHand(rivals[step.Seat]), nil)
+		if err != nil {
+			return 0, err
+		}
+		prob := p[step.Slot]
+		if !(prob > 0) {
+			return math.Inf(-1), nil
+		}
+		logw += math.Log(prob)
+	}
+	return logw, nil
+}
+
+func selectParticles(logw []float64, n int, rng *rand.Rand) []int {
+	if n > len(logw) {
+		n = len(logw)
+	}
+	if n <= 0 {
+		return nil
+	}
+	max := math.Inf(-1)
+	for _, w := range logw {
+		if w > max {
+			max = w
+		}
+	}
+	weights := make([]float64, len(logw))
+	total := 0.0
+	for i, w := range logw {
+		if math.IsInf(max, -1) {
+			weights[i] = 1
+		} else {
+			weights[i] = math.Exp(w - max)
+		}
+		total += weights[i]
+	}
+	if total == 0 {
+		for i := range weights {
+			weights[i] = 1
+		}
+		total = float64(len(weights))
+	}
+	out := make([]int, 0, n)
+	for k := 0; k < n; k++ {
+		if total <= 0 {
+			break
+		}
+		u := rng.Float64() * total
+		pick := -1
+		for i, w := range weights {
+			if w <= 0 {
+				continue
+			}
+			u -= w
+			if u <= 0 {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 {
+			for i, w := range weights {
+				if w > 0 {
+					pick = i
+					break
+				}
+			}
+		}
+		if pick < 0 {
+			break
+		}
+		out = append(out, pick)
+		total -= weights[pick]
+		weights[pick] = 0
+	}
+	return out
+}
+
+func emitRange(cfg collectConfig, st *stats, c *collector, merged *rolloutRows, target int, actions *cfr.TraversalActions, emit func(cfr.Example) error) error {
+	st.success.Add(1)
+	if cfg.telemetry != nil {
+		cfg.telemetry.attempt(target)
+		cfg.telemetry.record(target, actions)
+	}
+	st.mergeAdds.Add(int64(merged.adds))
+	st.mergeUnique.Add(int64(merged.unique()))
+	st.mergeMulti.Add(int64(merged.multi()))
+	for _, e := range merged.examples(cfg.iteration) {
+		if !c.allow(e) {
+			continue
+		}
+		if err := emit(e); err != nil {
+			return err
+		}
+		st.rows.Add(1)
+	}
+	return nil
+}
+
+// collectRange scores postflop decisions against a particle posterior over
+// opponent hands, while keeping preflop rows from the ordinary traversal.
+func collectRange(ctx context.Context, cfg collectConfig) error {
+	if cfg.rangeParticles < 1 {
+		return fmt.Errorf("range particles must be positive")
+	}
+	st := &stats{}
+	c := newCollector(cfg.cap, st)
+	var done atomic.Int64
+	var selectedN, worldsN, worldErrN, treeErrN atomic.Int64
+	start := time.Now()
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				fmt.Printf("progress attempts=%d roots=%d rows=%d aborted=%d elapsed=%s\n",
+					done.Load(), st.success.Load(), st.rows.Load(), st.aborted.Load(), time.Since(start))
+			}
+		}
+	}()
+	defer close(stop)
+	perWorker := (cfg.hands + cfg.workers - 1) / cfg.workers
+	var wg sync.WaitGroup
+	var firstErr error
+	var firstOnce sync.Once
+	for wi := 0; wi < cfg.workers; wi++ {
+		wg.Add(1)
+		go func(wi int) {
+			defer wg.Done()
+			path := filepath.Join(cfg.out, fmt.Sprintf("worker-%05d.parquet", wi))
+			budget := &cfr.DatasetBudget{Limit: 0}
+			err := cfr.WriteShard(ctx, path, budget, func(emit func(cfr.Example) error) error {
+				rng := poker.RNG(poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), 17))
+				for j := 0; j < perWorker; j++ {
+					n := int(done.Add(1))
+					if n > cfg.hands {
+						return nil
+					}
+					seed := poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(wi), uint64(j), 1)
+					hu := false
+					if cfg.huMix > 0 {
+						hu = rng.Float64() < cfg.huMix
+					}
+					seat := rng.IntN(poker.Seats)
+					if hu {
+						seat = rng.IntN(2)
+					}
+					target := targetHand(rng)
+					table := cfg.pool.table(seat, rng)
+					startState := poker.New(cfg.rules, seed)
+					if hu {
+						pick := huStacks[rng.IntN(len(huStacks))]
+						startState = poker.NewHeadsUp(cfg.rules, seed, pick[0], rng.IntN(3))
+					}
+					counts := &cfr.Counters{}
+					var actions cfr.TraversalActions
+					var baseRows []cfr.Example
+					estBase, err := cfr.HandRegretRootFromRollout(ctx, cfg.rules, startState, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, 0, cfg.runouts,
+						func(e cfr.Example) error {
+							if observationStreet(e.Observation) == 0 {
+								baseRows = append(baseRows, e)
+							}
+							return nil
+						})
+					if err != nil {
+						if errors.Is(err, cfr.ErrFullRegretDepth) {
+							st.aborted.Add(1)
+							continue
+						}
+						return err
+					}
+					if !estBase.Reached {
+						st.aborted.Add(1)
+						continue
+					}
+					merged := newRolloutRows()
+					for _, e := range baseRows {
+						merged.add(e)
+					}
+					s, reached, err := cfr.RegretHandStart(ctx, startState, seed, seat, target, table, counts)
+					if err != nil || !reached {
+						st.nodes.Add(int64(counts.Nodes.Load()))
+						st.leaves.Add(int64(counts.Examples.Load()))
+						if merged.adds > 0 {
+							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+								return err
+							}
+						} else {
+							st.aborted.Add(1)
+						}
+						continue
+					}
+					post, ok, err := reachPostflop(ctx, s, seat, table, poker.RNG(poker.Seed(seed, 31, uint64(seat))), counts)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						st.nodes.Add(int64(counts.Nodes.Load()))
+						st.leaves.Add(int64(counts.Examples.Load()))
+						if merged.adds > 0 {
+							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+								return err
+							}
+						} else {
+							st.aborted.Add(1)
+						}
+						continue
+					}
+					view, err := post.SearchPublic()
+					if err != nil {
+						st.nodes.Add(int64(counts.Nodes.Load()))
+						st.leaves.Add(int64(counts.Examples.Load()))
+						if merged.adds > 0 {
+							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+								return err
+							}
+						} else {
+							st.aborted.Add(1)
+						}
+						continue
+					}
+					k := cfg.rangeParticles
+					if k > 16 {
+						k = 16
+					}
+					rivalsList := make([][poker.Seats][2]poker.Card, k)
+					logw := make([]float64, k)
+					for pi := 0; pi < k; pi++ {
+						prng := poker.RNG(poker.Seed(seed, 41, uint64(pi)))
+						rivalsList[pi] = sampleRivals(view, prng)
+						lw, err := prefixLogLikelihood(ctx, view, table, seat, rivalsList[pi])
+						if err != nil {
+							return err
+						}
+						logw[pi] = lw
+					}
+					selected := selectParticles(logw, cfg.rollouts, poker.RNG(poker.Seed(seed, 43, uint64(seat))))
+					selectedN.Add(int64(len(selected)))
+					worlds := 0
+					for _, idx := range selected {
+						world, err := view.World(rivalsList[idx], poker.Seed(seed, 51, uint64(idx)))
+						if err != nil {
+							worldErrN.Add(1)
+							continue
+						}
+						var rows []cfr.Example
+						est, err := cfr.HandRegretRootAt(ctx, cfg.rules, world, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, idx, cfg.runouts,
+							func(e cfr.Example) error {
+								rows = append(rows, e)
+								return nil
+							})
+						if err != nil {
+							treeErrN.Add(1)
+							if errors.Is(err, cfr.ErrFullRegretDepth) {
+								continue
+							}
+							return err
+						}
+						if !est.Reached {
+							continue
+						}
+						for _, e := range rows {
+							merged.add(e)
+						}
+						worldsN.Add(1)
+						worlds++
+					}
+					st.nodes.Add(int64(counts.Nodes.Load()))
+					st.leaves.Add(int64(counts.Examples.Load()))
+					if worlds == 0 && merged.adds == 0 {
+						st.aborted.Add(1)
+						continue
+					}
+					if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				firstOnce.Do(func() { firstErr = err })
+			}
+		}(wi)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	fmt.Printf("range-particles=%d hands=%d workers=%d roots=%d rows=%d aborted=%d selected=%d worlds=%d world_err=%d tree_err=%d elapsed=%s\n",
+		cfg.rangeParticles, cfg.hands, cfg.workers, st.success.Load(), st.rows.Load(), st.aborted.Load(),
+		selectedN.Load(), worldsN.Load(), worldErrN.Load(), treeErrN.Load(), time.Since(start))
+	return nil
+}
+
 func findBRs(dir string, limit int, exclude string) []string {
 	if dir == "" || limit < 1 {
 		return nil
@@ -814,6 +1182,7 @@ func main() {
 		huMix      = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
 		successful = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 		selfPlay   = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
+		rangeParts = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
 		brDir      = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit    = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 	)
@@ -895,7 +1264,7 @@ func main() {
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
-		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay,
+		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
 	}); err != nil {
 		panic(err)
 	}

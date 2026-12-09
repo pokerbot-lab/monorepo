@@ -57,6 +57,7 @@ arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 eta_reg="${HAWK_ETA_REG:-0.05}"
+range_particles="${HAWK_RANGE_PARTICLES:-0}"
 reg_every="${HAWK_REG_EVERY:-5}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
@@ -72,14 +73,20 @@ for i in $(seq "$start_cycle" "$cycles"); do
     --api "$api" --run "$run_name")
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
   args+=(--br-dir "$work/br-pool" --br-limit 3)
+  if (( range_particles > 0 )); then
+    args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
+  fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
   echo "=== cycle $i collect fresh holdout" >&2
   curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"stage\":\"holdout\",\"detail\":\"fresh holdout\",\"done\":0,\"total\":$hold_hands}" >/dev/null || true
-  env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" \
-    --python "$py" --model "$model" --a2 "$a2" --out "$hold" \
-    --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda
+  hold_args=(--python "$py" --model "$model" --a2 "$a2" --out "$hold" \
+    --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda)
+  if (( range_particles > 0 )); then
+    hold_args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
+  fi
+  env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${hold_args[@]}"
   if (( (i - start_cycle) % reg_every == 0 )); then cp -f "$model" "$reg"; fi
   echo "=== cycle $i mirror ascent (eta_reg=$eta_reg)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \

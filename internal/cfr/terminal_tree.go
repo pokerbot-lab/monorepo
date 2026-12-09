@@ -133,6 +133,30 @@ func HandRegretRootFromRollout(ctx context.Context, rules poker.Rules, start pok
 	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, rollout, runouts, emit)
 }
 
+// RegretHandStart plays the prefix to the requested target hand and returns
+// that hand's first decision state.
+func RegretHandStart(ctx context.Context, start poker.State, seed uint64, seat, target int, table Table, c *Counters) (poker.State, bool, error) {
+	s, err := reachRegretHandObserved(ctx, start, seat, target, table,
+		poker.RNG(poker.Seed(seed, 20, uint64(seat))), c, nil, nil)
+	return s, regretHandReached(s, seat, target), err
+}
+
+// HandRegretRootAt walks the rest of a target hand from an explicit decision.
+// Stack+Paid is still the hand-start stack, so the terminal chip delta is
+// directly comparable to a traversal that began at the hand start.
+func HandRegretRootAt(ctx context.Context, rules poker.Rules, start poker.State, seed uint64, seat, iteration, target int, table Table,
+	fork AtomicBranches, c *Counters, actions *TraversalActions, rollout, runouts int, emit func(Example) error,
+) (RootEstimate, error) {
+	if fork == nil || seat < 0 || seat >= poker.Seats || target < 1 || start.Hand != target {
+		return RootEstimate{}, fmt.Errorf("invalid mid-hand traversal")
+	}
+	var tree *ActionHistogram
+	if actions != nil {
+		tree = &actions.TreeOpponents
+	}
+	return walkSettledHand(ctx, start, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, rollout, runouts, emit)
+}
+
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,
 	fork AtomicBranches, c *Counters, actions *ActionHistogram, rollout, runouts int, emit func(Example) error,
 ) (RootEstimate, error) {
