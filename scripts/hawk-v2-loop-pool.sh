@@ -26,4 +26,6 @@ for _ in $(seq 1 60); do
 done
 [[ -S $socket ]] || { echo "hawk-daemon did not start; see $work/daemon.log" >&2; exit 1; }
 echo "hawk-daemon pid=$daemon socket=$socket" >&2
+# Targets are stored raw; the critic is mixed in memory by the trainer.
+if [[ -n ${HAWK_CRITIC:-} ]]; then export HAWK_TRAIN_CRITIC="${HAWK_TRAIN_CRITIC:-1}"; fi
 HAWK_POOL_SOCKET="$socket" bash scripts/hawk-v2-loop.sh "$py" "$work" "$cycles"
