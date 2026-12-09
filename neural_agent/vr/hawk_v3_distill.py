@@ -56,6 +56,7 @@ def main():
     p.add_argument("--device", default="cuda")
     p.add_argument("--seed", type=int, default=20261231)
     p.add_argument("--api", default="")
+    p.add_argument("--init", type=Path, default=None, help="optional V3 checkpoint to continue")
     a = p.parse_args()
 
     dev = configure_device(a.device, 2)
@@ -71,7 +72,12 @@ def main():
     teacher = torch.jit.load(str(a.teacher), map_location=dev).eval()
     for q in teacher.parameters():
         q.requires_grad_(False)
-    model = build_v3_policy().to(dev)
+    if a.init is not None:
+        model = torch.jit.load(str(a.init), map_location=dev)
+        for q in model.parameters():
+            q.requires_grad_(True)
+    else:
+        model = build_v3_policy().to(dev)
     parameters = sum(q.numel() for q in model.parameters())
     print(json.dumps({"rows": len(corpus.rows), "train": len(train), "holdout": len(hold),
                       "parameters": parameters}), flush=True)
