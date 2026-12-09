@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from .fit import configure_device
-from .hawk_math import age_weights, awr_target, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target, rnad_target
+from .hawk_math import age_weights, awr_target, br_target, masked_cross_entropy, masked_log_probs, mirror_target, policy_entropy, regret_target, rnad_target
 from .hawk_replay import load_all, load_reservoir
 from .observations import collate
 
@@ -70,7 +70,7 @@ class RegretBook:
                             regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -81,11 +81,12 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             p = model(*x).float()
             target_policy = target_model(*x).float()
             if mode == "mirror":
+                scale = a.std().clamp_min(1e-6) if adv_scale <= 0 else torch.tensor(adv_scale, device=dev)
                 if reg_model is not None and eta_reg > 0:
                     reg_policy = reg_model(*x).float()
-                    target = rnad_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6), reg_policy, eta_reg)
+                    target = rnad_target(target_policy, a, legal, eta, scale, reg_policy, eta_reg)
                 else:
-                    target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+                    target = mirror_target(target_policy, a, legal, eta, scale)
             elif mode == "awr":
                 with torch.no_grad():
                     base = reference_model(*x).float()
@@ -103,6 +104,49 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             n += len(obs[k:k + batch])
     return {"value": total / n, "entropy": entropy / n, "cross_entropy": ce / n,
             "top1": correct / max(1, eligible), "eligible": eligible}
+
+
+def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model, eta_reg,
+                 adv_scale=0.0, batch=512, prev_model=None):
+    """Measure how far one cycle actually moves the policy.
+
+    `target_shift` is the logit distance the R-NaD target asks for; `drift_reg`
+    and `drift_prev` are the distances the fitted model actually reached. When
+    target_shift is far below drift_prev the update is dominated by fitting
+    noise instead of the advantage signal.
+    """
+    sums = {"target_shift": 0.0, "drift_reg": 0.0, "drift_prev": 0.0,
+            "kl_reg": 0.0, "argmax_reg": 0.0, "adv_std": 0.0}
+    weight = 0.0
+    with torch.no_grad():
+        for k in range(0, len(obs), batch):
+            x = collate(obs[k:k + batch], dev)
+            a = adv[k:k + batch].to(dev)
+            legal = x[-1]
+            w = legal_weights[k:k + batch].to(dev)
+            p = model(*x).float()
+            base = base_model(*x).float()
+            reg_policy = reg_model(*x).float()
+            count = legal.float().sum(1).clamp_min(1.0)
+            scale = a.std().clamp_min(1e-6) if adv_scale <= 0 else torch.tensor(adv_scale, device=dev)
+            target = rnad_target(base, a, legal, eta, scale, reg_policy, eta_reg)
+            logp = masked_log_probs(p, legal)
+            logbase = masked_log_probs(base, legal)
+            logreg = masked_log_probs(reg_policy, legal)
+            logtarget = masked_log_probs(target, legal)
+            sums["target_shift"] += float(((logtarget - logbase).abs().masked_fill(~legal, 0).sum(1) / count * w).sum())
+            sums["drift_reg"] += float(((logp - logreg).abs().masked_fill(~legal, 0).sum(1) / count * w).sum())
+            if prev_model is not None:
+                prev = prev_model(*x).float()
+                logprev = masked_log_probs(prev, legal)
+                sums["drift_prev"] += float(((logp - logprev).abs().masked_fill(~legal, 0).sum(1) / count * w).sum())
+            sums["kl_reg"] += float(((p * (logp - logreg)).masked_fill(~legal, 0).sum(1) * w).sum())
+            sums["argmax_reg"] += float(((p.argmax(1) == reg_policy.argmax(1)).float() * w).sum())
+            sums["adv_std"] += float(scale) * len(a)
+            weight += float(w.sum())
+    weight = max(weight, 1e-6)
+    out = {key: (value / weight if key != "adv_std" else value / max(1, len(obs))) for key, value in sums.items()}
+    return out
 
 
 def ingest(api, path, payload):
@@ -130,6 +174,9 @@ def main():
     p.add_argument("--eta", type=float, default=0.01)
     p.add_argument("--eta-reg", type=float, default=0.0, help="R-NaD anchor strength")
     p.add_argument("--reg-reference", type=Path, default=None, help="frozen R-NaD anchor policy")
+    p.add_argument("--previous", type=Path, default=None, help="previous checkpoint for drift diagnostics")
+    p.add_argument("--adv-scale", type=float, default=0.0,
+                   help="fixed advantage scale; 0 standardizes by the per-batch std")
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
     p.add_argument("--awr-tau", type=float, default=0.05)
     p.add_argument("--awr-clip", type=float, default=0.15)
@@ -213,6 +260,11 @@ def main():
         reg_model = torch.jit.load(str(a.reg_reference), map_location=dev).eval()
         for q in reg_model.parameters():
             q.requires_grad_(False)
+    prev_model = None
+    if a.previous is not None:
+        prev_model = torch.jit.load(str(a.previous), map_location=dev).eval()
+        for q in prev_model.parameters():
+            q.requires_grad_(False)
     reference_model = None
     if a.reference is not None:
         reference_model = torch.jit.load(str(a.reference), map_location=dev).eval()
@@ -246,7 +298,7 @@ def main():
             ix = torch.tensor(ix_np, dtype=torch.long)
             target_adv = adv[ix].to(dev)
             legal_weight = weights[ix].to(dev)
-            scale = target_adv.std().clamp_min(1e-6)
+            scale = target_adv.std().clamp_min(1e-6) if a.adv_scale <= 0 else torch.tensor(a.adv_scale, device=dev)
             opt.zero_grad(set_to_none=True)
             for j in range(0, len(ix_np), a.microbatch):
                 sub = ix_np[j:j + a.microbatch]
@@ -307,7 +359,13 @@ def main():
         model.eval()
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
                            mode=a.mode, temperature=a.br_temperature, reference_model=reference_model,
-                           awr_tau=a.awr_tau, awr_clip=a.awr_clip, reg_model=reg_model, eta_reg=a.eta_reg)
+                           awr_tau=a.awr_tau, awr_clip=a.awr_clip, reg_model=reg_model, eta_reg=a.eta_reg,
+                           adv_scale=a.adv_scale)
+        if reg_model is not None and a.eta_reg > 0 and a.mode == "mirror":
+            metrics["drift"] = drift_report(model, target_model, hold_obs, hold_adv, hold_weights, dev,
+                                            a.eta, reg_model, a.eta_reg, adv_scale=a.adv_scale,
+                                            prev_model=prev_model)
+            print(json.dumps({"drift": metrics["drift"]}), file=sys.stderr, flush=True)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)

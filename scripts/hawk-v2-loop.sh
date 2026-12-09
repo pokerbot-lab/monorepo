@@ -54,9 +54,11 @@ fi
 arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1000}"
 start_cycle="${HAWK_START_CYCLE:-1}"
 arena_workers="${HAWK_ARENA_WORKERS:-128}"
-eta="${HAWK_ETA:-0.01}"
+br_every="${HAWK_BR_EVERY:-10}"
+gate_arena_tournaments="${HAWK_ARENA_GATE_TOURNAMENTS:-4096}"
+eta="${HAWK_ETA:-0.05}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
-eta_reg="${HAWK_ETA_REG:-0.05}"
+eta_reg="${HAWK_ETA_REG:-0.015}"
 batch="${HAWK_BATCH:-2048}"
 microbatch="${HAWK_MICROBATCH:-1024}"
 range_particles="${HAWK_RANGE_PARTICLES:-0}"
@@ -91,12 +93,17 @@ for i in $(seq "$start_cycle" "$cycles"); do
   fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${hold_args[@]}"
   if (( (i - start_cycle) % reg_every == 0 )); then cp -f "$model" "$reg"; fi
-  echo "=== cycle $i mirror ascent (eta_reg=$eta_reg)" >&2
+  prev_arg=()
+  if [[ -f "$work/train-$((i - 1))/model-1.pt" ]]; then
+    prev_arg+=(--previous "$work/train-$((i - 1))/model-1.pt")
+  fi
+  echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
       --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
-      --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name"
+      --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
+      --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}"
   model="$work/train-$i/model-1.pt"
   entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)
   if [[ -n $entropy ]]; then
@@ -122,7 +129,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
     local player_names="$5"
     local out="$work/arena-$i-$name.json"
     "$work/bin/hawk-arena" --python "$py" --players "$model,$first,$second" \
-      --tournaments "$arena_tournaments" --workers "$arena_workers" --json "$out" \
+      --tournaments "$arena_count" --workers "$arena_workers" --json "$out" \
       --label "$name" --lineup "$composition" --names "$player_names" >/dev/null 2>&1 || true
     if [[ -f $out ]]; then
       "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run=sys.argv[2], iteration=int(sys.argv[3])); open(p,"w").write(json.dumps(d))' "$out" "$run_name" "$i"
@@ -130,6 +137,8 @@ for i in $(seq "$start_cycle" "$cycles"); do
     fi
   }
   echo "=== cycle $i arena" >&2
+  arena_count="$arena_tournaments"
+  if (( i % br_every == 0 )); then arena_count="$gate_arena_tournaments"; fi
   run_arena dynamic "$leader" "$previous" "current / leader / previous" "current,leader,previous"
   run_arena baseline "$a2" "$a2" "current / A2 / A2" "current,A2,A2"
   if [[ -f $br && -f $work/br-ready ]]; then
@@ -148,7 +157,6 @@ for i in $(seq "$start_cycle" "$cycles"); do
   find "$work/holdout" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
     awk -v keep="$i" -v span="$keep_iterations" '$1 ~ /^[0-9]+$/ && $1 < keep - span + 1' |
     while read -r old; do rm -rf "$work/holdout/$old"; done
-  br_every="${HAWK_BR_EVERY:-10}"
   if (( i % br_every == 0 )); then
     echo "=== cycle $i best response from $model" >&2
     bash scripts/hawk-br.sh "$py" "$work" "$model" "$i" "${HAWK_BR_HANDS:-5000}"
