@@ -353,6 +353,7 @@ type collectConfig struct {
 	runouts         int
 	huMix           float64
 	successfulRoots bool
+	selfPlay        bool
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -361,6 +362,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	}
 	if err := os.MkdirAll(cfg.out, 0o755); err != nil {
 		return err
+	}
+	if cfg.selfPlay {
+		return collectSelfPlay(ctx, cfg)
 	}
 	st := &stats{}
 	c := newCollector(cfg.cap, st)
@@ -564,6 +568,92 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	return nil
 }
 
+// collectSelfPlay records every decision of a full teacher self-play
+// tournament. Targets are the teacher's action probabilities, which the V3
+// distillation path can consume directly.
+func collectSelfPlay(ctx context.Context, cfg collectConfig) error {
+	teacher := cfg.pool.current
+	if teacher == nil {
+		return fmt.Errorf("self-play needs a teacher policy")
+	}
+	var rows, done atomic.Int64
+	start := time.Now()
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				fmt.Printf("progress tournaments=%d rows=%d elapsed=%s\n", done.Load(), rows.Load(), time.Since(start))
+			}
+		}
+	}()
+	defer close(stop)
+	perWorker := (cfg.hands + cfg.workers - 1) / cfg.workers
+	var wg sync.WaitGroup
+	var firstErr error
+	var firstOnce sync.Once
+	for w := 0; w < cfg.workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			path := filepath.Join(cfg.out, fmt.Sprintf("worker-%05d.parquet", w))
+			budget := &cfr.DatasetBudget{Limit: 0}
+			err := cfr.WriteShard(ctx, path, budget, func(emit func(cfr.Example) error) error {
+				rng := poker.RNG(poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(w), 771))
+				for j := 0; j < perWorker; j++ {
+					id := w*perWorker + j
+					if id >= cfg.hands {
+						return nil
+					}
+					s := poker.New(cfg.rules, poker.Seed(cfg.seed, uint64(cfg.iteration), uint64(id), 1))
+					for !s.Terminal() && s.Hand <= 512 {
+						grid, legal := s.Grid()
+						p, err := teacher.distribution(ctx, s)
+						if err != nil {
+							return err
+						}
+						target := make([]float32, poker.ActionCount)
+						for i := range target {
+							target[i] = float32(p[i])
+						}
+						ob, err := cfr.Observation(s)
+						if err != nil {
+							return err
+						}
+						if err := emit(cfr.Example{Observation: ob, Target: target, Iteration: int32(cfg.iteration)}); err != nil {
+							return err
+						}
+						rows.Add(1)
+						a := p.Sample(rng)
+						if a < 0 || legal&(1<<a) == 0 {
+							return fmt.Errorf("self-play sampled an illegal action")
+						}
+						s, err = s.Next(grid[a])
+						if err != nil {
+							return err
+						}
+					}
+					done.Add(1)
+				}
+				return nil
+			})
+			if err != nil {
+				firstOnce.Do(func() { firstErr = err })
+			}
+		}(w)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	fmt.Printf("self-play tournaments=%d workers=%d rows=%d elapsed=%s\n", done.Load(), cfg.workers, rows.Load(), time.Since(start))
+	return nil
+}
+
 func findHof(dirs string, limit int) []string {
 	var matches []string
 	for _, dir := range strings.Split(dirs, ",") {
@@ -604,6 +694,7 @@ func main() {
 		runouts    = flag.Int("runouts", 1, "all-in board runouts per settlement")
 		huMix      = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
 		successful = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
+		selfPlay   = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -662,7 +753,7 @@ func main() {
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
-		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful,
+		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay,
 	}); err != nil {
 		panic(err)
 	}

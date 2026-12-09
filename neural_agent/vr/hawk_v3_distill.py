@@ -14,20 +14,25 @@ from .networks_v3 import build_v3_policy
 from .observations import collate
 
 
-def teacher_probs(model, x, temperature):
-    with torch.inference_mode():
-        probabilities = model(*x).float()
+def teacher_probs(model, x, temperature, stored=None):
+    if stored is None:
+        with torch.inference_mode():
+            probabilities = model(*x).float()
+    else:
+        probabilities = stored.float()
     logits = probabilities.clamp_min(1e-12).log()
     return torch.softmax(logits / temperature, -1)
 
 
-def evaluate(model, teacher, rows, dev, temperature, batch=512):
+def evaluate(model, teacher, rows, dev, temperature, batch=512, stored_targets=False):
     total = ce = correct = eligible = entropy = 0.0
     with torch.inference_mode():
         for k in range(0, len(rows), batch):
-            x = collate([r[0] for r in rows[k:k + batch]], dev)
+            chunk = rows[k:k + batch]
+            x = collate([r[0] for r in chunk], dev)
             legal = x[-1]
-            target = teacher_probs(teacher, x, temperature).masked_fill(~legal, 0.0)
+            stored = torch.tensor([r[1] for r in chunk], dtype=torch.float32, device=dev) if stored_targets else None
+            target = teacher_probs(teacher, x, temperature, stored).masked_fill(~legal, 0.0)
             target = target / target.sum(1, keepdim=True).clamp_min(1e-12)
             probabilities = model(*x).float().masked_fill(~legal, 0.0)
             logp = probabilities.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
@@ -57,6 +62,7 @@ def main():
     p.add_argument("--seed", type=int, default=20261231)
     p.add_argument("--api", default="")
     p.add_argument("--init", type=Path, default=None, help="optional V3 checkpoint to continue")
+    p.add_argument("--stored-targets", action="store_true", help="use the corpus target probabilities as the teacher")
     a = p.parse_args()
 
     dev = configure_device(a.device, 2)
@@ -97,7 +103,8 @@ def main():
             indices = perm[k:k + a.batch]
             x = collate([train[i][0] for i in indices], dev)
             legal = x[-1]
-            target = teacher_probs(teacher, x, a.temperature).masked_fill(~legal, 0.0)
+            stored = torch.tensor([train[i][1] for i in indices], dtype=torch.float32, device=dev) if a.stored_targets else None
+            target = teacher_probs(teacher, x, a.temperature, stored).masked_fill(~legal, 0.0)
             target = target / target.sum(1, keepdim=True).clamp_min(1e-12)
             logits = model.feature_logits(*x, model.features(x[0]))
             logp = logits.masked_fill(~legal, -torch.inf).log_softmax(-1)
@@ -113,7 +120,7 @@ def main():
             if step % 100 == 0:
                 print(json.dumps({"step": step, "steps": total_steps, "loss": loss_sum / batches,
                                   "lr": schedule.get_last_lr()[0]}), flush=True)
-        metrics = evaluate(model, teacher, hold, dev, a.temperature)
+        metrics = evaluate(model, teacher, hold, dev, a.temperature, stored_targets=a.stored_targets)
         row = {"epoch": epoch, "train_loss": loss_sum / max(1, batches), "holdout": metrics}
         history.append(row)
         print(json.dumps(row), flush=True)
