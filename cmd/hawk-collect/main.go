@@ -405,6 +405,8 @@ type collectConfig struct {
 	successfulRoots bool
 	selfPlay        bool
 	rangeParticles  int
+	critic          *batchbroker.Broker
+	criticBlend     float64
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -856,7 +858,25 @@ func selectParticles(logw []float64, n int, rng *rand.Rand) []int {
 	return out
 }
 
-func emitRange(cfg collectConfig, st *stats, c *collector, merged *rolloutRows, target int, actions *cfr.TraversalActions, emit func(cfr.Example) error) error {
+// blendCritic mixes the trained advantage critic into the rollout estimate.
+// The critic regresses the same centered advantage target, so a convex blend
+// cuts Monte Carlo variance without shifting the expected target.
+func blendCritic(ctx context.Context, cfg collectConfig, e *cfr.Example) error {
+	if cfg.critic == nil || cfg.criticBlend <= 0 {
+		return nil
+	}
+	res, err := cfg.critic.Infer(ctx, batchbroker.Request{Observation: e.Observation})
+	if err != nil {
+		return err
+	}
+	w := cfg.criticBlend
+	for i := range e.Target {
+		e.Target[i] = float32((1-w)*float64(e.Target[i]) + w*float64(res.Values[i]))
+	}
+	return nil
+}
+
+func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, merged *rolloutRows, target int, actions *cfr.TraversalActions, emit func(cfr.Example) error) error {
 	st.success.Add(1)
 	if cfg.telemetry != nil {
 		cfg.telemetry.attempt(target)
@@ -868,6 +888,9 @@ func emitRange(cfg collectConfig, st *stats, c *collector, merged *rolloutRows, 
 	for _, e := range merged.examples(cfg.iteration) {
 		if !c.allow(e) {
 			continue
+		}
+		if err := blendCritic(ctx, cfg, &e); err != nil {
+			return err
 		}
 		if err := emit(e); err != nil {
 			return err
@@ -984,7 +1007,7 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 						st.nodes.Add(int64(counts.Nodes.Load()))
 						st.leaves.Add(int64(counts.Examples.Load()))
 						if merged.adds > 0 {
-							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+							if err := emitRange(ctx, cfg, st, c, merged, target, &actions, emit); err != nil {
 								return err
 							}
 						} else {
@@ -1000,7 +1023,7 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 						st.nodes.Add(int64(counts.Nodes.Load()))
 						st.leaves.Add(int64(counts.Examples.Load()))
 						if merged.adds > 0 {
-							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+							if err := emitRange(ctx, cfg, st, c, merged, target, &actions, emit); err != nil {
 								return err
 							}
 						} else {
@@ -1013,7 +1036,7 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 						st.nodes.Add(int64(counts.Nodes.Load()))
 						st.leaves.Add(int64(counts.Examples.Load()))
 						if merged.adds > 0 {
-							if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+							if err := emitRange(ctx, cfg, st, c, merged, target, &actions, emit); err != nil {
 								return err
 							}
 						} else {
@@ -1073,7 +1096,7 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 						st.aborted.Add(1)
 						continue
 					}
-					if err := emitRange(cfg, st, c, merged, target, &actions, emit); err != nil {
+					if err := emitRange(ctx, cfg, st, c, merged, target, &actions, emit); err != nil {
 						return err
 					}
 				}
@@ -1203,6 +1226,8 @@ func main() {
 		rangeParts = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
 		brDir      = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit    = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
+		criticPath = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
+		criticW    = flag.Float64("critic-blend", 0.5, "weight of the critic against the rollout advantage")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -1279,10 +1304,20 @@ func main() {
 	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
+	var criticBroker *batchbroker.Broker
+	if *criticPath != "" {
+		o, err := newOracle(*python, *criticPath, *device)
+		if err != nil {
+			panic(err)
+		}
+		criticBroker = batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+		defer criticBroker.Close()
+	}
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
+		critic: criticBroker, criticBlend: *criticW,
 	}); err != nil {
 		panic(err)
 	}
