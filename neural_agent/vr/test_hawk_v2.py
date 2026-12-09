@@ -8,7 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target
+from .hawk_math import age_weights, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target, rnad_target
 from .hawk_replay import Reservoir, iter_rows, load_reservoir
 
 
@@ -38,6 +38,18 @@ class HawkMathTest(unittest.TestCase):
         self.assertAlmostEqual(float(target.sum()), 1.0, places=6)
         self.assertEqual(float(target[0, 2:].sum()), 0.0)
         self.assertGreater(float(target[0, 0]), float(target[0, 1]))
+
+    def test_rnad_target_reduces_to_mirror_without_anchor(self):
+        mirror = mirror_target(self.probs, self.adv, self.legal, 0.01, torch.tensor(1.0))
+        target = rnad_target(self.probs, self.adv, self.legal, 0.01, torch.tensor(1.0), self.probs, 0.0)
+        self.assertTrue(torch.allclose(mirror, target, atol=1e-7))
+
+    def test_rnad_target_pulls_toward_reg(self):
+        mirror = mirror_target(self.probs, self.adv, self.legal, 0.01, torch.tensor(1.0))
+        reg = torch.tensor([[0.1, 0.9, 0.0, 0.0, 0.0, 0.0]])
+        target = rnad_target(self.probs, self.adv, self.legal, 0.01, torch.tensor(1.0), reg, 0.1)
+        self.assertAlmostEqual(float(target.sum()), 1.0, places=6)
+        self.assertLess(float(target[0, 0]), float(mirror[0, 0]))
 
     def test_cross_entropy_does_not_multiply_zero_by_inf(self):
         logp = torch.tensor([[-0.1, -2.0, -torch.inf, -torch.inf, -torch.inf, -torch.inf]])

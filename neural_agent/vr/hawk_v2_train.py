@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from .fit import configure_device
-from .hawk_math import age_weights, awr_target, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target
+from .hawk_math import age_weights, awr_target, br_target, masked_cross_entropy, mirror_target, policy_entropy, regret_target, rnad_target
 from .hawk_replay import load_all, load_reservoir
 from .observations import collate
 
@@ -70,7 +70,7 @@ class RegretBook:
                             regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -81,7 +81,11 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             p = model(*x).float()
             target_policy = target_model(*x).float()
             if mode == "mirror":
-                target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
+                if reg_model is not None and eta_reg > 0:
+                    reg_policy = reg_model(*x).float()
+                    target = rnad_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6), reg_policy, eta_reg)
+                else:
+                    target = mirror_target(target_policy, a, legal, eta, a.std().clamp_min(1e-6))
             elif mode == "awr":
                 with torch.no_grad():
                     base = reference_model(*x).float()
@@ -124,6 +128,8 @@ def main():
     p.add_argument("--batch", type=int, default=2048)
     p.add_argument("--microbatch", type=int, default=1024)
     p.add_argument("--eta", type=float, default=0.01)
+    p.add_argument("--eta-reg", type=float, default=0.0, help="R-NaD anchor strength")
+    p.add_argument("--reg-reference", type=Path, default=None, help="frozen R-NaD anchor policy")
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
     p.add_argument("--awr-tau", type=float, default=0.05)
     p.add_argument("--awr-clip", type=float, default=0.15)
@@ -202,6 +208,11 @@ def main():
     target_model = torch.jit.load(str(a.model), map_location=dev).eval()
     for q in target_model.parameters():
         q.requires_grad_(False)
+    reg_model = None
+    if a.reg_reference is not None:
+        reg_model = torch.jit.load(str(a.reg_reference), map_location=dev).eval()
+        for q in reg_model.parameters():
+            q.requires_grad_(False)
     reference_model = None
     if a.reference is not None:
         reference_model = torch.jit.load(str(a.reference), map_location=dev).eval()
@@ -248,7 +259,11 @@ def main():
                 if a.mode == "mirror":
                     with torch.no_grad():
                         target_policy = target_model(*x).float()
-                    target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
+                        if reg_model is not None and a.eta_reg > 0:
+                            reg_policy = reg_model(*x).float()
+                            target = rnad_target(target_policy, target_adv_mb, legal, a.eta, scale, reg_policy, a.eta_reg)
+                        else:
+                            target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
                 elif a.mode == "regret":
                     target = regret_target(target_adv_mb, legal)
                 elif a.mode == "awr":
@@ -292,7 +307,7 @@ def main():
         model.eval()
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
                            mode=a.mode, temperature=a.br_temperature, reference_model=reference_model,
-                           awr_tau=a.awr_tau, awr_clip=a.awr_clip)
+                           awr_tau=a.awr_tau, awr_clip=a.awr_clip, reg_model=reg_model, eta_reg=a.eta_reg)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
                    rows=len(obs), reservoir=len(corpus.rows), holdout=metrics)

@@ -32,6 +32,13 @@ def awr_target(base_probabilities, advantages, legal, tau, clip=0.15):
     return torch.softmax(logp + advantages.clamp(-clip, clip) / tau, -1)
 
 
+def rnad_target(probabilities, advantages, legal, eta, scale, reg_probabilities, eta_reg):
+    logp = masked_log_probs(probabilities, legal)
+    logr = masked_log_probs(reg_probabilities, legal)
+    anchor = torch.where(legal, logp - logr, torch.zeros_like(logp))
+    return torch.softmax(logp + eta * advantages / scale.clamp_min(1e-6) - eta_reg * anchor, -1)
+
+
 def masked_cross_entropy(target, log_probs, legal):
     return -(target * log_probs.masked_fill(~legal, 0.0)).sum(1)
 
