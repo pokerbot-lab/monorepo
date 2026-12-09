@@ -57,6 +57,8 @@ arena_workers="${HAWK_ARENA_WORKERS:-128}"
 eta="${HAWK_ETA:-0.01}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 eta_reg="${HAWK_ETA_REG:-0.05}"
+batch="${HAWK_BATCH:-2048}"
+microbatch="${HAWK_MICROBATCH:-1024}"
 range_particles="${HAWK_RANGE_PARTICLES:-0}"
 reg_every="${HAWK_REG_EVERY:-5}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
@@ -93,7 +95,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
-      --batch 2048 --microbatch 1024 --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
+      --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name"
   model="$work/train-$i/model-1.pt"
   entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)
