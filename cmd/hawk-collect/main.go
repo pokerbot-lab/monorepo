@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -725,6 +726,7 @@ func findBRs(dir string, limit int, exclude string) []string {
 		path string
 		mod  time.Time
 		sum  [32]byte
+		iter int
 	}
 	entries := make([]entry, 0, len(matches))
 	for _, path := range matches {
@@ -740,9 +742,22 @@ func findBRs(dir string, limit int, exclude string) []string {
 		if err != nil {
 			continue
 		}
-		entries = append(entries, entry{path: path, mod: info.ModTime(), sum: sum})
+		iter := -1
+		parts := strings.Split(strings.TrimSuffix(filepath.Base(path), ".pt"), "-")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if n, err := strconv.Atoi(parts[i]); err == nil {
+				iter = n
+				break
+			}
+		}
+		entries = append(entries, entry{path: path, mod: info.ModTime(), sum: sum, iter: iter})
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].mod.After(entries[j].mod) })
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].iter != entries[j].iter {
+			return entries[i].iter > entries[j].iter
+		}
+		return entries[i].mod.After(entries[j].mod)
+	})
 	out := make([]string, 0, limit)
 	seen := make(map[[32]byte]bool)
 	for _, item := range entries {
@@ -847,7 +862,14 @@ func main() {
 		brAgents = append(brAgents, a)
 		brPaths = append(brPaths, *br)
 	}
-	for i, path := range findBRs(*brDir, *brLimit, *br) {
+	brSlots := *brLimit
+	if brSlots > 3 {
+		brSlots = 3
+	}
+	if *br != "" && brSlots > 0 {
+		brSlots--
+	}
+	for i, path := range findBRs(*brDir, brSlots, *br) {
 		a, err := makeAgent(path, fmt.Sprintf("br-%d", i))
 		if err != nil {
 			panic(err)
