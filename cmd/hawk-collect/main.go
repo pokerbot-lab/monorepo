@@ -169,38 +169,53 @@ func (a *agent) cfrAgent() cfr.Agent {
 }
 
 type pool struct {
-	current    *agent
-	a2         *agent
-	br         []*agent
-	hof        []*agent
-	bots       []*agent
-	fixedV2    bool
-	fixedDraws atomic.Int64
-	brDraws    atomic.Int64
-	brTables   atomic.Int64
-	brPairs    atomic.Int64
-	brNewest   atomic.Int64
-	brPrevious atomic.Int64
-	brOlder    atomic.Int64
-	hofDraws   atomic.Int64
-	botDraws   atomic.Int64
+	currentShare float64
+	brShare      float64
+	hofShare     float64
+	brWeights    [3]float64
+	current      *agent
+	a2           *agent
+	br           []*agent
+	hof          []*agent
+	bots         []*agent
+	fixedV2      bool
+	fixedDraws   atomic.Int64
+	brDraws      atomic.Int64
+	brTables     atomic.Int64
+	brPairs      atomic.Int64
+	brNewest     atomic.Int64
+	brPrevious   atomic.Int64
+	brOlder      atomic.Int64
+	hofDraws     atomic.Int64
+	botDraws     atomic.Int64
 }
 
 var brWeights = [3]float64{0.5, 0.3, 0.2}
 
 // sampleBR picks one checkpoint from the recency-ordered BR pool.
+// defaultShares keeps pools built without explicit shares on the classic mix.
+func (p *pool) defaultShares() {
+	if p.currentShare == 0 && p.brShare == 0 && p.hofShare == 0 {
+		p.currentShare, p.brShare, p.hofShare = 0.60, 0.25, 0.10
+	}
+	if p.brWeights == ([3]float64{}) {
+		p.brWeights = brWeights
+	}
+}
+
 func (p *pool) sampleBR(rng *rand.Rand) int {
+	p.defaultShares()
 	n := len(p.br)
 	if n == 0 {
 		return -1
 	}
 	total := 0.0
 	for i := 0; i < n; i++ {
-		total += brWeights[i]
+		total += p.brWeights[i]
 	}
 	u := rng.Float64() * total
 	for i := 0; i < n; i++ {
-		u -= brWeights[i]
+		u -= p.brWeights[i]
 		if u < 0 {
 			return i
 		}
@@ -212,6 +227,7 @@ func (p *pool) sampleBR(rng *rand.Rand) int {
 // the traverser seat; both opponent seats are independent draws:
 // 60% current, 25% BR, 10% Hall of Fame, 5% scripted bot.
 func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
+	p.defaultShares()
 	t := cfr.Table{p.current.cfrAgent(), p.current.cfrAgent(), p.current.cfrAgent()}
 	seats := make([]int, 0, poker.Seats-1)
 	for s := 0; s < poker.Seats; s++ {
@@ -228,11 +244,14 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 		return t
 	}
 	brCount := 0
+	currentEdge := p.currentShare
+	brEdge := currentEdge + p.brShare
+	hofEdge := brEdge + p.hofShare
 	for _, seat := range seats {
 		switch draw := rng.Float64(); {
-		case draw < 0.60:
+		case draw < currentEdge:
 			// current
-		case draw < 0.85:
+		case draw < brEdge:
 			if len(p.br) > 0 {
 				idx := p.sampleBR(rng)
 				t[seat] = p.br[idx].cfrAgent()
@@ -249,7 +268,7 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 			} else if p.a2 != nil {
 				t[seat] = p.a2.cfrAgent()
 			}
-		case draw < 0.95:
+		case draw < hofEdge:
 			if len(p.hof) != 0 {
 				t[seat] = p.hof[rng.IntN(len(p.hof))].cfrAgent()
 				p.hofDraws.Add(1)
@@ -1195,34 +1214,38 @@ func findHof(dirs string, limit int) []string {
 
 func main() {
 	var (
-		python     = flag.String("python", "", "Python executable")
-		model      = flag.String("model", "", "current V2 TorchScript policy")
-		a2         = flag.String("a2", "", "A2-I236 baseline TorchScript policy")
-		br         = flag.String("br", "", "optional BR TorchScript policy")
-		hofDir     = flag.String("hof-dir", "", "directory with archived V2 bundles")
-		hofLimit   = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
-		out        = flag.String("out", "", "output directory for Parquet shards")
-		opponents  = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
-		hands      = flag.Int("hands", 50000, "number of tournament roots")
-		workers    = flag.Int("workers", 512, "concurrent roots")
-		iteration  = flag.Int("iteration", 1, "iteration number written into every row")
-		seed       = flag.Uint64("seed", 424242, "master seed")
-		capRows    = flag.Int("cap", 10, "maximum rows per info-state")
-		device     = flag.String("device", "cuda", "policy server device")
-		apiURL     = flag.String("api", "", "optional Hawk dashboard API")
-		runID      = flag.String("run", "vr-hawk-v24", "Hawk run id")
-		brTourn    = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
-		rollouts   = flag.Int("rollouts", 1, "paired opponent samples per root")
-		runouts    = flag.Int("runouts", 1, "all-in board runouts per settlement")
-		huMix      = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
-		successful = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
-		selfPlay   = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
-		rangeParts = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
-		brDir      = flag.String("br-dir", "", "directory with ready BR checkpoints")
-		brLimit    = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
-		criticPath = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
-		poolSocket = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
-		criticW    = flag.Float64("critic-blend", 0.5, "weight of the critic against the rollout advantage")
+		python        = flag.String("python", "", "Python executable")
+		model         = flag.String("model", "", "current V2 TorchScript policy")
+		a2            = flag.String("a2", "", "A2-I236 baseline TorchScript policy")
+		br            = flag.String("br", "", "optional BR TorchScript policy")
+		hofDir        = flag.String("hof-dir", "", "directory with archived V2 bundles")
+		hofLimit      = flag.Int("hof-limit", 3, "maximum number of Hall of Fame policies to load")
+		out           = flag.String("out", "", "output directory for Parquet shards")
+		opponents     = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
+		hands         = flag.Int("hands", 50000, "number of tournament roots")
+		workers       = flag.Int("workers", 512, "concurrent roots")
+		iteration     = flag.Int("iteration", 1, "iteration number written into every row")
+		seed          = flag.Uint64("seed", 424242, "master seed")
+		capRows       = flag.Int("cap", 10, "maximum rows per info-state")
+		device        = flag.String("device", "cuda", "policy server device")
+		apiURL        = flag.String("api", "", "optional Hawk dashboard API")
+		runID         = flag.String("run", "vr-hawk-v24", "Hawk run id")
+		brTourn       = flag.Bool("br-tournament", false, "collect BR targets with tournament-win continuation")
+		rollouts      = flag.Int("rollouts", 1, "paired opponent samples per root")
+		runouts       = flag.Int("runouts", 1, "all-in board runouts per settlement")
+		huMix         = flag.Float64("hu-mix", 0, "fraction of roots starting from inherited heads-up stacks")
+		successful    = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
+		selfPlay      = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
+		rangeParts    = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
+		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
+		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
+		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
+		currentShare  = flag.Float64("current-share", 0.60, "opponent seat probability for the current policy")
+		brShare       = flag.Float64("br-share", 0.25, "opponent seat probability for the BR pool")
+		hofShare      = flag.Float64("hof-share", 0.10, "opponent seat probability for Hall of Fame")
+		brWeightsFlag = flag.String("br-weights", "0.5,0.3,0.2", "BR pool weights, newest first")
+		poolSocket    = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
+		criticW       = flag.Float64("critic-blend", 0.5, "weight of the critic against the rollout advantage")
 	)
 	flag.Parse()
 	if *python == "" || *model == "" || *a2 == "" || *out == "" {
@@ -1253,6 +1276,22 @@ func main() {
 		panic(err)
 	}
 	rules.ExactBlindClock = true
+	if *currentShare < 0 || *brShare < 0 || *hofShare < 0 || *currentShare+*brShare+*hofShare > 1.0001 {
+		fmt.Fprintln(os.Stderr, "--current-share, --br-share and --hof-share must be non-negative and sum to at most one")
+		os.Exit(2)
+	}
+	weights := brWeights
+	for i, part := range strings.Split(*brWeightsFlag, ",") {
+		if i >= 3 || strings.TrimSpace(part) == "" {
+			break
+		}
+		v, perr := strconv.ParseFloat(strings.TrimSpace(part), 64)
+		if perr != nil || v < 0 {
+			fmt.Fprintln(os.Stderr, "--br-weights must be three non-negative numbers")
+			os.Exit(2)
+		}
+		weights[i] = v
+	}
 
 	makeAgent := func(path, name string) (*agent, error) {
 		o, err := newOracle(*python, path, *device)
@@ -1307,7 +1346,8 @@ func main() {
 		hof = append(hof, a)
 	}
 	bots := []*agent{{name: "nit-strict", bot: 1}, {name: "station-anypair", bot: 2}, {name: "maniac-push", bot: 3}, {name: "tag-20", bot: 6}}
-	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2"}
+	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2",
+		currentShare: *currentShare, brShare: *brShare, hofShare: *hofShare, brWeights: weights}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
 	if *criticPath != "" {

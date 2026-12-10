@@ -62,6 +62,10 @@ eta_reg="${HAWK_ETA_REG:-0.015}"
 batch="${HAWK_BATCH:-2048}"
 microbatch="${HAWK_MICROBATCH:-1024}"
 range_particles="${HAWK_RANGE_PARTICLES:-0}"
+current_share="${HAWK_CURRENT_SHARE:-0.60}"
+br_share="${HAWK_BR_SHARE:-0.25}"
+hof_share="${HAWK_HOF_SHARE:-0.10}"
+br_weights="${HAWK_BR_WEIGHTS:-0.5,0.3,0.2}"
 reg_every="${HAWK_REG_EVERY:-5}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
@@ -78,6 +82,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
     --api "$api" --run "$run_name")
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
   args+=(--br-dir "$work/br-pool" --br-limit 3)
+  args+=(--current-share "$current_share" --br-share "$br_share" --hof-share "$hof_share" --br-weights "$br_weights")
   if (( range_particles > 0 )); then
     args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
   fi
