@@ -102,7 +102,7 @@ func forecastClosing(ctx context.Context, s poker.State, policy cfr.Agent, cfg F
 	if out.LikelihoodRows > cfg.MaxLikelihood {
 		return out, "likelihood_budget", nil
 	}
-	range_, err := likelihood(ctx, policy, hands, rival, cfg.Workers)
+	range_, err := likelihood(ctx, policy, nil, hands, rival, cfg.Workers)
 	if errors.Is(err, errEmptyReach) {
 		return out, "empty_range", nil
 	}

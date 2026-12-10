@@ -54,16 +54,25 @@ var errEmptyReach = errors.New("observed prefix has no compatible blueprint reac
 // the experiment to a particular hand. Forced fallbacks always use the
 // original, masked blueprint distribution.
 func (r *Resolver) Agent(blueprint cfr.Agent, allow func(poker.State) bool) cfr.Agent {
-	return r.agent(blueprint, allow, 0)
+	return r.agent(blueprint, nil, allow, 0)
+}
+
+// AgentBatch is Agent with a bulk blueprint: the range likelihood goes out as
+// one batched call instead of one request per opponent hand.
+func (r *Resolver) AgentBatch(blueprint cfr.Agent, batch cfr.BatchAgent, allow func(poker.State) bool) cfr.Agent {
+	if batch == nil {
+		return r.agent(blueprint, nil, allow, 0)
+	}
+	return r.agent(blueprint, batch, allow, 0)
 }
 
 // ScriptedAgent is only for known forced pre-river fixtures. Their actions
 // are known interventions, not evidence about private hands.
 func (r *Resolver) ScriptedAgent(blueprint cfr.Agent, allow func(poker.State) bool) cfr.Agent {
-	return r.agent(blueprint, allow, 3)
+	return r.agent(blueprint, nil, allow, 3)
 }
 
-func (r *Resolver) agent(blueprint cfr.Agent, allow func(poker.State) bool, minStreet int) cfr.Agent {
+func (r *Resolver) agent(blueprint cfr.Agent, batch cfr.BatchAgent, allow func(poker.State) bool, minStreet int) cfr.Agent {
 	return func(ctx context.Context, state poker.State, obs []byte) (cfr.Distribution, error) {
 		base, err := blueprint(ctx, state, obs)
 		if err != nil || !state.IsHeadsUpRiver() || (allow != nil && !allow(state)) {
@@ -100,7 +109,7 @@ func (r *Resolver) agent(blueprint cfr.Agent, allow func(poker.State) bool, minS
 		}
 		r.likelihoodRows.Add(uint64(rows))
 		tRange := time.Now()
-		reach, err := likelihood(ctx, blueprint, hands, actions, r.cfg.Workers)
+		reach, err := likelihood(ctx, blueprint, batch, hands, actions, r.cfg.Workers)
 		rangeTime := time.Since(tRange)
 		if errors.Is(err, errEmptyReach) {
 			r.emptyReach.Add(1)
@@ -151,7 +160,7 @@ func evidence(steps []poker.RiverStep, minStreet int) []poker.RiverStep {
 	return out
 }
 
-func likelihood(ctx context.Context, blueprint cfr.Agent, hands []hand, actions []poker.RiverStep, workers int) ([2][]float64, error) {
+func likelihood(ctx context.Context, blueprint cfr.Agent, batch cfr.BatchAgent, hands []hand, actions []poker.RiverStep, workers int) ([2][]float64, error) {
 	logs := [2][]float64{make([]float64, len(hands)), make([]float64, len(hands))}
 	if len(actions) == 0 {
 		for _, probabilities := range logs {
@@ -161,22 +170,49 @@ func likelihood(ctx context.Context, blueprint cfr.Agent, hands []hand, actions 
 		}
 		return logs, ctx.Err()
 	}
-	err := cfr.Parallel(ctx, len(hands), workers, func(ctx context.Context, i int) error {
-		for _, a := range actions {
-			p, err := blueprint(ctx, a.WithHand(hands[i].cards), nil)
-			if err != nil {
-				return err
+	if batch != nil {
+		states := make([]poker.State, 0, len(hands)*len(actions))
+		index := make([][2]int, 0, len(hands)*len(actions))
+		for i := range hands {
+			for k, a := range actions {
+				states = append(states, a.WithHand(hands[i].cards))
+				index = append(index, [2]int{i, k})
 			}
+		}
+		probs, err := batch.InferBatch(ctx, states)
+		if err != nil {
+			return logs, err
+		}
+		if len(probs) != len(states) {
+			return logs, fmt.Errorf("batch blueprint returned %d rows for %d states", len(probs), len(states))
+		}
+		for j, p := range probs {
+			i, k := index[j][0], index[j][1]
+			a := actions[k]
 			if prob := p[a.Slot]; prob >= 0 && prob <= 1 {
 				logs[a.Player][i] += math.Log(prob)
 			} else {
-				return fmt.Errorf("invalid blueprint likelihood")
+				return logs, fmt.Errorf("invalid blueprint likelihood")
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return logs, err
+	} else {
+		err := cfr.Parallel(ctx, len(hands), workers, func(ctx context.Context, i int) error {
+			for _, a := range actions {
+				p, err := blueprint(ctx, a.WithHand(hands[i].cards), nil)
+				if err != nil {
+					return err
+				}
+				if prob := p[a.Slot]; prob >= 0 && prob <= 1 {
+					logs[a.Player][i] += math.Log(prob)
+				} else {
+					return fmt.Errorf("invalid blueprint likelihood")
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return logs, err
+		}
 	}
 	for _, range_ := range logs {
 		hi := math.Inf(-1)

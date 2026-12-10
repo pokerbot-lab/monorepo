@@ -150,7 +150,7 @@ func auditRange(ctx context.Context, s poker.State, focal int, policy, opponent 
 		return nil, true, nil
 	}
 	forecast := func(player cfr.Agent) ([]float64, error) {
-		p, err := likelihood(ctx, player, hands, other, cfg.Workers)
+		p, err := likelihood(ctx, player, nil, hands, other, cfg.Workers)
 		if errors.Is(err, errEmptyReach) {
 			return nil, nil // Score a zero-support forecast, do not discard it.
 		}

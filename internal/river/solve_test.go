@@ -139,7 +139,7 @@ func TestRangeLikelihoodMultipliesBothSeatsPublicActions(t *testing.T) {
 		p[1] = check
 		return p, nil
 	}
-	p, err := likelihood(context.Background(), blueprint, h, a, 4)
+	p, err := likelihood(context.Background(), blueprint, nil, h, a, 4)
 	if err != nil {
 		t.Fatal(err)
 	}

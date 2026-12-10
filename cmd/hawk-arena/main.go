@@ -255,9 +255,11 @@ func main() {
 		brokers = append(brokers, b)
 		defer b.Close()
 	}
+	clients := make([]*brokerClient, len(brokers))
 	resolve := make([]cfr.Agent, len(brokers))
 	for i, b := range brokers {
-		resolve[i] = brokerAgent(b)
+		clients[i] = &brokerClient{broker: b, server: agents[i]}
+		resolve[i] = clients[i].act
 	}
 	var resolver *river.Resolver
 	if *huIter > 0 {
@@ -269,7 +271,7 @@ func main() {
 		tokens := make(chan struct{}, max(1, *huParallel))
 		for i := range resolve {
 			if *huSeat < 0 || i == *huSeat {
-				resolve[i] = riverAgent(resolver, resolve[i], tokens)
+				resolve[i] = riverAgent(resolver, clients[i], tokens)
 			}
 		}
 	}
