@@ -47,8 +47,8 @@ workers="${HAWK_WORKERS:-512}"
 hold_hands="${HAWK_HOLDOUT_HANDS:-1000}"
 hold_workers="${HAWK_HOLDOUT_WORKERS:-128}"
 keep_iterations="${HAWK_KEEP_ITERATIONS:-3}"
-if (( keep_iterations < 3 || keep_iterations > 5 )); then
-  echo "HAWK_KEEP_ITERATIONS must be 3..5" >&2
+if (( keep_iterations < 2 || keep_iterations > 5 )); then
+  echo "HAWK_KEEP_ITERATIONS must be 2..5" >&2
   exit 2
 fi
 arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1000}"
