@@ -217,6 +217,7 @@ def main(argv=None):
     p.add_argument("--regret-state", type=Path, default=None, help="persistent cumulative regret table")
     p.add_argument("--br-temperature", type=float, default=0.5)
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--lr-min", type=float, default=0.0, help="cosine floor; 0 keeps a flat lr")
     p.add_argument("--reference", type=Path, default=None, help="frozen V2 policy for BR KL regularization")
     p.add_argument("--kl-beta", type=float, default=0.0)
     p.add_argument("--freeze-encoder", action="store_true", help="train only the policy head")
@@ -320,6 +321,9 @@ def main(argv=None):
     body = [q for name, q in trainable if not name.startswith("head.")]
     groups = [{"params": body, "lr": a.lr}, {"params": head, "lr": a.lr_head}]
     opt = torch.optim.AdamW(groups, weight_decay=a.weight_decay)
+    sched = None
+    if a.lr_min > 0:
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, planned_steps * a.epochs), eta_min=a.lr_min)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
     ingest(a.api, "/api/v1/ingest/stage", {
@@ -387,6 +391,8 @@ def main(argv=None):
                 (loss * len(sub) / len(ix_np)).backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
+            if sched is not None:
+                sched.step()
             loss_sum += float(loss.detach())
             steps += 1
             total_step += 1

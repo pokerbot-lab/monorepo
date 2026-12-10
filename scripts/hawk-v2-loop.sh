@@ -59,6 +59,11 @@ gate_arena_tournaments="${HAWK_ARENA_GATE_TOURNAMENTS:-4096}"
 eta="${HAWK_ETA:-0.05}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 eta_reg="${HAWK_ETA_REG:-0.015}"
+epochs="${HAWK_EPOCHS:-1}"
+runouts="${HAWK_RUNOUTS:-16}"
+lr="${HAWK_LR:-3e-4}"
+lr_min="${HAWK_LR_MIN:-0}"
+lr_head="${HAWK_LR_HEAD:-1e-4}"
 batch="${HAWK_BATCH:-2048}"
 microbatch="${HAWK_MICROBATCH:-1024}"
 range_particles="${HAWK_RANGE_PARTICLES:-0}"
@@ -84,7 +89,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
   args+=(--br-dir "$work/br-pool" --br-limit 3)
   args+=(--current-share "$current_share" --br-share "$br_share" --hof-share "$hof_share" --br-weights "$br_weights")
   if (( range_particles > 0 )); then
-    args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
+    args+=(--range-particles "$range_particles" --rollouts 4 --runouts "$runouts")
   fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   if [[ -n ${HAWK_CRITIC:-} && -f ${HAWK_CRITIC:-} ]]; then
@@ -97,7 +102,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
   hold_args=(--python "$py" --model "$model" --a2 "$a2" --out "$hold" \
     --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda)
   if (( range_particles > 0 )); then
-    hold_args+=(--range-particles "$range_particles" --rollouts 4 --runouts 16)
+    hold_args+=(--range-particles "$range_particles" --rollouts 4 --runouts "$runouts")
   fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${hold_args[@]}"
   if (( (i - start_cycle) % reg_every == 0 )); then cp -f "$model" "$reg"; fi
@@ -108,7 +113,8 @@ for i in $(seq "$start_cycle" "$cycles"); do
   echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
-      --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs 1 \
+      --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs "$epochs" \
+      --lr "$lr" --lr-min "$lr_min" --lr-head "$lr_head" \
       --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
       --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}" ${HAWK_AGGREGATE:+--aggregate}

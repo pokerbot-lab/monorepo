@@ -43,6 +43,7 @@ br_runouts="${HAWK_BR_RUNOUTS:-16}"
 br_hu_mix="${HAWK_BR_HU_MIX:-0}"
 br_spread_min="${HAWK_BR_SPREAD_MIN:-0}"
 br_tau="${HAWK_BR_TAU:-0.045}"
+awr_clip="${HAWK_BR_AWR_CLIP:-0.15}"
 br_freeze_feature="${HAWK_BR_FREEZE_FEATURE:-0}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
@@ -59,7 +60,7 @@ for round in $(seq 1 "$br_rounds"); do
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 256 --microbatch 256 \
-      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip 0.15 --spread-weight-min "$br_spread_min" --br-temperature "$temperature" \
+      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip "$awr_clip" --spread-weight-min "$br_spread_min" --br-temperature "$temperature" \
       --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round" "${freeze_arg[@]}"
