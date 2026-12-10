@@ -74,8 +74,12 @@ class Pool:
 POOL = None
 
 
-def run_train(module_name, args):
+def run_train(module_name, args, extra_env=None):
     module = __import__(module_name, fromlist=["main"])
+    saved = {}
+    for key, value in (extra_env or {}).items():
+        saved[key] = os.environ.get(key)
+        os.environ[key] = value
     os.environ["HAWK_POOL_INSIDE"] = "1"
     try:
         module.main(args)
@@ -84,6 +88,11 @@ def run_train(module_name, args):
         return {"ok": exc.code in (None, 0), "exit": exc.code}
     finally:
         os.environ.pop("HAWK_POOL_INSIDE", None)
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -103,9 +112,9 @@ def handle(job):
             POOL.models.pop(job["model"], None)
         return {"ok": True}
     if cmd == "train":
-        return run_train("neural_agent.vr.hawk_v2_train", job["args"])
+        return run_train("neural_agent.vr.hawk_v2_train", job["args"], job.get("env"))
     if cmd == "critic":
-        return run_train("neural_agent.vr.hawk_critic_train", job["args"])
+        return run_train("neural_agent.vr.hawk_critic_train", job["args"], job.get("env"))
     if cmd == "exit":
         return {"ok": True, "closing": True}
     raise ValueError(f"unknown command {cmd!r}")

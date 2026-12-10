@@ -182,7 +182,8 @@ def main(argv=None):
     socket_path = os.environ.get("HAWK_POOL_SOCKET")
     if socket_path and os.environ.get("HAWK_POOL_INSIDE") != "1":
         from .hawk_pool_client import call
-        reply = call(socket_path, {"id": 0, "cmd": "train", "args": argv})
+        pool_env = {k: os.environ[k] for k in ("HAWK_TRAIN_CRITIC", "HAWK_CRITIC", "HAWK_CRITIC_BLEND") if k in os.environ}
+        reply = call(socket_path, {"id": 0, "env": pool_env, "cmd": "train", "args": argv})
         if reply.get("error"):
             raise SystemExit(reply["error"])
         return
