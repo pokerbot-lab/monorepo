@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 
 	"google.golang.org/protobuf/proto"
@@ -12,6 +13,26 @@ import (
 	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 )
+
+// networkDistribution accepts both exported policies: Hawk models emit a
+// masked softmax, while the league checkpoints emit raw logits. Negative legal
+// values or a legal sum far from one mean logits.
+func networkDistribution(values [poker.ActionCount]float32, legal uint8) cfr.Distribution {
+	logits := false
+	sum := 0.0
+	for i, v := range values {
+		if legal&(1<<i) != 0 {
+			if v < 0 {
+				logits = true
+			}
+			sum += float64(v)
+		}
+	}
+	if !logits && math.Abs(sum-1) > 0.02 {
+		logits = true
+	}
+	return cfr.FromNetwork(values, legal, logits)
+}
 
 // brokerAgent adapts the arena's batched policy server to the cfr.Agent
 // interface the river resolver expects for its blueprint and likelihood
@@ -26,13 +47,8 @@ func brokerAgent(b *batchbroker.Broker) cfr.Agent {
 		if err != nil {
 			return cfr.Distribution{}, err
 		}
-		var d cfr.Distribution
-		for i, v := range res.Values {
-			if i < len(d) && v > 0 {
-				d[i] = float64(v)
-			}
-		}
-		return d, nil
+		_, legal := s.Grid()
+		return networkDistribution(res.Values, legal), nil
 	}
 }
 
