@@ -231,6 +231,7 @@ func main() {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
+	resetStats(3)
 	cache := map[string]inferenceServer{}
 	agents := make([]inferenceServer, 0, 3)
 	for _, path := range paths {
@@ -291,17 +292,25 @@ func main() {
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
 					handCount := 0
 					for state.Winner() == -1 && handCount < 1000 {
+						var before [poker.Seats]int
+						for seat := 0; seat < poker.Seats; seat++ {
+							before[seat] = state.Players[seat].Stack
+						}
+						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
-							slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[state.Actor]], rng)
+							actor, street, toCall := state.Actor, state.Street, state.ToCall()
+							slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
 							if er != nil {
 								panic(er)
 							}
 							grid, _ := state.Grid()
+							trace = append(trace, traceAction{seat: actor, street: street, kind: grid[slot].Kind, toCall: toCall})
 							state, er = state.NextInHand(grid[slot])
 							if er != nil {
 								panic(er)
 							}
 						}
+						recordHand(trace, before, seatPlayer, state, 2)
 						if state.Winner() != -1 {
 							break
 						}
@@ -335,18 +344,26 @@ func main() {
 					if state.Active() == 2 {
 						reachedHU = true
 					}
+					var before [poker.Seats]int
+					for seat := 0; seat < poker.Seats; seat++ {
+						before[seat] = state.Players[seat].Stack
+					}
+					live := state.Active()
+					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
-						p := seatPlayer[state.Actor]
-						slot, er := chooseAgent(context.Background(), state, resolve[p], rng)
+						actor, street, toCall := state.Actor, state.Street, state.ToCall()
+						slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
 						if er != nil {
 							panic(er)
 						}
 						grid, _ := state.Grid()
+						trace = append(trace, traceAction{seat: actor, street: street, kind: grid[slot].Kind, toCall: toCall})
 						state, er = state.NextInHand(grid[slot])
 						if er != nil {
 							panic(er)
 						}
 					}
+					recordHand(trace, before, seatPlayer, state, live)
 					var er error
 					boundary, state, er = state.FollowingTournamentHand()
 					if er != nil {
@@ -430,6 +447,19 @@ func main() {
 	if resolver != nil {
 		result["hu_search"] = resolver.Stats()
 	}
+	table := statsSnapshot(3)
+	for i := range table {
+		if len(names) > i {
+			table[i].Player = i
+		}
+		if len(names) > i {
+			fmt.Fprintf(os.Stderr, "stats %-10s hands=%6d bb=%+.4f vpip=%.3f pfr=%.3f 3bet=%.3f wtsd=%.3f sd_bb=%+.4f nsd_bb=%+.4f flop_fold=%.3f turn_fold=%.3f pre_share=%.3f pre_bb=%+.4f 3max_bb=%+.4f hu_bb=%+.4f\n",
+				names[i], table[i].Hands, table[i].BBPerHand, table[i].VPIP, table[i].PFR, table[i].ThreeBet, table[i].WTSD,
+				table[i].ShowdownBB, table[i].NonShowdownBB, table[i].FlopFoldToBet, table[i].TurnFoldToBet,
+				table[i].PreflopShare, table[i].PreflopBB, table[i].ThreeMaxBB, table[i].HUBB)
+		}
+	}
+	result["stats"] = table
 	if *jsonOut != "" {
 		data, _ := json.Marshal(result)
 		if err := os.WriteFile(*jsonOut, data, 0o600); err != nil {
