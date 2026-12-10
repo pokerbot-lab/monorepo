@@ -6,6 +6,7 @@
 #
 # Prints a markdown row and appends it to results.md.
 set -euo pipefail
+export LC_ALL=C
 cd "$(dirname "$0")/.."
 py="$1"
 model="$2"
