@@ -19,15 +19,25 @@ type solver struct {
 	regrets     [][]float64
 	scratch     []ply
 	rootAverage []float64
+	rootValues  []float64
 }
 
 // solve resolves one public tree for every possible private hand, without
 // taking the actual hero hand as an argument. This is ordinary public
 // subgame CFR+; it is not a safe re-solving gadget.
 func solve(ctx context.Context, tree []poker.RiverNode, hands []hand, reach [2][]float64, iterations int) ([]cfr.Distribution, error) {
+	rows, _, err := solveWithValues(ctx, tree, hands, reach, iterations)
+	return rows, err
+}
+
+// solveWithValues additionally returns the average counterfactual value of
+// every legal root action for every hand, indexed as action*n+hand. The values
+// are what a search-target pipeline needs: the policy says what to play, the
+// values say what each action is worth.
+func solveWithValues(ctx context.Context, tree []poker.RiverNode, hands []hand, reach [2][]float64, iterations int) ([]cfr.Distribution, []float64, error) {
 	n := len(hands)
 	s := solver{tree: tree, hands: hands, regrets: make([][]float64, len(tree)), scratch: make([]ply, len(tree)),
-		rootAverage: make([]float64, poker.ActionCount*n)}
+		rootAverage: make([]float64, poker.ActionCount*n), rootValues: make([]float64, poker.ActionCount*n)}
 	for i, node := range tree {
 		if node.Player >= 0 {
 			s.regrets[i] = make([]float64, poker.ActionCount*n)
@@ -36,7 +46,7 @@ func solve(ctx context.Context, tree []poker.RiverNode, hands []hand, reach [2][
 	out := [2][]float64{make([]float64, n), make([]float64, n)}
 	for it := 1; it <= iterations; it++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		s.walk(0, 0, reach, out, float64(it))
 	}
@@ -47,7 +57,10 @@ func solve(ctx context.Context, tree []poker.RiverNode, hands []hand, reach [2][
 			rows[i][a] = s.rootAverage[a*n+i] / m
 		}
 	}
-	return rows, nil
+	for i := range s.rootValues {
+		s.rootValues[i] /= m
+	}
+	return rows, s.rootValues, nil
 }
 
 func (s *solver) walk(id, depth int, reach, out [2][]float64, weight float64) {
@@ -107,6 +120,14 @@ func (s *solver) walk(id, depth int, reach, out [2][]float64, weight float64) {
 			// Our reach already included sigma in the child's value for
 			// the other player; applying it again would bias their regret.
 			out[1-p][h] += x.child[1-p][h]
+		}
+	}
+	if id == 0 {
+		for _, a := range slots[:k] {
+			off := a * n
+			for h := range s.hands {
+				s.rootValues[off+h] += weight * x.actionValues[off+h]
+			}
 		}
 	}
 	for _, a := range slots[:k] {
