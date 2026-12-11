@@ -118,6 +118,9 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
                 with torch.no_grad():
                     base = reference_model(*x).float()
                 target = awr_target(base, a, legal, awr_tau, clip=awr_clip)
+            elif mode == "policy":
+                target = a.clamp_min(0)
+                target = target / target.sum(1, keepdim=True).clamp_min(1e-12)
             elif mode == "regret":
                 target = regret_target(a, legal)
             else:
@@ -224,7 +227,7 @@ def main(argv=None):
     p.add_argument("--river-weight", type=float, default=1.0, help="loss weight multiplier for river rows")
     p.add_argument("--adv-scale", type=float, default=0.0,
                    help="fixed advantage scale; 0 standardizes by the per-batch std")
-    p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
+    p.add_argument("--mode", choices=["mirror", "br", "regret", "awr", "policy"], default="mirror")
     p.add_argument("--awr-tau", type=float, default=0.05)
     p.add_argument("--awr-clip", type=float, default=0.15)
     p.add_argument("--spread-weight-min", type=float, default=0.0,
@@ -392,6 +395,11 @@ def main(argv=None):
                                                  a.eta_reg, parent_policy, a.eta_step)
                         else:
                             target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
+                elif a.mode == "policy":
+                    # The row target is already a policy (for example a solved
+                    # river subgame); fit it directly.
+                    target = target_adv_mb.clamp_min(0)
+                    target = target / target.sum(1, keepdim=True).clamp_min(1e-12)
                 elif a.mode == "regret":
                     target = regret_target(target_adv_mb, legal)
                 elif a.mode == "awr":

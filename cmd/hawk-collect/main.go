@@ -437,6 +437,10 @@ type collectConfig struct {
 	successfulRoots bool
 	selfPlay        bool
 	rangeParticles  int
+	riverExact      int
+	riverIterations int
+	riverNodes      int
+	riverTau        float64
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -448,6 +452,9 @@ func collect(ctx context.Context, cfg collectConfig) error {
 	}
 	if cfg.selfPlay {
 		return collectSelfPlay(ctx, cfg)
+	}
+	if cfg.riverExact > 0 {
+		return collectRiverExact(ctx, cfg)
 	}
 	if cfg.rangeParticles > 0 {
 		return collectRange(ctx, cfg)
@@ -1237,6 +1244,10 @@ func main() {
 		successful    = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 		selfPlay      = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
 		rangeParts    = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
+		riverExact    = flag.Int("river-exact", 0, "collect solved HU river targets instead of rollouts")
+		riverIters    = flag.Int("river-iterations", 64, "CFR+ passes per solved river target")
+		riverNodesN   = flag.Int("river-nodes", 256, "river tree node cap for solved targets")
+		riverTauF     = flag.Float64("river-tau", 0.05, "temperature turning solved values into a target")
 		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
@@ -1358,6 +1369,7 @@ func main() {
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
+		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
 	}); err != nil {
 		panic(err)
 	}
