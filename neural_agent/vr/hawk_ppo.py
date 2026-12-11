@@ -20,6 +20,7 @@ import torch
 
 from .fit import configure_device
 from .observations import collate
+from .value_net import build_value
 
 
 def load_records(path):
@@ -47,6 +48,9 @@ def main(argv=None):
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--entropy", type=float, default=0.003)
+    p.add_argument("--value", action="store_true", help="fit a state-value baseline before PPO")
+    p.add_argument("--value-epochs", type=int, default=2)
+    p.add_argument("--value-lr", type=float, default=3e-4)
     p.add_argument("--device", default="cuda")
     p.add_argument("--seed", type=int, default=20261231)
     a = p.parse_args(argv)
@@ -62,10 +66,43 @@ def main(argv=None):
         rewards.append(win if a.reward == "win" else profit)
     rewards = np.asarray(rewards, dtype=np.float32)
     baseline = float(np.mean([w for _, w in results.values()]))
-    advantages = torch.from_numpy(rewards - baseline).float()
+    obs_all = [d[1] for d in decisions]
     print(json.dumps({"decisions": len(decisions), "tournaments": len(results),
                       "win_rate": baseline, "reward_std": float(rewards.std())}),
           file=sys.stderr, flush=True)
+    if a.value:
+        value = build_value().to(dev)
+        vopt = torch.optim.AdamW(value.parameters(), lr=a.value_lr, weight_decay=1e-5)
+        target = torch.from_numpy(rewards).float()
+        vrng = np.random.default_rng(a.seed ^ 0x5A1E)
+        value.train()
+        for vepoch in range(1, a.value_epochs + 1):
+            vperm = vrng.permutation(len(obs_all))
+            vsum = 0.0
+            for k in range(0, len(vperm), a.batch):
+                ix = vperm[k:k + a.batch]
+                x = collate([obs_all[i] for i in ix], dev)
+                pred = value(*x).float()
+                loss = ((pred - target[ix].to(dev)) ** 2).mean()
+                vopt.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(value.parameters(), 1.0)
+                vopt.step()
+                vsum += float(loss.detach()) * len(ix)
+            print(json.dumps({"value_epoch": vepoch, "mse": vsum / max(1, len(vperm))}),
+                  file=sys.stderr, flush=True)
+        value.eval()
+        with torch.no_grad():
+            vpred = torch.zeros(len(obs_all))
+            for k in range(0, len(obs_all), a.batch):
+                x = collate(obs_all[k:k + a.batch], dev)
+                vpred[k:k + a.batch] = value(*x).float().cpu()
+        advantages = (torch.from_numpy(rewards).float() - vpred)
+        print(json.dumps({"value_baseline_mean": float(vpred.mean()),
+                          "value_baseline_std": float(vpred.std())}), file=sys.stderr, flush=True)
+        torch.jit.save(torch.jit.script(value.eval()), str(a.out) + ".value")
+    else:
+        advantages = torch.from_numpy(rewards - baseline).float()
 
     model = torch.jit.load(str(a.model), map_location=dev)
     for q in model.parameters():
