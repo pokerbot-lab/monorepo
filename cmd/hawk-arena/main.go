@@ -196,6 +196,10 @@ func main() {
 		huSeat      = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
 		headsUp     = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
 		poolSocket  = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
+		preflopPath = flag.String("preflop-model", "", "policy used for the preflop street only")
+		preflopSeat = flag.Int("preflop-seat", 0, "player index that gets the preflop model")
+		recordPath  = flag.String("record", "", "write tracked-seat trajectories (JSONL, .gz supported)")
+		recordSeat  = flag.Int("record-seat", 0, "player index whose decisions are recorded")
 	)
 	flag.Parse()
 	var paths []string
@@ -232,6 +236,15 @@ func main() {
 	}
 	rules.ExactBlindClock = true
 	resetStats(3)
+	var rec *recorder
+	if *recordPath != "" {
+		var rerr error
+		rec, rerr = openRecorder(*recordPath, *recordSeat)
+		if rerr != nil {
+			panic(rerr)
+		}
+		defer rec.close()
+	}
 	cache := map[string]inferenceServer{}
 	agents := make([]inferenceServer, 0, 3)
 	for _, path := range paths {
@@ -262,6 +275,19 @@ func main() {
 		clients[i] = &brokerClient{broker: b, server: agents[i]}
 		resolve[i] = clients[i].act
 	}
+	if *preflopPath != "" && *preflopSeat >= 0 && *preflopSeat < len(clients) {
+		if shared := cache[*preflopPath]; shared != nil {
+			clients[*preflopSeat].preflop = &brokerClient{broker: brokers[0], server: shared}
+		} else {
+			o, perr := newOracle(*python, *preflopPath)
+			if perr != nil {
+				panic(perr)
+			}
+			b := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
+			clients[*preflopSeat].preflop = &brokerClient{broker: b, server: o}
+			defer b.Close()
+		}
+	}
 	var resolver *river.Resolver
 	if *huIter > 0 {
 		resolver, e = river.New(river.Config{Iterations: *huIter, MaxNodes: *huNodes,
@@ -287,6 +313,7 @@ func main() {
 			defer wg.Done()
 			rng := poker.RNG(poker.Seed(*seed, uint64(w)))
 			for id := range jobs {
+				tour := int64(w)<<32 | int64(id)
 				if *headsUp {
 					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
@@ -294,14 +321,19 @@ func main() {
 					for state.Winner() == -1 && handCount < 1000 {
 						var before [poker.Seats]int
 						for seat := 0; seat < poker.Seats; seat++ {
-							before[seat] = state.Players[seat].Stack
+							before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 						}
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
-							slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
+							slot, logp, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
 							if er != nil {
 								panic(er)
+							}
+							if rec != nil {
+								if ob, oerr := proto.Marshal(state.Observation()); oerr == nil {
+									rec.decision(tour, seatPlayer[actor], street, ob, slot, logp)
+								}
 							}
 							grid, _ := state.Grid()
 							trace = append(trace, traceAction{seat: actor, street: street, kind: grid[slot].Kind, toCall: toCall})
@@ -321,6 +353,17 @@ func main() {
 						handCount++
 					}
 					winner := state.Winner()
+					var p0 int64
+					for seat := 0; seat < 2; seat++ {
+						if seatPlayer[seat] == 0 {
+							p0 = int64(state.Players[seat].Stack - 500)
+						}
+					}
+					win0 := 0
+					if winner >= 0 && seatPlayer[winner] == 0 {
+						win0 = 1
+					}
+					rec.result(tour, float64(p0)/20, win0)
 					mu.Lock()
 					for seat := 0; seat < 2; seat++ {
 						hands[seatPlayer[seat]] += int64(handCount)
@@ -346,15 +389,21 @@ func main() {
 					}
 					var before [poker.Seats]int
 					for seat := 0; seat < poker.Seats; seat++ {
-						before[seat] = state.Players[seat].Stack
+						// Stack already excludes the posted blinds; Paid holds them.
+						before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 					}
 					live := state.Active()
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()
-						slot, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
+						slot, logp, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
 						if er != nil {
 							panic(er)
+						}
+						if rec != nil {
+							if ob, oerr := proto.Marshal(state.Observation()); oerr == nil {
+								rec.decision(tour, seatPlayer[actor], street, ob, slot, logp)
+							}
 						}
 						grid, _ := state.Grid()
 						trace = append(trace, traceAction{seat: actor, street: street, kind: grid[slot].Kind, toCall: toCall})
@@ -372,6 +421,18 @@ func main() {
 					handCount++
 				}
 				winner := state.Winner()
+				var p0 int64
+				for seat := 0; seat < poker.Seats; seat++ {
+					if seatPlayer[seat] == 0 {
+						p0 = int64(state.Players[seat].Stack - 500)
+						break
+					}
+				}
+				win0 := 0
+				if winner >= 0 && seatPlayer[winner] == 0 {
+					win0 = 1
+				}
+				rec.result(tour, float64(p0)/20, win0)
 				mu.Lock()
 				for p := 0; p < 3; p++ {
 					hands[p] += int64(handCount)

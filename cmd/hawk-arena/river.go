@@ -37,11 +37,15 @@ func networkDistribution(values [poker.ActionCount]float32, legal uint8) cfr.Dis
 }
 
 type brokerClient struct {
-	broker *batchbroker.Broker
-	server inferenceServer
+	broker  *batchbroker.Broker
+	server  inferenceServer
+	preflop *brokerClient
 }
 
 func (c *brokerClient) act(ctx context.Context, s poker.State, _ []byte) (cfr.Distribution, error) {
+	if c.preflop != nil && s.Street == 0 {
+		return c.preflop.act(ctx, s, nil)
+	}
 	o, err := proto.Marshal(s.Observation())
 	if err != nil {
 		return cfr.Distribution{}, err
@@ -107,10 +111,10 @@ func riverAgent(resolver *river.Resolver, client *brokerClient, tokens chan stru
 
 // chooseAgent samples an action from a cfr.Agent and renormalizes over the
 // legal grid, mirroring choose() for the broker path.
-func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand) (int, error) {
+func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand) (int, float64, error) {
 	d, err := a(ctx, s, nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	_, legal := s.Grid()
 	var total float64
@@ -122,10 +126,14 @@ func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand
 		total += d[i]
 	}
 	if total <= 0 {
-		return 0, fmt.Errorf("empty policy")
+		return 0, 0, fmt.Errorf("empty policy")
 	}
 	for i := range d {
 		d[i] /= total
 	}
-	return vr.Draw(vr.Distribution(d), legal, rng.Float64())
+	slot, derr := vr.Draw(vr.Distribution(d), legal, rng.Float64())
+	if derr != nil {
+		return 0, 0, derr
+	}
+	return slot, math.Log(d[slot]), nil
 }
