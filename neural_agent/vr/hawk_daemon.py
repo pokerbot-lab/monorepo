@@ -76,6 +76,15 @@ POOL = None
 
 def run_train(module_name, args, extra_env=None):
     module = __import__(module_name, fromlist=["main"])
+    # Training and inference never overlap in the loop, so the resident pool is
+    # evicted first: five reference models plus a microbatch of activations do
+    # not fit next to a full model pool on an 8 GB card.
+    with POOL.lock:
+        if POOL.models:
+            print(f"pool: evict {len(POOL.models)} models for training", file=sys.stderr, flush=True)
+            POOL.models.clear()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     saved = {}
     for key, value in (extra_env or {}).items():
         saved[key] = os.environ.get(key)

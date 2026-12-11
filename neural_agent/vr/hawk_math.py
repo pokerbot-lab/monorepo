@@ -32,11 +32,22 @@ def awr_target(base_probabilities, advantages, legal, tau, clip=0.15):
     return torch.softmax(logp + advantages.clamp(-clip, clip) / tau, -1)
 
 
-def rnad_target(probabilities, advantages, legal, eta, scale, reg_probabilities, eta_reg):
+def rnad_target(probabilities, advantages, legal, eta, scale, reg_probabilities, eta_reg,
+                parent_probabilities=None, eta_step=0.0):
+    """R-NaD step with a double anchor: to pi_reg and to the previous iterate.
+
+    The step term (log pi_k - log pi_{k-1}) is what keeps the update small and
+    stable; the V9 reference used eta_reg 0.012-0.022 and eta_step 0.014-0.024.
+    """
     logp = masked_log_probs(probabilities, legal)
     logr = masked_log_probs(reg_probabilities, legal)
     anchor = torch.where(legal, logp - logr, torch.zeros_like(logp))
-    return torch.softmax(logp + eta * advantages / scale.clamp_min(1e-6) - eta_reg * anchor, -1)
+    extra = torch.zeros_like(logp)
+    if parent_probabilities is not None and eta_step > 0:
+        logprev = masked_log_probs(parent_probabilities, legal)
+        step = torch.where(legal, logp - logprev, torch.zeros_like(logp))
+        extra = -eta_step * step
+    return torch.softmax(logp + eta * advantages / scale.clamp_min(1e-6) - eta_reg * anchor + extra, -1)
 
 
 def masked_cross_entropy(target, log_probs, legal):

@@ -71,6 +71,9 @@ current_share="${HAWK_CURRENT_SHARE:-0.60}"
 br_share="${HAWK_BR_SHARE:-0.25}"
 hof_share="${HAWK_HOF_SHARE:-0.10}"
 br_weights="${HAWK_BR_WEIGHTS:-0.5,0.3,0.2}"
+preflop_hands="${HAWK_PREFLOP_HANDS:-0}"
+preflop_weight="${HAWK_PREFLOP_WEIGHT:-1.0}"
+flop_weight="${HAWK_FLOP_WEIGHT:-1.0}"
 reg_every="${HAWK_REG_EVERY:-5}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
@@ -96,6 +99,16 @@ for i in $(seq "$start_cycle" "$cycles"); do
     args+=(--critic "$HAWK_CRITIC" --critic-blend "${HAWK_CRITIC_BLEND:-0.35}")
   fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${args[@]}"
+  if (( preflop_hands > 0 )); then
+    echo "=== cycle $i preflop roots $preflop_hands" >&2
+    pre_args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
+      --out "$rows/preflop" --hands "$preflop_hands" --workers "$workers" --iteration "$i" \
+      --seed "$((424242 + 7919))" --device cuda --rollouts 4 --runouts "$runouts")
+    pre_args+=(--br-dir "$work/br-pool" --br-limit 3)
+    pre_args+=(--current-share "$current_share" --br-share "$br_share" --hof-share "$hof_share" --br-weights "$br_weights")
+    if [[ -n $hof ]]; then pre_args+=(--hof-dir "$hof" --hof-limit 2); fi
+    env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "${pre_args[@]}"
+  fi
   echo "=== cycle $i collect fresh holdout" >&2
   curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"stage\":\"holdout\",\"detail\":\"fresh holdout\",\"done\":0,\"total\":$hold_hands}" >/dev/null || true
@@ -110,13 +123,18 @@ for i in $(seq "$start_cycle" "$cycles"); do
   if [[ -f "$work/train-$((i - 1))/model-1.pt" ]]; then
     prev_arg+=(--previous "$work/train-$((i - 1))/model-1.pt")
   fi
+  if [[ -f "$work/train-$((i - 2))/model-1.pt" ]]; then
+    prev_arg+=(--parent "$work/train-$((i - 2))/model-1.pt")
+  fi
   echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg)" >&2
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs "$epochs" \
       --lr "$lr" --lr-min "$lr_min" --lr-head "$lr_head" \
-      --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" --weight-decay 1e-5 \
+      --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" \
+      --eta-step "${HAWK_ETA_STEP:-0}" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
+      --preflop-weight "$preflop_weight" --flop-weight "$flop_weight" \
       --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}" ${HAWK_AGGREGATE:+--aggregate}
   model="$work/train-$i/model-1.pt"
   entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)

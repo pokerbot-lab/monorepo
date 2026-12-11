@@ -16,6 +16,7 @@ from .fit import configure_device
 from .hawk_math import age_weights, awr_target, br_target, masked_cross_entropy, masked_log_probs, mirror_target, policy_entropy, regret_target, rnad_target
 from .hawk_replay import load_all, load_reservoir
 from .observations import collate
+from ..proto.lab_pb2 import Observation
 
 
 def mix_advantage(advantages, inputs, critic, blend):
@@ -29,6 +30,14 @@ def mix_advantage(advantages, inputs, critic, blend):
     with torch.no_grad():
         predicted = critic(*inputs).float()
     return (1.0 - blend) * advantages + blend * predicted
+
+
+def observation_street(observation):
+    """0 preflop, 1 flop, 2 turn, 3 river."""
+    o = Observation.FromString(observation)
+    if not o.history:
+        return 0
+    return min(max(o.history[2::6]), 3)
 
 
 def build_dataset(rows, aggregate=False):
@@ -85,7 +94,7 @@ class RegretBook:
                             regrets=np.stack([item[1] for item in self.entries.values()], axis=0))
 
 
-def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0, critic=None, critic_blend=0.0):
+def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0, critic=None, critic_blend=0.0, parent_model=None, eta_step=0.0):
     total = ce = correct = eligible = n = 0
     entropy = 0.0
     with torch.no_grad():
@@ -100,7 +109,9 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
                 scale = a.std().clamp_min(1e-6) if adv_scale <= 0 else torch.tensor(adv_scale, device=dev)
                 if reg_model is not None and eta_reg > 0:
                     reg_policy = reg_model(*x).float()
-                    target = rnad_target(target_policy, a, legal, eta, scale, reg_policy, eta_reg)
+                    parent_policy = parent_model(*x).float() if parent_model is not None else None
+                    target = rnad_target(target_policy, a, legal, eta, scale, reg_policy, eta_reg,
+                                         parent_policy, eta_step)
                 else:
                     target = mirror_target(target_policy, a, legal, eta, scale)
             elif mode == "awr":
@@ -123,7 +134,8 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
 
 
 def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model, eta_reg,
-                 adv_scale=0.0, batch=512, prev_model=None, critic=None, critic_blend=0.0):
+                 adv_scale=0.0, batch=512, prev_model=None, critic=None, critic_blend=0.0,
+                 parent_model=None, eta_step=0.0):
     """Measure how far one cycle actually moves the policy.
 
     `target_shift` is the logit distance the R-NaD target asks for; `drift_reg`
@@ -146,7 +158,8 @@ def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model
             reg_policy = reg_model(*x).float()
             count = legal.float().sum(1).clamp_min(1.0)
             scale = a.std().clamp_min(1e-6) if adv_scale <= 0 else torch.tensor(adv_scale, device=dev)
-            target = rnad_target(base, a, legal, eta, scale, reg_policy, eta_reg)
+            parent_policy = parent_model(*x).float() if parent_model is not None else None
+            target = rnad_target(base, a, legal, eta, scale, reg_policy, eta_reg, parent_policy, eta_step)
             logp = masked_log_probs(p, legal)
             logbase = masked_log_probs(base, legal)
             logreg = masked_log_probs(reg_policy, legal)
@@ -201,8 +214,14 @@ def main(argv=None):
     p.add_argument("--eta-reg", type=float, default=0.0, help="R-NaD anchor strength")
     p.add_argument("--reg-reference", type=Path, default=None, help="frozen R-NaD anchor policy")
     p.add_argument("--previous", type=Path, default=None, help="previous checkpoint for drift diagnostics")
+    p.add_argument("--parent", type=Path, default=None, help="policy from two cycles back for the R-NaD step term")
+    p.add_argument("--eta-step", type=float, default=0.0, help="weight of the log pi_k - log pi_{k-1} term")
     p.add_argument("--critic", type=Path, default=None, help="TorchScript advantage critic mixed into the in-memory target")
     p.add_argument("--critic-blend", type=float, default=0.0, help="critic weight in the in-memory advantage blend")
+    p.add_argument("--preflop-weight", type=float, default=1.0, help="loss weight multiplier for preflop rows")
+    p.add_argument("--flop-weight", type=float, default=1.0, help="loss weight multiplier for flop rows")
+    p.add_argument("--turn-weight", type=float, default=1.0, help="loss weight multiplier for turn rows")
+    p.add_argument("--river-weight", type=float, default=1.0, help="loss weight multiplier for river rows")
     p.add_argument("--adv-scale", type=float, default=0.0,
                    help="fixed advantage scale; 0 standardizes by the per-batch std")
     p.add_argument("--mode", choices=["mirror", "br", "regret", "awr"], default="mirror")
@@ -269,6 +288,11 @@ def main(argv=None):
         obs, adv, weights = [obs[i] for i in train], adv[train], weights[train]
     if not obs:
         raise SystemExit("empty training corpus")
+    street_multipliers = [a.preflop_weight, a.flop_weight, a.turn_weight, a.river_weight]
+    if any(w != 1.0 for w in street_multipliers):
+        street = torch.tensor([street_multipliers[observation_street(o)] for o in obs], dtype=torch.float32)
+        weights = weights * street
+        print(json.dumps({"street_weights": street_multipliers, "rows": len(obs)}), file=sys.stderr, flush=True)
     planned_steps = ((len(obs) + a.batch - 1) // a.batch) * a.epochs
 
     model = torch.jit.load(str(a.model), map_location=dev)
@@ -288,6 +312,11 @@ def main(argv=None):
     if a.reg_reference is not None:
         reg_model = torch.jit.load(str(a.reg_reference), map_location=dev).eval()
         for q in reg_model.parameters():
+            q.requires_grad_(False)
+    parent_model = None
+    if a.parent is not None:
+        parent_model = torch.jit.load(str(a.parent), map_location=dev).eval()
+        for q in parent_model.parameters():
             q.requires_grad_(False)
     prev_model = None
     if a.previous is not None:
@@ -358,7 +387,9 @@ def main(argv=None):
                         target_policy = target_model(*x).float()
                         if reg_model is not None and a.eta_reg > 0:
                             reg_policy = reg_model(*x).float()
-                            target = rnad_target(target_policy, target_adv_mb, legal, a.eta, scale, reg_policy, a.eta_reg)
+                            parent_policy = parent_model(*x).float() if parent_model is not None else None
+                            target = rnad_target(target_policy, target_adv_mb, legal, a.eta, scale, reg_policy,
+                                                 a.eta_reg, parent_policy, a.eta_step)
                         else:
                             target = mirror_target(target_policy, target_adv_mb, legal, a.eta, scale)
                 elif a.mode == "regret":
@@ -407,11 +438,13 @@ def main(argv=None):
         metrics = evaluate(model, target_model, hold_obs, hold_adv, hold_weights, dev, a.eta,
                            mode=a.mode, temperature=a.br_temperature, reference_model=reference_model,
                            awr_tau=a.awr_tau, awr_clip=a.awr_clip, reg_model=reg_model, eta_reg=a.eta_reg,
-                           adv_scale=a.adv_scale, critic=critic_model, critic_blend=critic_blend)
+                           adv_scale=a.adv_scale, critic=critic_model, critic_blend=critic_blend,
+                           parent_model=parent_model, eta_step=a.eta_step)
         if reg_model is not None and a.eta_reg > 0 and a.mode == "mirror":
             metrics["drift"] = drift_report(model, target_model, hold_obs, hold_adv, hold_weights, dev,
                                             a.eta, reg_model, a.eta_reg, adv_scale=a.adv_scale,
-                                            prev_model=prev_model, critic=critic_model, critic_blend=critic_blend)
+                                            prev_model=prev_model, critic=critic_model, critic_blend=critic_blend,
+                                            parent_model=parent_model, eta_step=a.eta_step)
             print(json.dumps({"drift": metrics["drift"]}), file=sys.stderr, flush=True)
         model.train()
         row = dict(iteration=current, epoch=epoch, train_loss=loss_sum / max(1, steps),
