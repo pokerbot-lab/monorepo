@@ -2,6 +2,7 @@
 # Measure one policy against the baseline at decision-grade precision.
 #
 #   3-max: 16384 tournaments vs 2 x baseline   (SE ~ 0.37pp)
+# --workers 64 is part of the protocol: the hand seed mixes the worker index.
 #   HU:    16384 matches     vs baseline       (SE ~ 0.39pp)
 #
 # Prints a markdown row and appends it to results.md.

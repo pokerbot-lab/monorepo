@@ -21,6 +21,9 @@ mkdir -p "$work/bin" "$work/br-rows" "$work/br-archive" "$work/br-pool"
 go build -o "$work/bin/hawk-collect" ./cmd/hawk-collect
 go build -o "$work/bin/hawk-arena" ./cmd/hawk-arena
 br="$work/br.pt"
+# The exploiter target: defaults to the policy being forked, but can be pinned
+# to a fixed opponent (for example the baseline) to train a best response.
+opponent="${HAWK_BR_OPPONENT:-$current}"
 api="${HAWK_API:-http://127.0.0.1:8788}"
 run_name="${POKERLAB_HAWK_RUN:-vr-hawk-v24}"
 if [[ -f $br ]]; then
@@ -44,12 +47,14 @@ br_hu_mix="${HAWK_BR_HU_MIX:-0}"
 br_spread_min="${HAWK_BR_SPREAD_MIN:-0}"
 br_tau="${HAWK_BR_TAU:-0.045}"
 awr_clip="${HAWK_BR_AWR_CLIP:-0.15}"
+br_mode="${HAWK_BR_MODE:-awr}"
+mode_tau="${HAWK_BR_MODE_TAU:-0.5}"
 br_freeze_feature="${HAWK_BR_FREEZE_FEATURE:-0}"
 for round in $(seq 1 "$br_rounds"); do
   rows="$work/br-rows/$iteration-$round"; train="$work/br-train-$iteration-$round"
   rm -rf "$rows" "$train"
   echo "=== BR round $round / $br_rounds: collect $hands" >&2
-  collect_args=(--python "$py" --model "$br" --a2 "$current" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts" --hu-mix "$br_hu_mix" --successful-roots)
+  collect_args=(--python "$py" --model "$br" --a2 "$opponent" --opponents v2 --out "$rows" --rollouts "$br_rollouts" --runouts "$br_runouts" --hu-mix "$br_hu_mix" --successful-roots)
   if [[ $br_tournament == 1 ]]; then collect_args+=(--br-tournament); fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${collect_args[@]}" \
     --hands "$hands" --workers 256 --iteration "$iteration" --seed "$((900000 + iteration*10 + round))" --device cuda
@@ -60,7 +65,7 @@ for round in $(seq 1 "$br_rounds"); do
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir 1000000 --epochs "$br_epochs" --batch 256 --microbatch 256 \
-      --mode awr --aggregate --awr-tau "$awr_tau" --awr-clip "$awr_clip" --spread-weight-min "$br_spread_min" --br-temperature "$temperature" \
+      --mode "$br_mode" --aggregate --awr-tau "$awr_tau" --awr-clip "$awr_clip" --spread-weight-min "$br_spread_min" --br-temperature "$mode_tau" \
       --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round" "${freeze_arg[@]}"
@@ -68,12 +73,14 @@ for round in $(seq 1 "$br_rounds"); do
 done
 
 tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
-workers="${HAWK_BR_ARENA_WORKERS:-128}"
+# 64 workers keeps every arena on the same seed stream as hawk-measure.sh;
+# the tournament seed mixes the worker index, so the worker count must match.
+workers="${HAWK_BR_ARENA_WORKERS:-64}"
 min_rate="${HAWK_BR_MIN_WIN_RATE:-0.345}"
 hu_rate="${HAWK_BR_HU_GATE:-0.50}"
 echo "=== BR arena: $tournaments tournaments vs current" >&2
 arena_json="$work/br-arena-$iteration.json"
-arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$current" \
+arena_out=$("$work/bin/hawk-arena" --python "$py" --challenger "$br" --opponent "$opponent" \
   --tournaments "$tournaments" --workers "$workers" --json "$arena_json" --label br --lineup "BR / current / current" --names "BR,current,current" 2>&1 | tail -1)
 echo "$arena_out" >&2
 win=$(printf '%s\n' "$arena_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
@@ -87,7 +94,7 @@ fi
 se=$(awk -v w="$win" -v n="$tournaments" 'BEGIN { printf "%.6f", sqrt(w * (1 - w) / n) }')
 hu_tournaments="${HAWK_BR_HU_MATCHES:-4096}"
 hu_json="$work/br-hu-$iteration.json"
-hu_out=$("$work/bin/hawk-arena" --python "$py" --heads-up --challenger "$br" --opponent "$current" \
+hu_out=$("$work/bin/hawk-arena" --python "$py" --heads-up --challenger "$br" --opponent "$opponent" \
   --tournaments "$hu_tournaments" --workers "$workers" --json "$hu_json" --label br-hu \
   --lineup "BR / current" --names "BR,current,current" 2>&1 | tail -1)
 echo "$hu_out" >&2
