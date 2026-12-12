@@ -444,6 +444,7 @@ type collectConfig struct {
 	riverNodes      int
 	riverTau        float64
 	wtaTable        *wta.Table
+	streetQuota     *streetQuota
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -908,11 +909,21 @@ func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, 
 	st.mergeUnique.Add(int64(merged.unique()))
 	st.mergeMulti.Add(int64(merged.multi()))
 	examples := merged.examples(cfg.iteration)
+	street := -1
+	if cfg.streetQuota != nil {
+		street = cfg.streetQuota.pick()
+	}
 	keep := examples[:0]
 	for _, e := range examples {
+		if street >= 0 && observationStreet(e.Observation) != street {
+			continue
+		}
 		if c.allow(e) {
 			keep = append(keep, e)
 		}
+	}
+	if cfg.streetQuota != nil {
+		cfg.streetQuota.record(street, len(keep))
 	}
 	for _, e := range keep {
 		if err := emit(e); err != nil {
@@ -1255,6 +1266,7 @@ func main() {
 		riverHands    = flag.Int("river-hands", 32, "hands solved per river subgame when using --river-in-target")
 		wtaPath       = flag.String("wta-table", "", "win-probability table for terminal values")
 		wtaNetPath    = flag.String("wta-net", "", "residual win-probability network evaluated per runout")
+		streetQuotas  = flag.String("street-quotas", "", "target street mix in percent, e.g. 32,24,22,22")
 		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
@@ -1294,6 +1306,13 @@ func main() {
 		panic(err)
 	}
 	rules.ExactBlindClock = true
+	quota, qerr := newStreetQuota(*streetQuotas)
+	if qerr != nil {
+		panic(qerr)
+	}
+	if quota != nil {
+		fmt.Fprintf(os.Stderr, "hawk-collect: street quotas %s\n", *streetQuotas)
+	}
 	var wtaTable *wta.Table
 	if *wtaPath != "" {
 		wtaTable, err = wta.Load(*wtaPath)
@@ -1415,7 +1434,8 @@ func main() {
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
 		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
-		wtaTable: wtaTable,
+		wtaTable:    wtaTable,
+		streetQuota: quota,
 	}); err != nil {
 		panic(err)
 	}

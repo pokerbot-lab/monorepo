@@ -19,9 +19,10 @@ bin="${HAWK_ARENA_BIN:-/tmp/opencode/hawk-arena-measure}"
   exit 2
 }
 go build -o "$bin" ./cmd/hawk-arena
-three=$("$bin" --python "$py" --players "$model,$a2,$a2" --tournaments 16384 --workers 64 \
+tours="${HAWK_MEASURE_TOURNAMENTS:-16384}"
+three=$("$bin" --python "$py" --players "$model,$a2,$a2" --tournaments "$tours" --workers 64 \
   --label "$tag" --names "$tag,baseline,baseline" 2>&1 | sed -n 's/.*win_rate=\([0-9.]*\) bb_per_hand=\([0-9.-]*\).*/\1 \2/p')
-hu=$("$bin" --python "$py" --heads-up --challenger "$model" --opponent "$a2" --tournaments 16384 \
+hu=$("$bin" --python "$py" --heads-up --challenger "$model" --opponent "$a2" --tournaments "$tours" \
   --workers 64 --label "$tag-hu" --names "$tag,baseline,baseline" 2>&1 | sed -n 's/.*win_rate=\([0-9.]*\) bb_per_hand=\([0-9.-]*\).*/\1 \2/p')
 set -- $three
 w3=${1:-0}; b3=${2:-0}
