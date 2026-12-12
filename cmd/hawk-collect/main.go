@@ -445,6 +445,7 @@ type collectConfig struct {
 	riverTau        float64
 	wtaTable        *wta.Table
 	streetQuota     *streetQuota
+	stackPool       []int
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -546,10 +547,21 @@ func collect(ctx context.Context, cfg collectConfig) error {
 					}
 					target := targetHand(rng)
 					table := cfg.pool.table(seat, rng)
+					stack := 0
+					if n := len(cfg.stackPool); n > 0 {
+						stack = cfg.stackPool[rng.IntN(n)]
+					}
 					start := poker.New(cfg.rules, seed)
+					if stack > 0 {
+						start = poker.NewWithStack(cfg.rules, seed, stack)
+					}
 					if hu {
 						pick := huStacks[rng.IntN(len(huStacks))]
-						start = poker.NewHeadsUp(cfg.rules, seed, pick[0], rng.IntN(3))
+						hero := pick[0]
+						if stack > 0 {
+							hero = hero * stack / cfg.rules.StartingStack
+						}
+						start = poker.NewHeadsUp(cfg.rules, seed, hero, rng.IntN(3))
 					}
 					var rows []cfr.Example
 					var actions cfr.TraversalActions
@@ -1006,7 +1018,14 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 					}
 					target := targetHand(rng)
 					table := cfg.pool.table(seat, rng)
+					stack := 0
+					if n := len(cfg.stackPool); n > 0 {
+						stack = cfg.stackPool[rng.IntN(n)]
+					}
 					startState := poker.New(cfg.rules, seed)
+					if stack > 0 {
+						startState = poker.NewWithStack(cfg.rules, seed, stack)
+					}
 					if hu {
 						pick := huStacks[rng.IntN(len(huStacks))]
 						startState = poker.NewHeadsUp(cfg.rules, seed, pick[0], rng.IntN(3))
@@ -1084,16 +1103,22 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 					}
 					rivalsList := make([][poker.Seats][2]poker.Card, k)
 					logw := make([]float64, k)
+					// Particle zero is the deal that actually happened, as in the
+					// reference particle filter.
+					rivalsList[0] = trueRivals(startState, view)
+					prng0 := poker.RNG(poker.Seed(seed, 41, 0))
+					_ = prng0
 					for pi := 0; pi < k; pi++ {
-						prng := poker.RNG(poker.Seed(seed, 41, uint64(pi)))
-						rivalsList[pi] = sampleRivals(view, prng)
+						if pi > 0 {
+							rivalsList[pi] = sampleRivals(view, poker.RNG(poker.Seed(seed, 41, uint64(pi))))
+						}
 						lw, err := prefixLogLikelihood(ctx, view, table, seat, rivalsList[pi])
 						if err != nil {
 							return err
 						}
 						logw[pi] = lw
 					}
-					selected := selectParticles(logw, cfg.rollouts, poker.RNG(poker.Seed(seed, 43, uint64(seat))))
+					selected := selectStratified(logw, cfg.rollouts, poker.RNG(poker.Seed(seed, 43, uint64(seat))))
 					selectedN.Add(int64(len(selected)))
 					worlds := 0
 					for _, idx := range selected {
@@ -1267,6 +1292,7 @@ func main() {
 		wtaPath       = flag.String("wta-table", "", "win-probability table for terminal values")
 		wtaNetPath    = flag.String("wta-net", "", "residual win-probability network evaluated per runout")
 		streetQuotas  = flag.String("street-quotas", "", "target street mix in percent, e.g. 32,24,22,22")
+		stackPoolFlag = flag.String("stack-pool", "", "comma separated starting stacks, e.g. 300,500")
 		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
@@ -1312,6 +1338,21 @@ func main() {
 	}
 	if quota != nil {
 		fmt.Fprintf(os.Stderr, "hawk-collect: street quotas %s\n", *streetQuotas)
+	}
+	var stackPool []int
+	for _, part := range strings.Split(*stackPoolFlag, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		v, perr := strconv.Atoi(part)
+		if perr != nil || v <= 0 {
+			panic(fmt.Sprintf("invalid stack pool entry %q", part))
+		}
+		stackPool = append(stackPool, v)
+	}
+	if len(stackPool) > 0 {
+		fmt.Fprintf(os.Stderr, "hawk-collect: starting stacks %v\n", stackPool)
 	}
 	var wtaTable *wta.Table
 	if *wtaPath != "" {
@@ -1436,6 +1477,7 @@ func main() {
 		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
 		wtaTable:    wtaTable,
 		streetQuota: quota,
+		stackPool:   stackPool,
 	}); err != nil {
 		panic(err)
 	}

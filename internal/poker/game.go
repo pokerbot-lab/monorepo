@@ -54,6 +54,26 @@ func New(r Rules, seed uint64) State {
 	return newAt(r, seed, startingStacks(r), 0)
 }
 
+// NewWithStack starts a tournament where every seat begins with the given
+// stack. The spin pools mix 300 and 500 chips, so the fixed rule stack is not
+// enough.
+func NewWithStack(r Rules, seed uint64, stack int) State {
+	var stacks [Seats]int
+	for i := 0; i < r.PlayersAtStart(); i++ {
+		stacks[i] = stack
+	}
+	return newAt(r, seed, stacks, 0)
+}
+
+// Hole exposes a seat's private cards. The collector simulates the deal, so the
+// true opponent hand is known and can serve as particle zero.
+func (s State) Hole(seat int) [2]Card {
+	if seat < 0 || seat >= Seats {
+		return [2]Card{}
+	}
+	return s.holes[seat]
+}
+
 func startingStacks(r Rules) (stacks [Seats]int) {
 	for i := range r.PlayersAtStart() {
 		stacks[i] = r.StartingStack

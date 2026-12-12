@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,7 @@ func main() {
 		recordPath   = flag.String("record", "", "write tracked-seat trajectories (JSONL, .gz supported)")
 		recordSeat   = flag.Int("record-seat", 0, "player index whose decisions are recorded")
 		boundaryPath = flag.String("record-boundaries", "", "write pre-blind stacks per hand boundary with the winner")
+		stackPoolA   = flag.String("stack-pool", "", "comma separated starting stacks, e.g. 300,500")
 	)
 	flag.Parse()
 	var paths []string
@@ -236,6 +238,18 @@ func main() {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
+	var stackPool []int
+	for _, part := range strings.Split(*stackPoolA, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		v, perr := strconv.Atoi(part)
+		if perr != nil || v <= 0 {
+			panic(fmt.Sprintf("invalid stack pool entry %q", part))
+		}
+		stackPool = append(stackPool, v)
+	}
 	resetStats(3)
 	var bounds *boundaryRecorder
 	if *boundaryPath != "" {
@@ -388,7 +402,14 @@ func main() {
 					mu.Unlock()
 					continue
 				}
-				boundary, state := poker.FirstTournamentHand(rules, poker.Seed(*seed, uint64(w), uint64(id), 1))
+				handSeed := poker.Seed(*seed, uint64(w), uint64(id), 1)
+				var boundary poker.HandBoundary
+				var state poker.State
+				if len(stackPool) > 0 {
+					boundary, state = poker.FirstTournamentHandWithStack(rules, handSeed, stackPool[rng.IntN(len(stackPool))])
+				} else {
+					boundary, state = poker.FirstTournamentHand(rules, handSeed)
+				}
 				rot := id % 3
 				var seatPlayer [poker.Seats]int
 				for i := range paths {

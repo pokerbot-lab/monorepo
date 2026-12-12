@@ -29,6 +29,19 @@ func (s State) openingBoundary() (b HandBoundary) {
 // FirstTournamentHand and FollowingTournamentHand expose every opening,
 // including forced hands which settle without a decision. Their returned
 // State can be played with NextInHand, then passed to FollowingTournamentHand.
+// FirstTournamentHandWithStack is FirstTournamentHand for a non-default stack,
+// which the spin pools mix (300 and 500 chips).
+func FirstTournamentHandWithStack(r Rules, seed uint64, stack int) (HandBoundary, State) {
+	var stacks [Seats]int
+	for i := 0; i < r.PlayersAtStart(); i++ {
+		stacks[i] = stack
+	}
+	s := newAtHandStart(r, seed, stacks, 0, 0)
+	b := s.openingBoundary()
+	s.advanceHand((s.BB + 1) % Seats)
+	return b, s
+}
+
 func FirstTournamentHand(r Rules, seed uint64) (HandBoundary, State) {
 	s := newAtHandStart(r, seed, startingStacks(r), 0, 0)
 	b := s.openingBoundary()

@@ -159,7 +159,7 @@ func HandRegretRootFromRollout(ctx context.Context, rules poker.Rules, start pok
 	if err != nil || !regretHandReached(s, seat, target) {
 		return out, err
 	}
-	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, rollout, runouts, emit)
+	return walkSettledHand(ctx, s, seed, seat, iteration, table, target, liveTotal(s), fork, c, tree, rollout, runouts, emit)
 }
 
 // RegretHandStart plays the prefix to the requested target hand and returns
@@ -353,6 +353,16 @@ func (w terminalWalk) record(s poker.State, legal uint8, p, q Distribution,
 
 // settledValue maps a finished hand to the learning target: chip EV, or the
 // change in win probability when a WTA model is installed.
+// liveTotal is the chips in play at this state, which differs between the 300
+// and 500 chip pools.
+func liveTotal(s poker.State) int {
+	total := 0
+	for i := range s.Players {
+		total += s.Players[i].Stack + s.Players[i].Paid
+	}
+	return total
+}
+
 func (w terminalWalk) settledValue(final float64) float64 {
 	if wtaNet != nil {
 		return w.wtaDelta([][poker.Seats]int{{w.chipStart, 0, 0}}, final)
@@ -366,9 +376,10 @@ func (w terminalWalk) settledValue(final float64) float64 {
 // wtaDelta averages the network over the runout stacks and subtracts the win
 // probability of the hand start.
 func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64 {
-	before := wtaNet.WinState(w.wtaStart, w.seat, wtaTotal)
+	total := int(w.chipDenominator)
+	before := wtaNet.WinState(w.wtaStart, w.seat, total)
 	if len(stacks) == 0 {
-		return wtaNet.Win([3]int{w.chipStart, 0, 0}, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, wtaTotal) - before
+		return wtaNet.Win([3]int{w.chipStart, 0, 0}, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, total) - before
 	}
 	var sum float64
 	for _, row := range stacks {
@@ -376,7 +387,7 @@ func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64
 		for i := range v {
 			v[i] = row[i]
 		}
-		sum += wtaNet.Win(v, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, wtaTotal)
+		sum += wtaNet.Win(v, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, total)
 	}
 	return sum/float64(len(stacks)) - before
 }
