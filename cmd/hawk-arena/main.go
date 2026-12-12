@@ -203,6 +203,7 @@ func main() {
 		recordSeat   = flag.Int("record-seat", 0, "player index whose decisions are recorded")
 		boundaryPath = flag.String("record-boundaries", "", "write pre-blind stacks per hand boundary with the winner")
 		stackPoolA   = flag.String("stack-pool", "", "comma separated starting stacks, e.g. 300,500")
+		seedByID     = flag.Bool("seed-by-id", false, "derive the hand seed from the tournament id only, so worker count does not change the sample")
 	)
 	flag.Parse()
 	var paths []string
@@ -403,6 +404,9 @@ func main() {
 					continue
 				}
 				handSeed := poker.Seed(*seed, uint64(w), uint64(id), 1)
+				if *seedByID {
+					handSeed = poker.Seed(*seed, uint64(id), 1)
+				}
 				var boundary poker.HandBoundary
 				var state poker.State
 				if len(stackPool) > 0 {

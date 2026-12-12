@@ -26,4 +26,8 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 [[ -S $socket ]] || { echo "hawk-daemon did not start; see $work/daemon-run.log" >&2; exit 1; }
+# Bound the collector's resident set: the Go heap is small but RSS can grow far
+# beyond it under heavy concurrency.
+export GOMEMLIMIT="${GOMEMLIMIT:-6GiB}"
+export GOGC="${GOGC:-50}"
 HAWK_POOL_SOCKET="$socket" "$@"

@@ -946,6 +946,24 @@ func emitRange(ctx context.Context, cfg collectConfig, st *stats, c *collector, 
 	return nil
 }
 
+// residentMB reports the process RSS, which is what the host actually pays and
+// is not visible from the Go heap alone.
+func residentMB() int64 {
+	data, err := os.ReadFile("/proc/self/statm")
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) < 2 {
+		return 0
+	}
+	pages, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return pages * int64(os.Getpagesize()) >> 20
+}
+
 // collectRange scores postflop decisions against a particle posterior over
 // opponent hands, while keeping preflop rows from the ordinary traversal.
 func collectRange(ctx context.Context, cfg collectConfig) error {
@@ -970,8 +988,11 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 				return
 			case <-t.C:
 				elapsed := time.Since(start)
-				fmt.Printf("progress attempts=%d roots=%d rows=%d aborted=%d elapsed=%s\n",
-					done.Load(), st.success.Load(), st.rows.Load(), st.aborted.Load(), elapsed)
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				fmt.Printf("progress attempts=%d roots=%d rows=%d aborted=%d elapsed=%s heap=%dMB rss=%dMB goroutines=%d\n",
+					done.Load(), st.success.Load(), st.rows.Load(), st.aborted.Load(), elapsed,
+					m.HeapAlloc>>20, residentMB(), runtime.NumGoroutine())
 				if cfg.api != nil {
 					cfg.api.status(hawkstore.Collect{Run: cfg.run, Iteration: cfg.iteration, Stage: "collect",
 						Detail: "Hawk range roots", Done: int(done.Load()), Total: cfg.hands,
