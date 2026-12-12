@@ -176,30 +176,31 @@ func choose(ctx context.Context, s poker.State, b *batchbroker.Broker, rng *rand
 }
 func main() {
 	var (
-		python      = flag.String("python", "", "Python executable")
-		playerList  = flag.String("players", "", "comma-separated three policy paths")
-		challenger  = flag.String("challenger", "", "candidate policy (when --players is absent)")
-		opponent    = flag.String("opponent", "", "opponent policy (when --players is absent)")
-		tournaments = flag.Int("tournaments", 1000, "number of tournaments")
-		workers     = flag.Int("workers", 128, "concurrent tournaments")
-		seed        = flag.Uint64("seed", 9100, "master arena seed")
-		jsonOut     = flag.String("json", "", "optional JSON result path")
-		label       = flag.String("label", "set", "set label")
-		lineup      = flag.String("lineup", "", "human-readable player composition")
-		namesFlag   = flag.String("names", "", "comma-separated player names")
-		huIter      = flag.Int("hu-search-iterations", 0, "CFR+ passes per HU river resolve; 0 disables river search")
-		huNodes     = flag.Int("hu-search-nodes", 256, "river tree node cap")
-		huLikely    = flag.Int("hu-search-likelihood-rows", 16000, "max blueprint likelihood rows per river resolve")
-		huBlend     = flag.Float64("hu-search-blend", 0.5, "solver weight against the blueprint river strategy")
-		huWorkers   = flag.Int("hu-search-workers", 8, "likelihood workers inside one river resolve")
-		huParallel  = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
-		huSeat      = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
-		headsUp     = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
-		poolSocket  = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
-		preflopPath = flag.String("preflop-model", "", "policy used for the preflop street only")
-		preflopSeat = flag.Int("preflop-seat", 0, "player index that gets the preflop model")
-		recordPath  = flag.String("record", "", "write tracked-seat trajectories (JSONL, .gz supported)")
-		recordSeat  = flag.Int("record-seat", 0, "player index whose decisions are recorded")
+		python       = flag.String("python", "", "Python executable")
+		playerList   = flag.String("players", "", "comma-separated three policy paths")
+		challenger   = flag.String("challenger", "", "candidate policy (when --players is absent)")
+		opponent     = flag.String("opponent", "", "opponent policy (when --players is absent)")
+		tournaments  = flag.Int("tournaments", 1000, "number of tournaments")
+		workers      = flag.Int("workers", 128, "concurrent tournaments")
+		seed         = flag.Uint64("seed", 9100, "master arena seed")
+		jsonOut      = flag.String("json", "", "optional JSON result path")
+		label        = flag.String("label", "set", "set label")
+		lineup       = flag.String("lineup", "", "human-readable player composition")
+		namesFlag    = flag.String("names", "", "comma-separated player names")
+		huIter       = flag.Int("hu-search-iterations", 0, "CFR+ passes per HU river resolve; 0 disables river search")
+		huNodes      = flag.Int("hu-search-nodes", 256, "river tree node cap")
+		huLikely     = flag.Int("hu-search-likelihood-rows", 16000, "max blueprint likelihood rows per river resolve")
+		huBlend      = flag.Float64("hu-search-blend", 0.5, "solver weight against the blueprint river strategy")
+		huWorkers    = flag.Int("hu-search-workers", 8, "likelihood workers inside one river resolve")
+		huParallel   = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
+		huSeat       = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
+		headsUp      = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
+		poolSocket   = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
+		preflopPath  = flag.String("preflop-model", "", "policy used for the preflop street only")
+		preflopSeat  = flag.Int("preflop-seat", 0, "player index that gets the preflop model")
+		recordPath   = flag.String("record", "", "write tracked-seat trajectories (JSONL, .gz supported)")
+		recordSeat   = flag.Int("record-seat", 0, "player index whose decisions are recorded")
+		boundaryPath = flag.String("record-boundaries", "", "write pre-blind stacks per hand boundary with the winner")
 	)
 	flag.Parse()
 	var paths []string
@@ -236,6 +237,15 @@ func main() {
 	}
 	rules.ExactBlindClock = true
 	resetStats(3)
+	var bounds *boundaryRecorder
+	if *boundaryPath != "" {
+		var berr error
+		bounds, berr = openBoundaries(*boundaryPath)
+		if berr != nil {
+			panic(berr)
+		}
+		defer bounds.close()
+	}
 	var rec *recorder
 	if *recordPath != "" {
 		var rerr error
@@ -318,11 +328,13 @@ func main() {
 					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
 					handCount := 0
+					var tourStacks [][3]int
 					for state.Winner() == -1 && handCount < 1000 {
 						var before [poker.Seats]int
 						for seat := 0; seat < poker.Seats; seat++ {
 							before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 						}
+						tourStacks = append(tourStacks, [3]int{before[0], before[1], before[2]})
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
@@ -364,6 +376,7 @@ func main() {
 						win0 = 1
 					}
 					rec.result(tour, float64(p0)/20, win0)
+					bounds.tournament(tourStacks, winner)
 					mu.Lock()
 					for seat := 0; seat < 2; seat++ {
 						hands[seatPlayer[seat]] += int64(handCount)
@@ -383,6 +396,7 @@ func main() {
 				}
 				reachedHU := false
 				handCount := 0
+				var tourStacks [][3]int
 				for boundary.Hand != 0 && handCount < 1000 {
 					if state.Active() == 2 {
 						reachedHU = true
@@ -393,6 +407,7 @@ func main() {
 						before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 					}
 					live := state.Active()
+					tourStacks = append(tourStacks, [3]int{before[0], before[1], before[2]})
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()
@@ -433,6 +448,7 @@ func main() {
 					win0 = 1
 				}
 				rec.result(tour, float64(p0)/20, win0)
+				bounds.tournament(tourStacks, winner)
 				mu.Lock()
 				for p := 0; p < 3; p++ {
 					hands[p] += int64(handCount)

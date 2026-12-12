@@ -30,6 +30,7 @@ import (
 	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/wire"
+	"pokerlab/internal/wta"
 )
 
 type oracle struct {
@@ -441,6 +442,7 @@ type collectConfig struct {
 	riverIterations int
 	riverNodes      int
 	riverTau        float64
+	wtaTable        *wta.Table
 }
 
 func collect(ctx context.Context, cfg collectConfig) error {
@@ -1248,6 +1250,7 @@ func main() {
 		riverIters    = flag.Int("river-iterations", 64, "CFR+ passes per solved river target")
 		riverNodesN   = flag.Int("river-nodes", 256, "river tree node cap for solved targets")
 		riverTauF     = flag.Float64("river-tau", 0.05, "temperature turning solved values into a target")
+		wtaPath       = flag.String("wta-table", "", "win-probability table for terminal values")
 		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
@@ -1287,6 +1290,15 @@ func main() {
 		panic(err)
 	}
 	rules.ExactBlindClock = true
+	var wtaTable *wta.Table
+	if *wtaPath != "" {
+		wtaTable, err = wta.Load(*wtaPath)
+		if err != nil {
+			panic(err)
+		}
+		cfr.SetWTA(wtaTable)
+		fmt.Fprintf(os.Stderr, "hawk-collect: WTA terminal values from %s\n", *wtaPath)
+	}
 	if *currentShare < 0 || *brShare < 0 || *hofShare < 0 || *currentShare+*brShare+*hofShare > 1.0001 {
 		fmt.Fprintln(os.Stderr, "--current-share, --br-share and --hof-share must be non-negative and sum to at most one")
 		os.Exit(2)
@@ -1370,6 +1382,7 @@ func main() {
 		seed: *seed, out: *out, cap: *capRows, telemetry: tm, api: api, run: *runID, brTournament: *brTourn,
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
 		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
+		wtaTable: wtaTable,
 	}); err != nil {
 		panic(err)
 	}

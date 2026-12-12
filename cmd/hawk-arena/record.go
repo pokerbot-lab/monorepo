@@ -15,10 +15,10 @@ import (
 // later PPO pass can form importance ratios; one result line closes each
 // tournament episode.
 type recorder struct {
-	mu     sync.Mutex
-	file   *os.File
-	gz     *gzip.Writer
-	buf    *bufio.Writer
+	mu      sync.Mutex
+	file    *os.File
+	gz      *gzip.Writer
+	buf     *bufio.Writer
 	tracked int
 }
 
@@ -32,10 +32,10 @@ type recordDecision struct {
 }
 
 type recordResult struct {
-	Kind    string  `json:"k"`
-	Tour    int64   `json:"t"`
-	Profit  float64 `json:"r"`
-	Winner  int     `json:"w"`
+	Kind   string  `json:"k"`
+	Tour   int64   `json:"t"`
+	Profit float64 `json:"r"`
+	Winner int     `json:"w"`
 }
 
 func openRecorder(path string, tracked int) (*recorder, error) {
@@ -95,4 +95,50 @@ func (r *recorder) close() {
 		r.gz.Close()
 	}
 	r.file.Close()
+}
+
+// boundaryRecorder writes one line per tournament with the pre-blind stacks at
+// every hand boundary and the seat that eventually won. The WTA trainer turns
+// that into P(win | stack) and enforces monotonicity.
+type boundaryRecorder struct {
+	mu sync.Mutex
+	f  *os.File
+	w  *bufio.Writer
+}
+
+type boundaryTournament struct {
+	Stacks [][3]int `json:"s"`
+	Winner int      `json:"w"`
+}
+
+func openBoundaries(path string) (*boundaryRecorder, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	return &boundaryRecorder{f: f, w: bufio.NewWriterSize(f, 1<<20)}, nil
+}
+
+func (r *boundaryRecorder) tournament(stacks [][3]int, winner int) {
+	if r == nil || len(stacks) == 0 {
+		return
+	}
+	body, err := json.Marshal(boundaryTournament{Stacks: stacks, Winner: winner})
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	r.w.Write(body)
+	r.w.WriteByte('\n')
+	r.mu.Unlock()
+}
+
+func (r *boundaryRecorder) close() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.w.Flush()
+	r.f.Close()
 }

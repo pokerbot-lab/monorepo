@@ -2,9 +2,12 @@ package cfr
 
 import (
 	"context"
+	"math"
+
 	"errors"
 	"fmt"
 	"math/bits"
+	"pokerlab/internal/wta"
 
 	"pokerlab/internal/poker"
 )
@@ -13,6 +16,13 @@ const DefaultFullRegretMaxHands = 512
 const DefaultFullRegretMaxActions = 2048
 
 var ErrFullRegretDepth = errors.New("full tournament path exceeded the depth guard")
+
+// wtaTable, when set, replaces the chip-EV terminal value with the change in
+// tournament win probability. A linear table reproduces chip EV exactly.
+var wtaTable *wta.Table
+
+// SetWTA installs the win-probability table for terminal values.
+func SetWTA(t *wta.Table) { wtaTable = t }
 
 type FullRegretLimits struct {
 	Hands, Actions int
@@ -306,6 +316,15 @@ func (w terminalWalk) record(s poker.State, legal uint8, p, q Distribution,
 	return mean, emit(Example{Observation: ob, Target: target[:], Iteration: w.iteration})
 }
 
+// settledValue maps a finished hand to the learning target: chip EV, or the
+// change in win probability when a WTA table is installed.
+func (w terminalWalk) settledValue(final float64) float64 {
+	if wtaTable != nil {
+		return wtaTable.Delta(w.chipStart, int(math.Round(final)))
+	}
+	return (final - float64(w.chipStart)) / w.chipDenominator
+}
+
 func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Action, depth int, key uint64, a int,
 	allowFork bool, stats *FullRegretStats, emit func(Example) error,
 ) (float64, error) {
@@ -319,14 +338,14 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 			n, avg, settled, boards, err = s.NextInHandExactTurn(move, w.seat)
 			if err == nil && settled && boards > 0 {
 				stats.SettledHands++
-				return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+				return w.settledValue(avg), nil
 			}
 		}
 		if err == nil {
 			n, avg, settled, err = s.NextInHandRunouts(move, w.seat, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
 			if err == nil && settled {
 				stats.SettledHands++
-				return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+				return w.settledValue(avg), nil
 			}
 		}
 	} else {
