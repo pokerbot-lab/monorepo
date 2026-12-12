@@ -168,6 +168,10 @@ func (v RiverPublic) payoffs(s State) (out [2][3]float64) {
 	return out
 }
 
+// Payoffs exposes the settlement matrix for a public leaf. River evaluators
+// score terminal states with it instead of the concrete deal.
+func (v RiverPublic) Payoffs(s State) [2][3]float64 { return v.payoffs(s) }
+
 // RiverClosingBranches contains no private cards or source deck. Different
 // showdown outcomes can lead to different chip stacks and future blinds.
 type RiverClosingBranches struct {

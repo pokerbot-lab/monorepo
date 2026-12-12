@@ -59,13 +59,16 @@ gate_arena_tournaments="${HAWK_ARENA_GATE_TOURNAMENTS:-4096}"
 eta="${HAWK_ETA:-0.05}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 eta_reg="${HAWK_ETA_REG:-0.015}"
-epochs="${HAWK_EPOCHS:-1}"
-runouts="${HAWK_RUNOUTS:-16}"
+# The reference V9 uses eta_step = eta_reg + 0.002 across its six-iteration
+# epoch and keeps the step term on; a zero step term was our own shortcut.
+eta_step="${HAWK_ETA_STEP:-$(awk -v r="$eta_reg" 'BEGIN { printf "%.4f", r + 0.002 }')}"
+epochs="${HAWK_EPOCHS:-2}"
+runouts="${HAWK_RUNOUTS:-24}"
 lr="${HAWK_LR:-3e-4}"
 lr_min="${HAWK_LR_MIN:-0}"
 lr_head="${HAWK_LR_HEAD:-1e-4}"
-batch="${HAWK_BATCH:-2048}"
-microbatch="${HAWK_MICROBATCH:-1024}"
+batch="${HAWK_BATCH:-256}"
+microbatch="${HAWK_MICROBATCH:-256}"
 range_particles="${HAWK_RANGE_PARTICLES:-0}"
 current_share="${HAWK_CURRENT_SHARE:-0.60}"
 br_share="${HAWK_BR_SHARE:-0.25}"
@@ -74,7 +77,7 @@ br_weights="${HAWK_BR_WEIGHTS:-0.5,0.3,0.2}"
 preflop_hands="${HAWK_PREFLOP_HANDS:-0}"
 preflop_weight="${HAWK_PREFLOP_WEIGHT:-1.0}"
 flop_weight="${HAWK_FLOP_WEIGHT:-1.0}"
-reg_every="${HAWK_REG_EVERY:-5}"
+reg_every="${HAWK_REG_EVERY:-3}"
 entropy_floor="${HAWK_ENTROPY_FLOOR:-0.05}"
 br="$work/br.pt"
 reg="$work/reg.pt"
@@ -126,13 +129,16 @@ for i in $(seq "$start_cycle" "$cycles"); do
   if [[ -f "$work/train-$((i - 2))/model-1.pt" ]]; then
     prev_arg+=(--parent "$work/train-$((i - 2))/model-1.pt")
   fi
-  echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg)" >&2
+  echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg eta_step=$eta_step)" >&2
+  # The reference fit trains on the current iteration's roots only, sampled
+  # with replacement. Navigating the whole rows/ tree mixed in old iterations
+  # through the quadratic age weights.
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-    "$py" -B -m neural_agent.vr.hawk_v2_train "$work/rows" "$model" "$train" \
+    "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs "$epochs" \
       --lr "$lr" --lr-min "$lr_min" --lr-head "$lr_head" \
       --batch "$batch" --microbatch "$microbatch" --eta "$eta" --reg-reference "$reg" --eta-reg "$eta_reg" \
-      --eta-step "${HAWK_ETA_STEP:-0}" --weight-decay 1e-5 \
+      --eta-step "$eta_step" --weight-decay 1e-5 \
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
       --preflop-weight "$preflop_weight" --flop-weight "$flop_weight" \
       --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}" ${HAWK_AGGREGATE:+--aggregate}

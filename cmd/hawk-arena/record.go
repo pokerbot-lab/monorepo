@@ -109,8 +109,9 @@ type boundaryRecorder struct {
 }
 
 type boundaryTournament struct {
-	// B holds one row per hand boundary: stacks, button, level, clock.
-	B [][6]int `json:"b"`
+	// B holds one row per hand boundary: stacks, button, level, clock, hand,
+	// current BB, next BB, hands to the level, hands per level, start stack.
+	B [][12]int `json:"b"`
 	// M maps each seat to the player index, so the trainer can condition the
 	// win probability on the tracked player instead of pooling both sides.
 	M      [3]int `json:"m"`
@@ -125,7 +126,7 @@ func openBoundaries(path string) (*boundaryRecorder, error) {
 	return &boundaryRecorder{f: f, w: bufio.NewWriterSize(f, 1<<20)}, nil
 }
 
-func (r *boundaryRecorder) tournament(rows [][6]int, seats [poker.Seats]int, winner int) {
+func (r *boundaryRecorder) tournament(rows [][12]int, seats [poker.Seats]int, winner int) {
 	if r == nil || len(rows) == 0 {
 		return
 	}

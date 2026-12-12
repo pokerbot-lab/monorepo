@@ -1310,6 +1310,8 @@ func main() {
 		riverTauF     = flag.Float64("river-tau", 0.05, "temperature turning solved values into a target")
 		riverInTarget = flag.Bool("river-in-target", false, "solve river decisions exactly inside the target walk")
 		riverHands    = flag.Int("river-hands", 32, "hands solved per river subgame when using --river-in-target")
+		riverEval     = flag.String("river-eval", "policy", "river continuation: policy (on-policy tree walk) or cfr (subgame equilibrium)")
+		riverDepth    = flag.Int("river-depth", 6, "on-policy river walk depth before a check-down tail")
 		wtaPath       = flag.String("wta-table", "", "win-probability table for terminal values")
 		wtaNetPath    = flag.String("wta-net", "", "residual win-probability network evaluated per runout")
 		streetQuotas  = flag.String("street-quotas", "", "target street mix in percent, e.g. 32,24,22,22")
@@ -1471,24 +1473,31 @@ func main() {
 	}
 	if *riverInTarget {
 		resolver, rerr := river.New(river.Config{Iterations: *riverIters, MaxNodes: *riverNodesN,
-			MaxLikelihood: 16000, Workers: 4, Blend: 1, Hands: *riverHands})
+			MaxLikelihood: 16000, Workers: 4, Blend: 1, Hands: *riverHands, EvalDepth: *riverDepth})
 		if rerr != nil {
 			panic(rerr)
 		}
+		mode := *riverEval
+		if mode != "policy" && mode != "cfr" {
+			panic(fmt.Errorf("unknown --river-eval %q", mode))
+		}
 		cfr.SetRiverValues(func(state poker.State, seat int) ([poker.ActionCount]float64, bool) {
-			target, ok, err := resolver.SolveTarget(context.Background(), state, current.cfrAgent(), 1)
+			var (
+				values [poker.ActionCount]float64
+				ok     bool
+				err    error
+			)
+			if mode == "policy" {
+				values, ok, err = resolver.Evaluate(context.Background(), state, current.cfrAgent())
+			} else {
+				values, ok, err = resolver.SolveValues(context.Background(), state, current.cfrAgent())
+			}
 			if err != nil || !ok {
 				return [poker.ActionCount]float64{}, false
 			}
-			var values [poker.ActionCount]float64
-			for a, p := range target {
-				if p > 0 {
-					values[a] = math.Log(p)
-				}
-			}
 			return values, true
 		})
-		fmt.Fprintf(os.Stderr, "hawk-collect: exact river in target, %d hands\n", *riverHands)
+		fmt.Fprintf(os.Stderr, "hawk-collect: river %s in target, %d hands, depth %d\n", mode, *riverHands, *riverDepth)
 	}
 	_ = criticW
 	if err := collect(context.Background(), collectConfig{

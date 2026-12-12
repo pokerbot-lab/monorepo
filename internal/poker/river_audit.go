@@ -18,6 +18,7 @@ type HUAfterRiver struct {
 	rules               Rules
 	players             [Seats]Player
 	hand, clock, button int
+	startStack          int
 	winner              int
 }
 
@@ -31,7 +32,8 @@ func (h HUAfterRiver) Continue(seed uint64) (State, error) {
 	if h.winner >= 0 {
 		return State{}, fmt.Errorf("cannot continue terminal HU settlement")
 	}
-	s := State{rules: h.rules, Players: h.players, seed: seed, Hand: h.hand, Clock: h.clock, Actor: -1}
+	s := State{rules: h.rules, Players: h.players, seed: seed, Hand: h.hand, Clock: h.clock,
+		Actor: -1, startStack: h.startStack}
 	s.beginHand(h.button)
 	s.advance((s.BB + 1) % Seats)
 	return s, nil
@@ -58,7 +60,7 @@ func (s State) AuditRiverAction(a Action) (State, *HUAfterRiver, error) {
 
 func (next State) afterRiver() *HUAfterRiver {
 	b := &HUAfterRiver{rules: next.rules, players: next.Players, hand: next.Hand,
-		clock: next.Clock + next.rules.HandOverheadSeconds, winner: -1}
+		clock: next.Clock + next.rules.HandOverheadSeconds, startStack: next.StartStack(), winner: -1}
 	if next.Active() == 1 {
 		b.winner = next.nextLive(0)
 	} else {

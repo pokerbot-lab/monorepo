@@ -54,12 +54,70 @@ class V3EncoderStack(nn.Module):
         return self.norm(tokens)
 
 
+# Appended to the table token, so the first Linear can be widened in place:
+# every pre-existing column keeps its weight, the new ones start at zero.
+DERIVED_GLOBALS = 13
+DERIVED_PER_SEAT = 8
+DERIVED = DERIVED_GLOBALS + 3 * DERIVED_PER_SEAT
+
+
+def derived_features(g: torch.Tensor) -> torch.Tensor:
+    """Ratios the raw integer globals only imply implicitly.
+
+    The opponent behind the reference V9/V10 encoder receives log-per-BB and
+    fraction-of-total chips, pot odds, per-seat stack/pot and explicit position
+    and participation flags. A linear layer cannot divide, so a small card
+    network has to relearn these ratios from scratch. They are appended to the
+    table token only; the wire Observation stays obs-v2 and every existing
+    checkpoint keeps consuming the same 32 globals.
+    """
+    bb = g[:, 7:8].clamp_min(1)
+    total = g[:, 15:16].clamp_min(1)
+    pot = g[:, 8:9]
+    price = g[:, 9:10]
+    incr = g[:, 11:12]
+    left = g[:, 4:5].clamp_min(0)
+    glob = torch.cat((
+        (g[:, 1:2] == 2).to(g.dtype),
+        torch.log1p(pot / bb) / 5,
+        torch.log1p(price / bb) / 5,
+        torch.log1p(incr / bb) / 5,
+        pot / total,
+        bb / total,
+        torch.log1p(total / bb) / 5,
+        price / (pot + price).clamp_min(1),
+        torch.log1p(left) / 5,
+        (left == 0).to(g.dtype),
+        g[:, 0:1] / 3,
+        g[:, 2:3].clamp_max(500) / 500,
+        g[:, 3:4].clamp_max(16) / 16,
+    ), dim=1)
+    seats = g[:, 16:28].reshape(-1, 3, 4)
+    blocks = [glob]
+    for j in range(3):
+        s = seats[:, j, :]
+        stack, paid, street, status = s[:, 0:1], s[:, 1:2], s[:, 2:3], s[:, 3:4]
+        blocks.append(torch.cat((
+            stack / total,
+            torch.log1p(stack / bb) / 5,
+            torch.log1p(paid / bb) / 5,
+            torch.log1p(street / bb) / 5,
+            torch.log1p(stack / pot.clamp_min(1)) / 5,
+            torch.log1p((stack + paid) / bb) / 5,
+            (status >= 2).to(g.dtype),
+            (status == 3).to(g.dtype),
+        ), dim=1))
+    return torch.cat(blocks, dim=1)
+
+
 class V3TableEncoder(nn.Module):
     """Same token contract as TableEncoder, wider and with SwiGLU blocks."""
 
-    def __init__(self, width: int = 256, blocks: int = 4, ffn: int = 688, nhead: int = 8):
+    def __init__(self, width: int = 256, blocks: int = 4, ffn: int = 688, nhead: int = 8,
+                 derived: bool = False):
         super().__init__()
         self.width = width
+        self.derived = derived
         self.card_id = nn.Embedding(53, width, padding_idx=0)
         self.rank = nn.Embedding(14, width, padding_idx=0)
         self.suit = nn.Embedding(5, width, padding_idx=0)
@@ -68,9 +126,9 @@ class V3TableEncoder(nn.Module):
         self.event_kind = nn.Embedding(3, width)
         self.event_street = nn.Embedding(4, width)
         self.event_amount = nn.Sequential(nn.Linear(3, width), nn.GELU(), nn.Linear(width, width))
-        self.table = nn.Sequential(nn.Linear(41, width), nn.GELU(), nn.Linear(width, width))
+        self.table = nn.Sequential(nn.Linear(41 + (DERIVED if derived else 0), width), nn.GELU(), nn.Linear(width, width))
         self.slot = nn.Embedding(6, width)
-        self.action = nn.Sequential(nn.Linear(6, width), nn.GELU(), nn.Linear(width, width))
+        self.action = nn.Sequential(nn.Linear(8 if derived else 6, width), nn.GELU(), nn.Linear(width, width))
         self.register_buffer("card_roles", torch.tensor([0, 0, 1, 1, 1, 2, 3]), persistent=False)
         self.register_buffer("chip_fields", torch.tensor([8, 9, 10, 11, 16, 20, 24, 28, 29]), persistent=False)
         self.register_buffer("frequencies", torch.exp(
@@ -92,7 +150,10 @@ class V3TableEncoder(nn.Module):
         bb = g[:, 7:8].clamp_min(1)
         total = g[:, 15:16].clamp_min(1)
         extra_chips = torch.log1p(torch.index_select(g, 1, self.chip_fields) / bb)
-        table_token = self.table(torch.cat((torch.log1p(g) / 5, extra_chips), dim=1)) + self.seat(actor) + context
+        table_input = torch.cat((torch.log1p(g) / 5, extra_chips), dim=1)
+        if self.derived:
+            table_input = torch.cat((table_input, derived_features(g)), dim=1)
+        table_token = self.table(table_input) + self.seat(actor) + context
 
         seats = g[:, 16:28].reshape(-1, 3, 4)
         actor_seat = seats.gather(1, actor.reshape(-1, 1, 1).expand(-1, 1, 4)).squeeze(1)
@@ -101,10 +162,23 @@ class V3TableEncoder(nn.Module):
         to = torch.cat((zero, zero, g[:, 28:32]), dim=1).masked_fill(~legal, 0)
         add = torch.cat((zero, g[:, 9:10], (g[:, 28:32] - paid).clamp_min(0)), dim=1).masked_fill(~legal, 0)
         fraction = add / (g[:, 8:9] + add).clamp_min(1)
-        features = torch.stack((
-            torch.log1p(add / bb), torch.log1p(to / bb), fraction,
-            add / total, (stack - add).clamp_min(0) / total, legal.to(g.dtype),
-        ), dim=-1)
+        if self.derived:
+            # The reference action token also carries the pot fraction of the
+            # amount added and an all-in flag; the bet-to-pot-before ratio is
+            # not the same as our pot-odds fraction above.
+            extra = torch.stack((
+                add / g[:, 8:9].clamp_min(1),
+                (add >= stack).to(g.dtype),
+            ), dim=-1)
+            features = torch.cat((torch.stack((
+                torch.log1p(add / bb), torch.log1p(to / bb), fraction,
+                add / total, (stack - add).clamp_min(0) / total, legal.to(g.dtype),
+            ), dim=-1), extra), dim=-1)
+        else:
+            features = torch.stack((
+                torch.log1p(add / bb), torch.log1p(to / bb), fraction,
+                add / total, (stack - add).clamp_min(0) / total, legal.to(g.dtype),
+            ), dim=-1)
         action_tokens = self.action(features) + self.slot(torch.arange(6, device=g.device))
 
         positions = torch.arange(events.shape[1], dtype=torch.float32, device=g.device)[:, None] * self.frequencies
@@ -120,13 +194,15 @@ class V3TableEncoder(nn.Module):
 
 
 class V3FeaturePolicyHead(nn.Module):
-    def __init__(self, width: int = 256, blocks: int = 4, ffn: int = 688, nhead: int = 8):
+    def __init__(self, width: int = 256, blocks: int = 4, ffn: int = 688, nhead: int = 8,
+                 derived: bool = False):
         super().__init__()
         self.canonical_hu = False
+        self.derived = derived
         self.features = HandFeatures()
         self.feature_projection = nn.Linear(FEATURES, width, bias=False)
         nn.init.zeros_(self.feature_projection.weight)
-        self.encoder = V3TableEncoder(width, blocks, ffn, nhead)
+        self.encoder = V3TableEncoder(width, blocks, ffn, nhead, derived)
         self.head = nn.Sequential(
             nn.LayerNorm(width),
             nn.Linear(width, width),
@@ -151,5 +227,5 @@ class V3FeaturePolicyHead(nn.Module):
         return logits.masked_fill(~legal, -torch.inf).softmax(-1)
 
 
-def build_v3_policy() -> V3FeaturePolicyHead:
-    return V3FeaturePolicyHead(width=256, blocks=4, ffn=688, nhead=8)
+def build_v3_policy(derived: bool = False) -> V3FeaturePolicyHead:
+    return V3FeaturePolicyHead(width=256, blocks=4, ffn=688, nhead=8, derived=derived)

@@ -79,6 +79,22 @@ func relativeSeat(observer, seat int) int32 { return int32((seat - observer + Se
 
 func (s State) RelativeSeat(seat int) int32 { return relativeSeat(s.Actor, seat) }
 
+// LiveSeatAfter returns the next live seat clockwise, skipping finished seats.
+func (s State) LiveSeatAfter(seat int) int { return s.nextLive((seat + 1) % Seats) }
+
+// NextPublic advances one action and stops at the next decision without
+// dealing or settling the pot. River evaluators use it to walk an abstract
+// public tree while substituting private hands; the ordinary NextInHand instead
+// settles the real holes, which would defeat a particle sweep.
+func (s State) NextPublic(a Action) (State, error) {
+	next, err := s.apply(a)
+	if err != nil {
+		return s, err
+	}
+	next.Actor = next.nextDecision((s.Actor+1)%Seats, next.inHand(), next.canAct())
+	return next, nil
+}
+
 func (s State) isFreshDecision() bool {
 	return !s.Terminal() && s.Street == 0 && len(s.history) == 0 && s.Clock == s.HandStart
 }

@@ -343,13 +343,14 @@ func main() {
 					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
 					handCount := 0
-					var tourRows [][6]int
+					var tourRows [][12]int
 					for state.Winner() == -1 && handCount < 1000 {
 						var before [poker.Seats]int
 						for seat := 0; seat < poker.Seats; seat++ {
 							before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 						}
-						tourRows = append(tourRows, [6]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock})
+						tourRows = append(tourRows, [12]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock,
+							state.Hand, state.BigBlind(), state.NextBigBlind(), state.HandsToLevel(), state.HandsPerLevel(), state.StartStack()})
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
@@ -421,7 +422,7 @@ func main() {
 				}
 				reachedHU := false
 				handCount := 0
-				var tourRows [][6]int
+				var tourRows [][12]int
 				for boundary.Hand != 0 && handCount < 1000 {
 					if state.Active() == 2 {
 						reachedHU = true
@@ -432,7 +433,8 @@ func main() {
 						before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 					}
 					live := state.Active()
-					tourRows = append(tourRows, [6]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock})
+					tourRows = append(tourRows, [12]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock,
+						state.Hand, state.BigBlind(), state.NextBigBlind(), state.HandsToLevel(), state.HandsPerLevel(), state.StartStack()})
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()

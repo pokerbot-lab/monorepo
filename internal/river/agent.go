@@ -16,6 +16,13 @@ import (
 type Config struct {
 	Iterations, MaxNodes, MaxLikelihood, Workers int
 	Blend                                        float64
+	// Hands caps the solved hand set (0 = every hand on the board). The
+	// acting hand is always included, so a 32-hand subgame still prices the
+	// decision it is asked about.
+	Hands int
+	// EvalDepth bounds the on-policy continuation walk (0 = 6). Deeper
+	// decisions fall back to a check-down tail.
+	EvalDepth int
 }
 
 type Stats struct {
@@ -42,7 +49,8 @@ type Resolver struct {
 func New(cfg Config) (*Resolver, error) {
 	if cfg.Iterations < 1 || cfg.Iterations > 512 || cfg.MaxNodes < 1 || cfg.MaxNodes > 4096 ||
 		cfg.MaxLikelihood < 1 || cfg.MaxLikelihood > 100000 || cfg.Workers < 1 || cfg.Workers > 128 ||
-		!(cfg.Blend > 0 && cfg.Blend <= 1) {
+		!(cfg.Blend > 0 && cfg.Blend <= 1) || cfg.Hands < 0 || cfg.Hands > 1081 ||
+		cfg.EvalDepth < 0 || cfg.EvalDepth > 16 {
 		return nil, fmt.Errorf("invalid HU river search budget or blend")
 	}
 	return &Resolver{cfg: cfg}, nil

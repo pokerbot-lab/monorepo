@@ -42,6 +42,7 @@ type State struct {
 	Clock, HandStart      int
 	Bet, LastFullRaise    int
 	seed                  uint64
+	startStack            int
 	rules                 Rules
 	holes                 [Seats][2]Card
 	board                 [5]Card
@@ -62,7 +63,18 @@ func NewWithStack(r Rules, seed uint64, stack int) State {
 	for i := 0; i < r.PlayersAtStart(); i++ {
 		stacks[i] = stack
 	}
-	return newAt(r, seed, stacks, 0)
+	s := newAt(r, seed, stacks, 0)
+	s.startStack = stack
+	return s
+}
+
+// WithHole replaces the acting seat's private cards. The collector uses it to
+// rebuild a decision from a sampled particle without copying the original deal.
+func (s State) WithHole(cards [2]Card) State {
+	if s.Actor >= 0 && s.Actor < Seats {
+		s.holes[s.Actor] = cards
+	}
+	return s
 }
 
 // Hole exposes a seat's private cards. The collector simulates the deal, so the
@@ -97,7 +109,7 @@ func newAtHand(r Rules, seed uint64, stacks [Seats]int, clock, played int) State
 }
 
 func newAtHandStart(r Rules, seed uint64, stacks [Seats]int, clock, played int) State {
-	s := State{seed: seed, rules: r, Actor: -1, Clock: clock, Hand: played}
+	s := State{seed: seed, rules: r, Actor: -1, Clock: clock, Hand: played, startStack: r.StartingStack}
 	for i, n := range stacks {
 		s.Players[i].Stack = n
 		if n == 0 {

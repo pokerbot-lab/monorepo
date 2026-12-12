@@ -18,6 +18,7 @@ import torch
 from torch import nn
 
 FEATURES = 25
+FEATURES_VERSION = 2
 
 
 def icm(stacks, total):
@@ -27,42 +28,73 @@ def icm(stacks, total):
     return out
 
 
-def features(row, seat, total):
-    """25 features: stacks, shares, positions, depths in big blinds, level, clock.
+def next_live(stacks, start):
+    for j in range(3):
+        i = (start + j) % 3
+        if stacks[i] > 0:
+            return i
+    return -1
 
-    Mirrored exactly by internal/wta/net.go; the exported test vectors keep the
-    two implementations in sync.
+
+def features(row, seat, total):
+    """25 features matching the reference spin WTA table.
+
+    `row` carries the pre-blind boundary: stacks, button, level, clock, hand,
+    current BB, next BB, hands to the level, hands per level and the starting
+    stack. Mirrored exactly by internal/wta/net.go; the exported test vectors
+    keep the two implementations in sync.
     """
-    stacks = row[:3]
-    button, level, clock = row[3], row[4], row[5]
-    share = icm(stacks, total)
+    stacks = [int(v) for v in row[:3]]
+    button = int(row[3])
+    if len(row) >= 12:
+        bb, next_bb, to_level, per_level, start = (int(v) for v in row[7:12])
+    else:
+        raise ValueError("boundary row lacks the v2 WTA fields")
+    total = max(1, int(total))
+    if stacks[seat] <= 0:
+        return [0.0] * FEATURES
     live = sum(1 for s in stacks if s > 0)
+    s1 = next_live(stacks, seat + 1)
+    s2 = next_live(stacks, s1 + 1) if live >= 3 and s1 >= 0 else -1
+    v1 = stacks[s1] if s1 >= 0 else 0
+    v2 = stacks[s2] if s2 >= 0 else 0
+    if live == 2:
+        sb, big = button, next_live(stacks, button + 1)
+    elif live >= 3:
+        sb = next_live(stacks, button + 1)
+        big = next_live(stacks, sb + 1)
+    else:
+        sb = big = -1
     hero = stacks[seat]
-    others = [stacks[(seat + 1) % 3], stacks[(seat + 2) % 3]]
-    opp_hi, opp_lo = max(others), min(others)
-    bb = max(1.0, 20.0)
+    bbf = max(1.0, float(bb))
+    share = lambda chips: (float(chips) / total) if chips > 0 else 0.0
+    lg4 = lambda chips: math.log1p(max(0, chips)) / 4.0
+    e = min(hero, max(v1, v2))
+    min_opp = min(v1, v2) if live >= 3 else v1
+    proxy = min(max(to_level, 1), 8)
+    jump = 1.0 if to_level == 0 else 0.0
     return [
-        share[seat], share[(seat + 1) % 3], share[(seat + 2) % 3],
-        math.log1p(max(0.0, stacks[0])) / 8.0,
-        math.log1p(max(0.0, stacks[1])) / 8.0,
-        math.log1p(max(0.0, stacks[2])) / 8.0,
-        math.log1p(max(0.0, hero)) / 8.0,
-        math.log1p(max(0.0, opp_hi)) / 8.0,
-        math.log1p(max(0.0, opp_lo)) / 8.0,
-        live / 3.0, 1.0 if live == 2 else 0.0,
+        share(hero), share(v1), share(v2),
+        1.0 if live == 2 else 0.0,
         1.0 if button == seat else 0.0,
-        1.0 if (button + 1) % 3 == seat else 0.0,
-        1.0 if (button + 2) % 3 == seat else 0.0,
-        (level % 16) / 16.0, 1.0 if level > 0 else 0.0,
-        clock / 600.0,
-        min(hero / bb, 100.0) / 100.0,
-        min(opp_hi / bb, 100.0) / 100.0,
-        min(opp_lo / bb, 100.0) / 100.0,
-        (hero / max(1.0, float(opp_hi))),
-        (hero - opp_hi) / total if total else 0.0,
-        1.0 if hero >= opp_hi else 0.0,
-        1.0 if hero <= opp_lo else 0.0,
-        (total / 1500.0),
+        1.0 if sb == seat else 0.0,
+        1.0 if big == seat else 0.0,
+        lg4(hero), min(hero / bbf, 45.0) / 45.0,
+        lg4(v1), lg4(v2),
+        1.0 if hero <= 0.5 * bbf else 0.0,
+        1.0 if hero <= bbf else 0.0,
+        1.0 if hero <= 2 * bbf else 0.0,
+        1.0 if hero <= 5 * bbf else 0.0,
+        lg4(e),
+        lg4(min_opp),
+        bbf / total,
+        math.log1p(total / bbf) / 6.0,
+        float(next_bb) / bbf - 1.0,
+        float(proxy) / 8.0,
+        -0.25 + 0.5 * jump,
+        1.0 if start == 500 else 0.0,
+        share(hero),
+        abs(v1 - v2) / total,
     ]
 
 
@@ -99,12 +131,15 @@ def build(tournaments, total, tracked=0):
     xs, ys = [], []
     for rows, seats, winner in tournaments:
         for row in rows:
+            # The 300 and 500 chip pools have different totals, and the WTA
+            # features divide by the chips in play. Take it from the stacks.
+            live_total = sum(int(v) for v in row[:3]) or total
             for seat in range(3):
                 if row[seat] <= 0:
                     continue
                 if seats[seat] != tracked:
                     continue
-                xs.append(features(row, seat, total))
+                xs.append(features(row, seat, live_total))
                 ys.append(1.0 if seat == winner else 0.0)
     return torch.tensor(xs, dtype=torch.float32), torch.tensor(ys, dtype=torch.float32)
 
@@ -151,6 +186,7 @@ def export_net(model, total, vectors=32):
         out = model(probes).tolist()
     return {
         "kind": "residual-mlp",
+        "features_version": FEATURES_VERSION,
         "features": FEATURES,
         "layers": layers,
         "probes": [[float(v) for v in row] for row in probes.tolist()],
@@ -167,7 +203,7 @@ def export_table(model, total, bucket=10, prior=2.0):
         share = chips / total if total else 0.0
         for opp in range(0, total + 1, max(bucket, total // 20)):
             s = [chips, opp, max(0, total - chips - opp)]
-            row.append((s, features(s + [0, 0, 0], 0, total)))
+            row.append((s, features(s + [0, 0, 0, 0, 20, 20, 1, 1, 500], 0, total)))
         grid.append((chips, row))
     values = []
     with torch.no_grad():

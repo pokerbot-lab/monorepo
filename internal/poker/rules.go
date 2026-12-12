@@ -57,6 +57,55 @@ func (r Rules) PlayersAtStart() int {
 
 func (r Rules) TotalChips() int { return r.PlayersAtStart() * r.StartingStack }
 
+// BigBlind and the clock helpers expose what a WTA snapshot needs without
+// leaking the private rules struct.
+func (s State) BigBlind() int {
+	if s.Level < 0 || s.Level >= len(s.rules.Levels) {
+		return 0
+	}
+	return s.rules.Levels[s.Level][1]
+}
+
+func (s State) NextBigBlind() int {
+	if s.Level+1 < len(s.rules.Levels) {
+		return s.rules.Levels[s.Level+1][1]
+	}
+	return s.BigBlind()
+}
+
+func (s State) HandsToLevel() int {
+	if s.rules.LevelHands > 0 {
+		return s.rules.levelCountdown(s.Level, s.Hand, s.Clock)
+	}
+	// The clock counts seconds. The reference WTA reads hands rather than
+	// seconds, so convert with a nominal hand: five seconds overhead plus
+	// four actions.
+	left := s.rules.levelCountdown(s.Level, s.Hand, s.Clock)
+	per := s.rules.HandOverheadSeconds + 4*s.rules.ActionSeconds
+	if per <= 0 {
+		per = 1
+	}
+	return (left + per - 1) / per
+}
+
+func (s State) HandsPerLevel() int {
+	if s.rules.LevelHands > 0 {
+		return s.rules.LevelHands
+	}
+	per := s.rules.HandOverheadSeconds + 4*s.rules.ActionSeconds
+	if per <= 0 {
+		per = 1
+	}
+	return max(1, s.rules.LevelSeconds/per)
+}
+func (s State) StartStack() int {
+	if s.startStack > 0 {
+		return s.startStack
+	}
+	return s.rules.StartingStack
+}
+func (s State) ChipsInPlay() int { return s.rules.TotalChips() }
+
 func (r Rules) levelAt(hand, clock int) int {
 	if r.LevelHands > 0 {
 		return min((hand-1)/r.LevelHands, len(r.Levels)-1)

@@ -379,7 +379,7 @@ func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64
 	total := int(w.chipDenominator)
 	before := wtaNet.WinState(w.wtaStart, w.seat, total)
 	if len(stacks) == 0 {
-		return wtaNet.Win([3]int{w.chipStart, 0, 0}, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, total) - before
+		return wtaNet.Win(wta.SnapshotFrom(w.wtaStart, [3]int{w.chipStart, 0, 0}, w.seat, total)) - before
 	}
 	var sum float64
 	for _, row := range stacks {
@@ -387,7 +387,7 @@ func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64
 		for i := range v {
 			v[i] = row[i]
 		}
-		sum += wtaNet.Win(v, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, total)
+		sum += wtaNet.Win(wta.SnapshotFrom(w.wtaStart, v, w.seat, total))
 	}
 	return sum/float64(len(stacks)) - before
 }

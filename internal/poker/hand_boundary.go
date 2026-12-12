@@ -37,6 +37,7 @@ func FirstTournamentHandWithStack(r Rules, seed uint64, stack int) (HandBoundary
 		stacks[i] = stack
 	}
 	s := newAtHandStart(r, seed, stacks, 0, 0)
+	s.startStack = stack
 	b := s.openingBoundary()
 	s.advanceHand((s.BB + 1) % Seats)
 	return b, s
