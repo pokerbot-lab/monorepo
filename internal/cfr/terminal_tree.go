@@ -230,7 +230,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 		if w.actions != nil {
 			w.actions.Add(s.Active(), s.Street, s.ToCall(), a)
 		}
-		return w.child(ctx, s, grid[a], depth, key, a, allowFork, stats, emit)
+		return w.child(ctx, s, grid[a], depth, poker.Seed(key, 1, uint64(a)), a, allowFork, stats, emit)
 	}
 	if allowFork && bits.OnesCount8(legal) > 1 {
 		return w.split(ctx, s, depth, key, grid, legal, p, stats, emit)
@@ -314,10 +314,20 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 	if w.chipDenominator > 0 {
 		var avg float64
 		var settled bool
-		n, avg, settled, err = s.NextInHandRunouts(move, w.seat, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
-		if err == nil && settled {
-			stats.SettledHands++
-			return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+		if s.Street == 2 {
+			var boards int
+			n, avg, settled, boards, err = s.NextInHandExactTurn(move, w.seat)
+			if err == nil && settled && boards > 0 {
+				stats.SettledHands++
+				return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+			}
+		}
+		if err == nil {
+			n, avg, settled, err = s.NextInHandRunouts(move, w.seat, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
+			if err == nil && settled {
+				stats.SettledHands++
+				return (avg - float64(w.chipStart)) / w.chipDenominator, nil
+			}
 		}
 	} else {
 		n, err = s.Next(move)
@@ -326,5 +336,7 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 		return 0, err
 	}
 	stats.DealtHands += uint64(n.Hand - s.Hand)
-	return w.visit(ctx, n, depth+1, poker.Seed(key, 1, uint64(a)), allowFork, stats, emit)
+	// Common random numbers: sibling hero actions keep the same key so shared
+	// sampling noise cancels in the advantage differences.
+	return w.visit(ctx, n, depth+1, key, allowFork, stats, emit)
 }

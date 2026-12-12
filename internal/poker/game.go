@@ -240,6 +240,57 @@ func (s State) NextInHandRunouts(a Action, seat, trials int, seed uint64) (State
 	return next, avg, settled, nil
 }
 
+// NextInHandExactTurn settles the hand and, when the action ends it on the
+// turn, averages the chip result over every remaining river card instead of
+// sampling runouts. Returns the number of enumerated boards, or 0 when the
+// hand did not settle on the turn.
+func (s State) NextInHandExactTurn(a Action, seat int) (State, float64, bool, int, error) {
+	next, err := s.apply(a)
+	if err != nil {
+		return s, 0, false, 0, err
+	}
+	var avg float64
+	var settled bool
+	var boards int
+	next.advanceHandHook((s.Actor+1)%Seats, func(st *State, contenders uint8) {
+		settled = true
+		if st.Street == 2 && bits.OnesCount8(contenders) > 1 {
+			var used [52]bool
+			for i := range st.Players {
+				used[st.holes[i][0]] = true
+				used[st.holes[i][1]] = true
+			}
+			for i := 0; i < 4; i++ {
+				used[st.board[i]] = true
+			}
+			board := st.board
+			var sum float64
+			count := 0
+			for c := Card(0); c < 52; c++ {
+				if used[c] {
+					continue
+				}
+				st.board = board
+				st.board[4] = c
+				cst := *st
+				cst.settle(contenders)
+				sum += float64(cst.Players[seat].Stack)
+				count++
+			}
+			st.board = board
+			if count > 0 {
+				boards = count
+				avg = sum / float64(count)
+			}
+		}
+		st.settle(contenders)
+		if boards == 0 {
+			avg = float64(st.Players[seat].Stack)
+		}
+	})
+	return next, avg, settled, boards, nil
+}
+
 // fillRunoutBoard replaces only cards not yet visible on the board. Hole
 // cards stay fixed, so this averages the runout rather than the deal.
 func (s *State) fillRunoutBoard(seed uint64, trial int, contenders uint8) {
