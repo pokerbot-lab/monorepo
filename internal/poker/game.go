@@ -240,6 +240,45 @@ func (s State) NextInHandRunouts(a Action, seat, trials int, seed uint64) (State
 	return next, avg, settled, nil
 }
 
+// NextInHandRunoutStacks is NextInHandRunouts that also returns the final stack
+// of every seat for each sampled runout, so a value network can be evaluated per
+// board instead of on an averaged chip number.
+func (s State) NextInHandRunoutStacks(a Action, trials int, seed uint64) (State, [][Seats]int, bool, error) {
+	next, err := s.apply(a)
+	if err != nil {
+		return s, nil, false, err
+	}
+	if trials < 1 {
+		trials = 1
+	}
+	var stacks [][Seats]int
+	var settled bool
+	next.advanceHandHook((s.Actor+1)%Seats, func(st *State, contenders uint8) {
+		settled = true
+		if trials > 1 && st.Street < 3 && bits.OnesCount8(contenders) > 1 {
+			for t := 0; t < trials; t++ {
+				c := *st
+				c.fillRunoutBoard(seed, t, contenders)
+				c.settle(contenders)
+				var row [Seats]int
+				for i := range c.Players {
+					row[i] = c.Players[i].Stack
+				}
+				stacks = append(stacks, row)
+			}
+		}
+		st.settle(contenders)
+		if len(stacks) == 0 {
+			var row [Seats]int
+			for i := range st.Players {
+				row[i] = st.Players[i].Stack
+			}
+			stacks = append(stacks, row)
+		}
+	})
+	return next, stacks, settled, nil
+}
+
 // NextInHandExactTurn settles the hand and, when the action ends it on the
 // turn, averages the chip result over every remaining river card instead of
 // sampling runouts. Returns the number of enumerated boards, or 0 when the

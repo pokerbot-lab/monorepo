@@ -24,6 +24,25 @@ var wtaTable *wta.Table
 // SetWTA installs the win-probability table for terminal values.
 func SetWTA(t *wta.Table) { wtaTable = t }
 
+// wtaNet, when set, prices terminals with the exported residual network: the
+// win probability is evaluated per runout board, so button, level and clock all
+// count. It takes precedence over the table.
+var wtaNet *wta.Net
+var wtaTotal int
+
+// SetWTANet installs the residual network and the chips in play.
+func SetWTANet(n *wta.Net, total int) { wtaNet, wtaTotal = n, total }
+
+// RiverValues resolves a river decision into exact action values expressed as
+// stack share utility (0.5 means winning the whole pot). The caller injects it
+// so this package does not depend on the river solver.
+type RiverValues func(state poker.State, seat int) ([poker.ActionCount]float64, bool)
+
+var riverValues RiverValues
+
+// SetRiverValues installs the exact river evaluator.
+func SetRiverValues(f RiverValues) { riverValues = f }
+
 type FullRegretLimits struct {
 	Hands, Actions int
 }
@@ -176,7 +195,7 @@ func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iter
 	walk := terminalWalk{seat: seat, iteration: int32(iteration), table: table,
 		limits: FullRegretLimits{Hands: target, Actions: DefaultFullRegretMaxActions}, fork: fork, c: c,
 		chipDenominator: float64(chips), chipStart: startStack, actions: actions,
-		rollout: rollout, runouts: runouts}
+		rollout: rollout, runouts: runouts, river: riverValues, wtaStart: s}
 	key := poker.Seed(seed, 957, uint64(seat))
 	if rollout != 0 {
 		key = poker.Seed(key, 1957, uint64(rollout))
@@ -203,6 +222,8 @@ type terminalWalk struct {
 	actions         *ActionHistogram
 	rollout         int
 	runouts         int
+	river           RiverValues
+	wtaStart        poker.State
 }
 
 func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key uint64, allowFork bool,
@@ -241,6 +262,20 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 			w.actions.Add(s.Active(), s.Street, s.ToCall(), a)
 		}
 		return w.child(ctx, s, grid[a], depth, poker.Seed(key, 1, uint64(a)), a, allowFork, stats, emit)
+	}
+	// A solved river replaces the whole remaining subtree: the solver already
+	// prices every action, so recursing would only add sampling noise and cost.
+	if w.river != nil && s.Street == 3 && w.chipDenominator > 0 {
+		if vals, ok := w.river(s, w.seat); ok {
+			var q Distribution
+			base := 0.5 - float64(w.chipStart)/w.chipDenominator
+			for a := 0; a < poker.ActionCount; a++ {
+				if legal&(1<<a) != 0 {
+					q[a] = vals[a] + base
+				}
+			}
+			return w.record(s, legal, p, q, stats, emit)
+		}
 	}
 	if allowFork && bits.OnesCount8(legal) > 1 {
 		return w.split(ctx, s, depth, key, grid, legal, p, stats, emit)
@@ -317,12 +352,33 @@ func (w terminalWalk) record(s poker.State, legal uint8, p, q Distribution,
 }
 
 // settledValue maps a finished hand to the learning target: chip EV, or the
-// change in win probability when a WTA table is installed.
+// change in win probability when a WTA model is installed.
 func (w terminalWalk) settledValue(final float64) float64 {
+	if wtaNet != nil {
+		return w.wtaDelta([][poker.Seats]int{{w.chipStart, 0, 0}}, final)
+	}
 	if wtaTable != nil {
 		return wtaTable.Delta(w.chipStart, int(math.Round(final)))
 	}
 	return (final - float64(w.chipStart)) / w.chipDenominator
+}
+
+// wtaDelta averages the network over the runout stacks and subtracts the win
+// probability of the hand start.
+func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64 {
+	before := wtaNet.WinState(w.wtaStart, w.seat, wtaTotal)
+	if len(stacks) == 0 {
+		return wtaNet.Win([3]int{w.chipStart, 0, 0}, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, wtaTotal) - before
+	}
+	var sum float64
+	for _, row := range stacks {
+		var v [3]int
+		for i := range v {
+			v[i] = row[i]
+		}
+		sum += wtaNet.Win(v, w.wtaStart.Button, w.wtaStart.Level, w.wtaStart.Clock, w.seat, wtaTotal)
+	}
+	return sum/float64(len(stacks)) - before
 }
 
 func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Action, depth int, key uint64, a int,
@@ -330,6 +386,14 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 ) (float64, error) {
 	var n poker.State
 	var err error
+	if w.chipDenominator > 0 && wtaNet != nil {
+		n, stacks, settled, err := s.NextInHandRunoutStacks(move, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
+		if err == nil && settled {
+			stats.SettledHands++
+			return w.wtaDelta(stacks, 0), nil
+		}
+		_ = n
+	}
 	if w.chipDenominator > 0 {
 		var avg float64
 		var settled bool

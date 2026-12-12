@@ -328,13 +328,13 @@ func main() {
 					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
 					handCount := 0
-					var tourStacks [][3]int
+					var tourRows [][6]int
 					for state.Winner() == -1 && handCount < 1000 {
 						var before [poker.Seats]int
 						for seat := 0; seat < poker.Seats; seat++ {
 							before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 						}
-						tourStacks = append(tourStacks, [3]int{before[0], before[1], before[2]})
+						tourRows = append(tourRows, [6]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock})
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
@@ -376,7 +376,7 @@ func main() {
 						win0 = 1
 					}
 					rec.result(tour, float64(p0)/20, win0)
-					bounds.tournament(tourStacks, winner)
+					bounds.tournament(tourRows, seatPlayer, winner)
 					mu.Lock()
 					for seat := 0; seat < 2; seat++ {
 						hands[seatPlayer[seat]] += int64(handCount)
@@ -396,7 +396,7 @@ func main() {
 				}
 				reachedHU := false
 				handCount := 0
-				var tourStacks [][3]int
+				var tourRows [][6]int
 				for boundary.Hand != 0 && handCount < 1000 {
 					if state.Active() == 2 {
 						reachedHU = true
@@ -407,7 +407,7 @@ func main() {
 						before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
 					}
 					live := state.Active()
-					tourStacks = append(tourStacks, [3]int{before[0], before[1], before[2]})
+					tourRows = append(tourRows, [6]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock})
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()
@@ -448,7 +448,7 @@ func main() {
 					win0 = 1
 				}
 				rec.result(tour, float64(p0)/20, win0)
-				bounds.tournament(tourStacks, winner)
+				bounds.tournament(tourRows, seatPlayer, winner)
 				mu.Lock()
 				for p := 0; p < 3; p++ {
 					hands[p] += int64(handCount)

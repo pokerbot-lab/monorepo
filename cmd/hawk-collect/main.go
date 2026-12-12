@@ -28,6 +28,7 @@ import (
 	"pokerlab/internal/hawkpool"
 	"pokerlab/internal/hawkstore"
 	"pokerlab/internal/poker"
+	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/wire"
 	"pokerlab/internal/wta"
@@ -1250,7 +1251,10 @@ func main() {
 		riverIters    = flag.Int("river-iterations", 64, "CFR+ passes per solved river target")
 		riverNodesN   = flag.Int("river-nodes", 256, "river tree node cap for solved targets")
 		riverTauF     = flag.Float64("river-tau", 0.05, "temperature turning solved values into a target")
+		riverInTarget = flag.Bool("river-in-target", false, "solve river decisions exactly inside the target walk")
+		riverHands    = flag.Int("river-hands", 32, "hands solved per river subgame when using --river-in-target")
 		wtaPath       = flag.String("wta-table", "", "win-probability table for terminal values")
+		wtaNetPath    = flag.String("wta-net", "", "residual win-probability network evaluated per runout")
 		brDir         = flag.String("br-dir", "", "directory with ready BR checkpoints")
 		brLimit       = flag.Int("br-limit", 3, "maximum BR checkpoints to load")
 		criticPath    = flag.String("critic", "", "TorchScript advantage critic to blend into every target")
@@ -1298,6 +1302,14 @@ func main() {
 		}
 		cfr.SetWTA(wtaTable)
 		fmt.Fprintf(os.Stderr, "hawk-collect: WTA terminal values from %s\n", *wtaPath)
+	}
+	if *wtaNetPath != "" {
+		net, nerr := wta.LoadNet(*wtaNetPath)
+		if nerr != nil {
+			panic(nerr)
+		}
+		cfr.SetWTANet(net, rules.TotalChips())
+		fmt.Fprintf(os.Stderr, "hawk-collect: WTA residual network from %s\n", *wtaNetPath)
 	}
 	if *currentShare < 0 || *brShare < 0 || *hofShare < 0 || *currentShare+*brShare+*hofShare > 1.0001 {
 		fmt.Fprintln(os.Stderr, "--current-share, --br-share and --hof-share must be non-negative and sum to at most one")
@@ -1376,6 +1388,27 @@ func main() {
 	if *criticPath != "" {
 		fmt.Fprintln(os.Stderr, "hawk-collect: --critic is ignored; set HAWK_TRAIN_CRITIC=1 so the trainer mixes it in memory")
 	}
+	if *riverInTarget {
+		resolver, rerr := river.New(river.Config{Iterations: *riverIters, MaxNodes: *riverNodesN,
+			MaxLikelihood: 16000, Workers: 4, Blend: 1, Hands: *riverHands})
+		if rerr != nil {
+			panic(rerr)
+		}
+		cfr.SetRiverValues(func(state poker.State, seat int) ([poker.ActionCount]float64, bool) {
+			target, ok, err := resolver.SolveTarget(context.Background(), state, current.cfrAgent(), 1)
+			if err != nil || !ok {
+				return [poker.ActionCount]float64{}, false
+			}
+			var values [poker.ActionCount]float64
+			for a, p := range target {
+				if p > 0 {
+					values[a] = math.Log(p)
+				}
+			}
+			return values, true
+		})
+		fmt.Fprintf(os.Stderr, "hawk-collect: exact river in target, %d hands\n", *riverHands)
+	}
 	_ = criticW
 	if err := collect(context.Background(), collectConfig{
 		rules: rules, pool: p, hands: *hands, workers: *workers, iteration: *iteration,
@@ -1383,6 +1416,7 @@ func main() {
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
 		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
 		wtaTable: wtaTable,
+		wtaNet:   *wtaNetPath,
 	}); err != nil {
 		panic(err)
 	}

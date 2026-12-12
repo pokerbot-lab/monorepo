@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"pokerlab/internal/poker"
 )
 
 // Trajectory recorder for direct policy optimisation. Every decision of the
@@ -107,8 +109,12 @@ type boundaryRecorder struct {
 }
 
 type boundaryTournament struct {
-	Stacks [][3]int `json:"s"`
-	Winner int      `json:"w"`
+	// B holds one row per hand boundary: stacks, button, level, clock.
+	B [][6]int `json:"b"`
+	// M maps each seat to the player index, so the trainer can condition the
+	// win probability on the tracked player instead of pooling both sides.
+	M      [3]int `json:"m"`
+	Winner int    `json:"w"`
 }
 
 func openBoundaries(path string) (*boundaryRecorder, error) {
@@ -119,11 +125,11 @@ func openBoundaries(path string) (*boundaryRecorder, error) {
 	return &boundaryRecorder{f: f, w: bufio.NewWriterSize(f, 1<<20)}, nil
 }
 
-func (r *boundaryRecorder) tournament(stacks [][3]int, winner int) {
-	if r == nil || len(stacks) == 0 {
+func (r *boundaryRecorder) tournament(rows [][6]int, seats [poker.Seats]int, winner int) {
+	if r == nil || len(rows) == 0 {
 		return
 	}
-	body, err := json.Marshal(boundaryTournament{Stacks: stacks, Winner: winner})
+	body, err := json.Marshal(boundaryTournament{B: rows, M: [3]int{seats[0], seats[1], seats[2]}, Winner: winner})
 	if err != nil {
 		return
 	}
