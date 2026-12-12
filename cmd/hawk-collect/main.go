@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1280,6 +1282,16 @@ func findHof(dirs string, limit int) []string {
 }
 
 func main() {
+	// Optional heap profiling: the collector is long-lived and its resident set
+	// has to stay bounded, so a live profile is the only way to tell a real
+	// retention from GC drift.
+	if addr := os.Getenv("HAWK_PPROF"); addr != "" {
+		go func() {
+			if err := http.ListenAndServe(addr, nil); err != nil {
+				fmt.Fprintf(os.Stderr, "hawk-collect: pprof %v\n", err)
+			}
+		}()
+	}
 	var (
 		python        = flag.String("python", "", "Python executable")
 		model         = flag.String("model", "", "current V2 TorchScript policy")

@@ -87,6 +87,12 @@ func (p *Pool) Critic(args []string) error {
 
 func (p *Pool) Close() error { return p.conn.Close() }
 
+// cacheLimit bounds the inference memo. The collector's states are almost all
+// unique, so without a cap the map grows for the whole process: at ~1.4 KB per
+// base64 key it reached several GB on a 150k-hand run. Clearing wholesale is
+// cheaper than an LRU and only costs one wave of cache misses.
+const cacheLimit = 1 << 16
+
 // Oracle is a cached view of one model served by the pool. It mirrors the
 // per-process oracle contract so batchbroker can drive it unchanged.
 type Oracle struct {
@@ -113,6 +119,9 @@ func (o *Oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 	out := make([]batchbroker.Response, len(reqs))
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if len(o.cache) >= cacheLimit {
+		o.cache = make(map[string][6]float32, cacheLimit)
+	}
 	miss := make([]int, 0, len(reqs))
 	obs := make([]string, 0, len(reqs))
 	for i, r := range reqs {
