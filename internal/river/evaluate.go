@@ -19,8 +19,8 @@ const evalMinProbability = 1e-4
 type evaluator struct {
 	hands    []hand
 	seats    [2]int
+	hero     int
 	agent    cfr.Agent
-	workers  int
 	maxDepth int
 	maxNodes int
 	nodes    int
@@ -42,15 +42,13 @@ func (r *Resolver) Evaluate(ctx context.Context, state poker.State, blueprint cf
 	}
 	e := evaluator{
 		hands: hands, seats: [2]int{state.Actor, state.LiveSeatAfter(state.Actor)},
-		agent: blueprint, workers: r.cfg.Workers, maxDepth: r.cfg.evalDepth(),
+		hero: heroIndex, agent: blueprint, maxDepth: r.cfg.evalDepth(),
 		maxNodes: r.cfg.MaxNodes, view: view,
 	}
 	_, err = e.visit(ctx, state, 0, reach, true)
 	if err != nil {
 		return out, false, err
 	}
-	n := len(hands)
-	_ = n
 	for a := 0; a < poker.ActionCount; a++ {
 		if e.root[a] == nil {
 			continue
@@ -91,7 +89,7 @@ func (e *evaluator) visit(ctx context.Context, s poker.State, depth int, reach [
 		p = 1
 	}
 	grid, mask := s.Grid()
-	sigma, err := e.strategy(ctx, s)
+	sigma, err := e.strategy(ctx, s, p)
 	if err != nil {
 		return [2][]float64{}, err
 	}
@@ -131,16 +129,24 @@ func (e *evaluator) visit(ctx context.Context, s poker.State, depth int, reach [
 	return out, nil
 }
 
-// strategy queries the blueprint for every hand at one decision node. Tiny
-// actions are pruned and the rest renormalised, matching the reference walk.
-func (e *evaluator) strategy(ctx context.Context, s poker.State) ([][poker.ActionCount]float64, error) {
+// strategy queries the blueprint at one decision node. Only the opponent needs
+// all 32 hands: the root Q belongs to the hero, and the hero's own reach never
+// enters its own counterfactual value, so a hero node needs just the acting
+// hand. Calls are sequential on purpose; 512 collection workers already keep
+// the broker batch full, and one goroutine per node per root made the process
+// allocate its way to several GB.
+func (e *evaluator) strategy(ctx context.Context, s poker.State, player int) ([][poker.ActionCount]float64, error) {
 	n := len(e.hands)
 	sigma := make([][poker.ActionCount]float64, n)
 	_, mask := s.Grid()
-	err := cfr.Parallel(ctx, n, e.workers, func(ctx context.Context, i int) error {
+	first, last := 0, n
+	if player == 0 {
+		first, last = e.hero, e.hero+1
+	}
+	for i := first; i < last; i++ {
 		p, err := e.agent(ctx, s.WithHole(e.hands[i].cards), nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var total float64
 		for slot := 0; slot < poker.ActionCount; slot++ {
@@ -166,14 +172,13 @@ func (e *evaluator) strategy(ctx context.Context, s poker.State) ([][poker.Actio
 					sigma[i][slot] = 1 / k
 				}
 			}
-			return nil
+			continue
 		}
 		for slot := 0; slot < poker.ActionCount; slot++ {
 			sigma[i][slot] /= total
 		}
-		return nil
-	})
-	return sigma, err
+	}
+	return sigma, nil
 }
 
 func (e *evaluator) anyAction(sigma [][poker.ActionCount]float64, slot int) bool {
