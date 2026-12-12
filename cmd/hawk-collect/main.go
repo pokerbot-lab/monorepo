@@ -1416,7 +1416,6 @@ func main() {
 		rollouts: *rollouts, runouts: *runouts, huMix: *huMix, successfulRoots: *successful, selfPlay: *selfPlay, rangeParticles: *rangeParts,
 		riverExact: *riverExact, riverIterations: *riverIters, riverNodes: *riverNodesN, riverTau: *riverTauF,
 		wtaTable: wtaTable,
-		wtaNet:   *wtaNetPath,
 	}); err != nil {
 		panic(err)
 	}
