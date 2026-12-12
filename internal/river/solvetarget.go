@@ -3,6 +3,7 @@ package river
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/poker"
@@ -51,8 +52,21 @@ func (r *Resolver) riverRoot(ctx context.Context, state poker.State, blueprint c
 			}
 			sample = append(sample, all[i])
 		}
+		// terminalValues sweeps contiguous rank groups, so the subsample must
+		// stay sorted by rank: prepending the hero would corrupt every
+		// win/tie/lose bucket below its rank.
+		slices.SortStableFunc(sample, func(a, b hand) int { return int(a.rank) - int(b.rank) })
 		hands = sample
-		heroIndex = 0
+		heroIndex = -1
+		for i, h := range hands {
+			if h.cards == hero {
+				heroIndex = i
+				break
+			}
+		}
+		if heroIndex < 0 {
+			return nil, -1, [2][]float64{}, 0, false, fmt.Errorf("acting hand left the river sample")
+		}
 	}
 	if len(hands)*len(actions) > r.cfg.MaxLikelihood {
 		return nil, -1, [2][]float64{}, 0, false, nil

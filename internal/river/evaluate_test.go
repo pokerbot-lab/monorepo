@@ -133,3 +133,38 @@ func TestSolveValuesReturnsUtilityNotProbability(t *testing.T) {
 		}
 	}
 }
+
+func TestRiverRootKeepsSubsampleSortedByRank(t *testing.T) {
+	rules, err := poker.LoadRules("../../config/spin3x4-vr.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := Fixture(rules, 4242, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := New(Config{Iterations: 8, MaxNodes: 256, MaxLikelihood: 16000,
+		Workers: 2, Blend: 1, Hands: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hands, hero, _, _, ok, err := resolver.riverRoot(context.Background(), state, uniformAgent)
+	if err != nil || !ok {
+		t.Skip("fixture is not a solvable river decision")
+	}
+	if len(hands) != 32 {
+		t.Fatalf("hands=%d, want the 32-hand cap", len(hands))
+	}
+	for i := 1; i < len(hands); i++ {
+		if hands[i].rank < hands[i-1].rank {
+			t.Fatalf("hand order broken at %d: terminalValues rank sweep is invalid", i)
+		}
+	}
+	own := state.OwnHole()
+	if own[0] > own[1] {
+		own[0], own[1] = own[1], own[0]
+	}
+	if hands[hero].cards != own {
+		t.Fatalf("hero index %d does not hold the acting hand", hero)
+	}
+}

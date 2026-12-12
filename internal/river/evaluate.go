@@ -22,6 +22,8 @@ type evaluator struct {
 	agent    cfr.Agent
 	workers  int
 	maxDepth int
+	maxNodes int
+	nodes    int
 	view     poker.RiverPublic
 	root     [poker.ActionCount][]float64
 }
@@ -40,7 +42,8 @@ func (r *Resolver) Evaluate(ctx context.Context, state poker.State, blueprint cf
 	}
 	e := evaluator{
 		hands: hands, seats: [2]int{state.Actor, state.LiveSeatAfter(state.Actor)},
-		agent: blueprint, workers: r.cfg.Workers, maxDepth: r.cfg.evalDepth(), view: view,
+		agent: blueprint, workers: r.cfg.Workers, maxDepth: r.cfg.evalDepth(),
+		maxNodes: r.cfg.MaxNodes, view: view,
 	}
 	_, err = e.visit(ctx, state, 0, reach, true)
 	if err != nil {
@@ -66,17 +69,16 @@ func (c Config) evalDepth() int {
 
 func (e *evaluator) visit(ctx context.Context, s poker.State, depth int, reach [2][]float64, root bool) ([2][]float64, error) {
 	n := len(e.hands)
-	if s.Terminal() || depth >= e.maxDepth {
-		if !s.Terminal() {
-			// Tail: no further raises, only check/call to showdown.
-			for !s.Terminal() {
-				grid, _ := s.Grid()
-				next, err := s.NextPublic(grid[1])
-				if err != nil {
-					return [2][]float64{}, err
-				}
-				s = next
+	e.nodes++
+	if s.Terminal() || depth >= e.maxDepth || e.nodes > e.maxNodes {
+		// Budget tail: no further raises, only check/call to showdown.
+		for !s.Terminal() {
+			grid, _ := s.Grid()
+			next, err := s.NextPublic(grid[1])
+			if err != nil {
+				return [2][]float64{}, err
 			}
+			s = next
 		}
 		pay := e.view.Payoffs(s)
 		out := [2][]float64{make([]float64, n), make([]float64, n)}
