@@ -2,6 +2,7 @@ package river
 
 import (
 	"context"
+	"fmt"
 
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/poker"
@@ -10,6 +11,11 @@ import (
 // evalMinProbability drops negligible blueprint actions before the continuation
 // walk, then renormalises. The reference V10 uses 1e-4.
 const evalMinProbability = 1e-4
+
+// BatchAgent resolves many decision states in one round trip. The river walk
+// asks for every hand at one node; without batching each hand pays the daemon's
+// per-request overhead and the whole chunk collapses to one request at a time.
+type BatchAgent = cfr.BatchAgent
 
 // evaluator walks the public river tree once under the current policies. Unlike
 // the CFR solver it never improves a strategy: it answers "what is this action
@@ -21,6 +27,7 @@ type evaluator struct {
 	seats    [2]int
 	hero     int
 	agent    cfr.Agent
+	batch    BatchAgent
 	maxDepth int
 	maxNodes int
 	nodes    int
@@ -30,9 +37,9 @@ type evaluator struct {
 
 // Evaluate returns the on-policy root action values of the acting hand in
 // centered stack-share units.
-func (r *Resolver) Evaluate(ctx context.Context, state poker.State, blueprint cfr.Agent) ([poker.ActionCount]float64, bool, error) {
+func (r *Resolver) Evaluate(ctx context.Context, state poker.State, blueprint cfr.Agent, batch BatchAgent) ([poker.ActionCount]float64, bool, error) {
 	var out [poker.ActionCount]float64
-	hands, heroIndex, reach, _, ok, err := r.riverRoot(ctx, state, blueprint)
+	hands, heroIndex, reach, _, ok, err := r.riverRoot(ctx, state, blueprint, batch)
 	if err != nil || !ok {
 		return out, false, err
 	}
@@ -42,7 +49,7 @@ func (r *Resolver) Evaluate(ctx context.Context, state poker.State, blueprint cf
 	}
 	e := evaluator{
 		hands: hands, seats: [2]int{state.Actor, state.LiveSeatAfter(state.Actor)},
-		hero: heroIndex, agent: blueprint, maxDepth: r.cfg.evalDepth(),
+		hero: heroIndex, agent: blueprint, batch: batch, maxDepth: r.cfg.evalDepth(),
 		maxNodes: r.cfg.MaxNodes, view: view,
 	}
 	_, err = e.visit(ctx, state, 0, reach, true)
@@ -89,7 +96,7 @@ func (e *evaluator) visit(ctx context.Context, s poker.State, depth int, reach [
 		p = 1
 	}
 	grid, mask := s.Grid()
-	sigma, err := e.strategy(ctx, s, p)
+	sigma, err := e.strategy(ctx, s, p, e.batch)
 	if err != nil {
 		return [2][]float64{}, err
 	}
@@ -135,7 +142,7 @@ func (e *evaluator) visit(ctx context.Context, s poker.State, depth int, reach [
 // hand. Calls are sequential on purpose; 512 collection workers already keep
 // the broker batch full, and one goroutine per node per root made the process
 // allocate its way to several GB.
-func (e *evaluator) strategy(ctx context.Context, s poker.State, player int) ([][poker.ActionCount]float64, error) {
+func (e *evaluator) strategy(ctx context.Context, s poker.State, player int, batch BatchAgent) ([][poker.ActionCount]float64, error) {
 	n := len(e.hands)
 	sigma := make([][poker.ActionCount]float64, n)
 	_, mask := s.Grid()
@@ -143,42 +150,64 @@ func (e *evaluator) strategy(ctx context.Context, s poker.State, player int) ([]
 	if player == 0 {
 		first, last = e.hero, e.hero+1
 	}
+	if batch != nil && last > first {
+		states := make([]poker.State, 0, last-first)
+		for i := first; i < last; i++ {
+			states = append(states, s.WithHole(e.hands[i].cards))
+		}
+		dist, err := batch.InferBatch(ctx, states)
+		if err != nil {
+			return nil, err
+		}
+		if len(dist) != len(states) {
+			return nil, fmt.Errorf("river batch returned %d rows for %d states", len(dist), len(states))
+		}
+		for j := range states {
+			e.fillSigma(sigma[first+j][:], dist[j][:], mask)
+		}
+		return sigma, nil
+	}
 	for i := first; i < last; i++ {
 		p, err := e.agent(ctx, s.WithHole(e.hands[i].cards), nil)
 		if err != nil {
 			return nil, err
 		}
-		var total float64
-		for slot := 0; slot < poker.ActionCount; slot++ {
-			if mask&(1<<slot) == 0 {
-				continue
-			}
-			prob := p[slot]
-			if prob < evalMinProbability {
-				prob = 0
-			}
-			sigma[i][slot] = prob
-			total += prob
-		}
-		if total <= 0 {
-			var k float64
-			for slot := 0; slot < poker.ActionCount; slot++ {
-				if mask&(1<<slot) != 0 {
-					k++
-				}
-			}
-			for slot := 0; slot < poker.ActionCount; slot++ {
-				if mask&(1<<slot) != 0 {
-					sigma[i][slot] = 1 / k
-				}
-			}
-			continue
-		}
-		for slot := 0; slot < poker.ActionCount; slot++ {
-			sigma[i][slot] /= total
-		}
+		e.fillSigma(sigma[i][:], p[:], mask)
 	}
 	return sigma, nil
+}
+
+// fillSigma prunes negligible actions and renormalises the rest.
+func (e *evaluator) fillSigma(dst []float64, p []float64, mask uint8) {
+	var total float64
+	for slot := 0; slot < poker.ActionCount; slot++ {
+		if mask&(1<<slot) == 0 {
+			continue
+		}
+		prob := p[slot]
+		if prob < evalMinProbability {
+			prob = 0
+		}
+		dst[slot] = prob
+		total += prob
+	}
+	if total <= 0 {
+		var k float64
+		for slot := 0; slot < poker.ActionCount; slot++ {
+			if mask&(1<<slot) != 0 {
+				k++
+			}
+		}
+		for slot := 0; slot < poker.ActionCount; slot++ {
+			if mask&(1<<slot) != 0 {
+				dst[slot] = 1 / k
+			}
+		}
+		return
+	}
+	for slot := 0; slot < poker.ActionCount; slot++ {
+		dst[slot] /= total
+	}
 }
 
 func (e *evaluator) anyAction(sigma [][poker.ActionCount]float64, slot int) bool {

@@ -70,7 +70,7 @@ func collectRiverExact(ctx context.Context, cfg collectConfig) error {
 					solved := false
 					for !s.Terminal() {
 						if s.Street == 3 && s.Actor == seat {
-							target, ok, serr := resolver.SolveTarget(ctx, s, blueprint, cfg.riverTau)
+							target, ok, serr := resolver.SolveTarget(ctx, s, blueprint, cfg.pool.current, cfg.riverTau)
 							if serr != nil {
 								return serr
 							}

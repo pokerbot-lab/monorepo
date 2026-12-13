@@ -13,7 +13,7 @@ import (
 // hand set (the acting hand is always present), the opponent range implied by
 // the observed action history, and the legal action mask. Both the CFR target
 // and the on-policy evaluator start from these.
-func (r *Resolver) riverRoot(ctx context.Context, state poker.State, blueprint cfr.Agent) ([]hand, int, [2][]float64, uint8, bool, error) {
+func (r *Resolver) riverRoot(ctx context.Context, state poker.State, blueprint cfr.Agent, batch BatchAgent) ([]hand, int, [2][]float64, uint8, bool, error) {
 	if !state.IsHeadsUpRiver() || blueprint == nil {
 		return nil, -1, [2][]float64{}, 0, false, nil
 	}
@@ -75,7 +75,7 @@ func (r *Resolver) riverRoot(ctx context.Context, state poker.State, blueprint c
 	if mask == 0 {
 		return nil, -1, [2][]float64{}, 0, false, nil
 	}
-	reach, err := likelihood(ctx, blueprint, nil, hands, actions, r.cfg.Workers)
+	reach, err := likelihood(ctx, blueprint, batch, hands, actions, r.cfg.Workers)
 	if err != nil {
 		if err == errEmptyReach {
 			return nil, -1, [2][]float64{}, 0, false, nil
@@ -88,9 +88,9 @@ func (r *Resolver) riverRoot(ctx context.Context, state poker.State, blueprint c
 // SolveTarget resolves one live HU river decision into a training target: the
 // solved action values of the acting hand, smeared by tau. The blueprint is the
 // policy whose action history shapes the opponent range.
-func (r *Resolver) SolveTarget(ctx context.Context, state poker.State, blueprint cfr.Agent, tau float64) ([poker.ActionCount]float64, bool, error) {
+func (r *Resolver) SolveTarget(ctx context.Context, state poker.State, blueprint cfr.Agent, batch BatchAgent, tau float64) ([poker.ActionCount]float64, bool, error) {
 	var out [poker.ActionCount]float64
-	hands, heroIndex, reach, mask, ok, err := r.riverRoot(ctx, state, blueprint)
+	hands, heroIndex, reach, mask, ok, err := r.riverRoot(ctx, state, blueprint, batch)
 	if err != nil || !ok {
 		return out, false, err
 	}
@@ -114,9 +114,9 @@ func (r *Resolver) SolveTarget(ctx context.Context, state poker.State, blueprint
 // is what the action is worth, not the probability the solver plays it. Feeding
 // log-probabilities where the traversal expects utilities mixes two scales and
 // destroys the advantage signal.
-func (r *Resolver) SolveValues(ctx context.Context, state poker.State, blueprint cfr.Agent) ([poker.ActionCount]float64, bool, error) {
+func (r *Resolver) SolveValues(ctx context.Context, state poker.State, blueprint cfr.Agent, batch BatchAgent) ([poker.ActionCount]float64, bool, error) {
 	var out [poker.ActionCount]float64
-	hands, heroIndex, reach, _, ok, err := r.riverRoot(ctx, state, blueprint)
+	hands, heroIndex, reach, _, ok, err := r.riverRoot(ctx, state, blueprint, batch)
 	if err != nil || !ok {
 		return out, false, err
 	}

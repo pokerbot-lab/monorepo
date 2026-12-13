@@ -31,14 +31,14 @@ func TestEvaluateMatchesCheckDownShowdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values, ok, err := resolver.Evaluate(context.Background(), state, alwaysCall)
+	values, ok, err := resolver.Evaluate(context.Background(), state, alwaysCall, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !ok {
 		t.Skip("fixture is not a solvable river decision")
 	}
-	hands, hero, reach, _, ok, err := resolver.riverRoot(context.Background(), state, alwaysCall)
+	hands, hero, reach, _, ok, err := resolver.riverRoot(context.Background(), state, alwaysCall, nil)
 	if err != nil || !ok {
 		t.Fatalf("river root: ok=%v err=%v", ok, err)
 	}
@@ -86,11 +86,11 @@ func TestEvaluateIsDeterministicAndFinite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, ok, err := resolver.Evaluate(context.Background(), state, uniformAgent)
+	a, ok, err := resolver.Evaluate(context.Background(), state, uniformAgent, nil)
 	if err != nil || !ok {
 		t.Fatalf("first: ok=%v err=%v", ok, err)
 	}
-	b, _, err := resolver.Evaluate(context.Background(), state, uniformAgent)
+	b, _, err := resolver.Evaluate(context.Background(), state, uniformAgent, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestSolveValuesReturnsUtilityNotProbability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values, ok, err := resolver.SolveValues(context.Background(), state, uniformAgent)
+	values, ok, err := resolver.SolveValues(context.Background(), state, uniformAgent, nil)
 	if err != nil || !ok {
 		t.Skip("fixture is not a solvable river decision")
 	}
@@ -148,7 +148,7 @@ func TestRiverRootKeepsSubsampleSortedByRank(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hands, hero, _, _, ok, err := resolver.riverRoot(context.Background(), state, uniformAgent)
+	hands, hero, _, _, ok, err := resolver.riverRoot(context.Background(), state, uniformAgent, nil)
 	if err != nil || !ok {
 		t.Skip("fixture is not a solvable river decision")
 	}
@@ -166,5 +166,48 @@ func TestRiverRootKeepsSubsampleSortedByRank(t *testing.T) {
 	}
 	if hands[hero].cards != own {
 		t.Fatalf("hero index %d does not hold the acting hand", hero)
+	}
+}
+
+type batchOf struct{ agent cfr.Agent }
+
+func (f batchOf) InferBatch(ctx context.Context, states []poker.State) ([]cfr.Distribution, error) {
+	out := make([]cfr.Distribution, len(states))
+	for i, s := range states {
+		d, err := f.agent(ctx, s, nil)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = d
+	}
+	return out, nil
+}
+
+func TestEvaluateBatchMatchesSequential(t *testing.T) {
+	rules, err := poker.LoadRules("../../config/spin3x4-vr.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := Fixture(rules, 4242, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := New(Config{Iterations: 16, MaxNodes: 256, MaxLikelihood: 16000,
+		Workers: 2, Blend: 1, Hands: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, ok, err := resolver.Evaluate(context.Background(), state, uniformAgent, nil)
+	if err != nil || !ok {
+		t.Skip("fixture is not a solvable river decision")
+	}
+	batched, ok, err := resolver.Evaluate(context.Background(), state, uniformAgent, batchOf{uniformAgent})
+	if err != nil || !ok {
+		t.Fatalf("batch: ok=%v err=%v", ok, err)
+	}
+	for a := range seq {
+		if math.Abs(seq[a]-batched[a]) > 1e-12 {
+			t.Fatalf("slot %d: sequential %.12f, batched %.12f", a, seq[a], batched[a])
+		}
 	}
 }

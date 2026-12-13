@@ -139,6 +139,7 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 type agent struct {
 	name   string
 	broker *batchbroker.Broker
+	oracle inferenceServer
 	bot    uint8
 }
 
@@ -170,6 +171,43 @@ func (a *agent) cfrAgent() cfr.Agent {
 	return func(ctx context.Context, s poker.State, _ []byte) (cfr.Distribution, error) {
 		return a.distribution(ctx, s)
 	}
+}
+
+// InferBatch resolves every hand at one river node in a single daemon round
+// trip. Going through the broker one state at a time made the river walk pay
+// ~8 ms per hand, which dominated a 12k-hand chunk.
+func (a *agent) InferBatch(ctx context.Context, states []poker.State) ([]cfr.Distribution, error) {
+	out := make([]cfr.Distribution, len(states))
+	if a.oracle == nil {
+		for i, s := range states {
+			d, err := a.distribution(ctx, s)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = d
+		}
+		return out, nil
+	}
+	reqs := make([]batchbroker.Request, len(states))
+	for i, s := range states {
+		ob, err := proto.Marshal(s.Observation())
+		if err != nil {
+			return nil, err
+		}
+		reqs[i] = batchbroker.Request{Observation: ob}
+	}
+	resps, err := a.oracle.InferBatch(ctx, reqs)
+	if err != nil {
+		return nil, err
+	}
+	if len(resps) != len(states) {
+		return nil, fmt.Errorf("oracle returned %d rows for %d states", len(resps), len(states))
+	}
+	for i := range states {
+		_, legal := states[i].Grid()
+		out[i] = cfr.FromNetwork(resps[i].Values, legal, false)
+	}
+	return out, nil
 }
 
 type pool struct {
@@ -1429,7 +1467,7 @@ func main() {
 			return nil, err
 		}
 		b := batchbroker.New(o, batchbroker.Config{BatchSize: 2048, MaxInFlight: 2, FlushInterval: 2 * time.Millisecond, QueueSize: 2048})
-		return &agent{name: name, broker: b}, nil
+		return &agent{name: name, broker: b, oracle: o}, nil
 	}
 	current, err := makeAgent(*model, "current")
 	if err != nil {
@@ -1500,9 +1538,9 @@ func main() {
 				err    error
 			)
 			if mode == "policy" {
-				values, ok, err = resolver.Evaluate(context.Background(), state, current.cfrAgent())
+				values, ok, err = resolver.Evaluate(context.Background(), state, current.cfrAgent(), current)
 			} else {
-				values, ok, err = resolver.SolveValues(context.Background(), state, current.cfrAgent())
+				values, ok, err = resolver.SolveValues(context.Background(), state, current.cfrAgent(), current)
 			}
 			if err != nil || !ok {
 				return [poker.ActionCount]float64{}, false

@@ -27,7 +27,7 @@ func TestSolveTargetProducesAProbabilityOverLegalSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, ok, err := resolver.SolveTarget(context.Background(), state, uniformAgent, 0.05)
+	target, ok, err := resolver.SolveTarget(context.Background(), state, uniformAgent, nil, 0.05)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestSolveTargetRejectsNonRiverStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := poker.NewHeadsUp(rules, 7, 500, 0)
-	if _, ok, err := resolver.SolveTarget(context.Background(), state, uniformAgent, 0.05); err != nil || ok {
+	if _, ok, err := resolver.SolveTarget(context.Background(), state, uniformAgent, nil, 0.05); err != nil || ok {
 		t.Fatalf("preflop state accepted: ok=%v err=%v", ok, err)
 	}
 }
