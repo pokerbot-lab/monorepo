@@ -173,39 +173,23 @@ func (a *agent) cfrAgent() cfr.Agent {
 	}
 }
 
-// InferBatch resolves every hand at one river node in a single daemon round
-// trip. Going through the broker one state at a time made the river walk pay
-// ~8 ms per hand, which dominated a 12k-hand chunk.
+// InferBatch resolves every hand at one river node. It stays on the broker so
+// requests from all collection workers merge into large daemon batches; a
+// direct oracle call bypassed that merge and serialised the whole chunk on the
+// oracle mutex. Eight lanes per node keep the broker full without the goroutine
+// churn that came from one pool per tree node.
 func (a *agent) InferBatch(ctx context.Context, states []poker.State) ([]cfr.Distribution, error) {
 	out := make([]cfr.Distribution, len(states))
-	if a.oracle == nil {
-		for i, s := range states {
-			d, err := a.distribution(ctx, s)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = d
-		}
-		return out, nil
-	}
-	reqs := make([]batchbroker.Request, len(states))
-	for i, s := range states {
-		ob, err := proto.Marshal(s.Observation())
+	err := cfr.Parallel(ctx, len(states), 8, func(ctx context.Context, i int) error {
+		d, err := a.distribution(ctx, states[i])
 		if err != nil {
-			return nil, err
+			return err
 		}
-		reqs[i] = batchbroker.Request{Observation: ob}
-	}
-	resps, err := a.oracle.InferBatch(ctx, reqs)
+		out[i] = d
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if len(resps) != len(states) {
-		return nil, fmt.Errorf("oracle returned %d rows for %d states", len(resps), len(states))
-	}
-	for i := range states {
-		_, legal := states[i].Grid()
-		out[i] = cfr.FromNetwork(resps[i].Values, legal, false)
 	}
 	return out, nil
 }
