@@ -232,6 +232,8 @@ def main(argv=None):
     p.add_argument("--awr-clip", type=float, default=0.15)
     p.add_argument("--spread-weight-min", type=float, default=0.0,
                    help="AWR row weight floor by legal advantage spread; 0 disables")
+    p.add_argument("--warmup-inputs", action="store_true",
+                   help="train only the widened input layers and the head; use a high lr")
     p.add_argument("--freeze-feature-projection", action="store_true",
                    help="with --unfreeze-encoder, keep the global feature projection frozen")
     p.add_argument("--lr-head", type=float, default=1e-4)
@@ -300,6 +302,9 @@ def main(argv=None):
 
     model = torch.jit.load(str(a.model), map_location=dev)
     for name, q in model.named_parameters():
+        if a.warmup_inputs:
+            q.requires_grad_(name.startswith(("encoder.table.0.", "encoder.action.0.", "head.")))
+            continue
         trainable = (not a.freeze_encoder or name.startswith("head.")
                      or (a.unfreeze_encoder and not (name.startswith("encoder.card_id.") or name.startswith("encoder.rank.") or name.startswith("encoder.suit.") or name.startswith("encoder.card_role.") or (a.freeze_feature_projection and name.startswith("feature_projection."))))
                      or (a.unfreeze_last_block and

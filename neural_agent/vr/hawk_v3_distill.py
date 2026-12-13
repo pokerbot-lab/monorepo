@@ -62,6 +62,10 @@ def main():
     p.add_argument("--seed", type=int, default=20261231)
     p.add_argument("--api", default="")
     p.add_argument("--init", type=Path, default=None, help="optional V3 checkpoint to continue")
+    p.add_argument("--blocks", type=int, default=4, help="transformer blocks (8 gives ~6.7M params)")
+    p.add_argument("--derived", action="store_true", help="build the widened input model")
+    p.add_argument("--duplicate-from", type=Path, default=None,
+                   help="load a smaller V3 teacher and duplicate its blocks into the wider stack")
     p.add_argument("--stored-targets", action="store_true", help="use the corpus target probabilities as the teacher")
     a = p.parse_args()
 
@@ -78,12 +82,26 @@ def main():
     teacher = torch.jit.load(str(a.teacher), map_location=dev).eval()
     for q in teacher.parameters():
         q.requires_grad_(False)
-    if a.init is not None:
+    if a.init is not None and a.blocks == 4 and not a.derived:
         model = torch.jit.load(str(a.init), map_location=dev)
         for q in model.parameters():
             q.requires_grad_(True)
     else:
-        model = build_v3_policy().to(dev)
+        model = build_v3_policy(derived=a.derived, blocks=a.blocks).to(dev)
+    if a.duplicate_from is not None:
+        src = torch.jit.load(str(a.duplicate_from), map_location=dev).state_dict()
+        dst = model.state_dict()
+        for name, tensor in dst.items():
+            if name.startswith("encoder.encoder.layers."):
+                idx = int(name.split(".")[3])
+                base = idx if idx < a.blocks // 2 else idx - a.blocks // 2
+                key = name.replace(f"layers.{idx}.", f"layers.{base}.")
+                if key in src and src[key].shape == tensor.shape:
+                    dst[name] = src[key]
+            elif name in src and src[name].shape == tensor.shape:
+                dst[name] = src[name]
+        model.load_state_dict(dst)
+        print(json.dumps({"duplicate_from": str(a.duplicate_from), "blocks": a.blocks}), flush=True)
     parameters = sum(q.numel() for q in model.parameters())
     print(json.dumps({"rows": len(corpus.rows), "train": len(train), "holdout": len(hold),
                       "parameters": parameters}), flush=True)

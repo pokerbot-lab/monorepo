@@ -227,5 +227,5 @@ class V3FeaturePolicyHead(nn.Module):
         return logits.masked_fill(~legal, -torch.inf).softmax(-1)
 
 
-def build_v3_policy(derived: bool = False) -> V3FeaturePolicyHead:
-    return V3FeaturePolicyHead(width=256, blocks=4, ffn=688, nhead=8, derived=derived)
+def build_v3_policy(derived: bool = False, blocks: int = 4) -> V3FeaturePolicyHead:
+    return V3FeaturePolicyHead(width=256, blocks=blocks, ffn=688, nhead=8, derived=derived)
