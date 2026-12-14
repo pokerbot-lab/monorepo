@@ -4,7 +4,7 @@ import (
 	"context"
 	"math"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // These IDs are part of immutable traversal descriptors. A style change

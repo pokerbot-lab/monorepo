@@ -16,12 +16,13 @@ import (
 	"sync"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	river "github.com/pokerbot-lab/poker-core/solver"
 	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/hawkpool"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 )
 
@@ -178,6 +179,7 @@ func choose(ctx context.Context, s poker.State, b *batchbroker.Broker, rng *rand
 func main() {
 	var (
 		python       = flag.String("python", "", "Python executable")
+		rulesPath    = flag.String("rules", "config/spin3x4-vr.json", "tournament rules and blind schedule")
 		playerList   = flag.String("players", "", "comma-separated three policy paths")
 		challenger   = flag.String("challenger", "", "candidate policy (when --players is absent)")
 		opponent     = flag.String("opponent", "", "opponent policy (when --players is absent)")
@@ -189,6 +191,7 @@ func main() {
 		lineup       = flag.String("lineup", "", "human-readable player composition")
 		namesFlag    = flag.String("names", "", "comma-separated player names")
 		huIter       = flag.Int("hu-search-iterations", 0, "CFR+ passes per HU river resolve; 0 disables river search")
+		rtsWTA       = flag.String("rts-wta", "", "enable inference ROLLOUT for player zero with this WTA network")
 		huNodes      = flag.Int("hu-search-nodes", 256, "river tree node cap")
 		huLikely     = flag.Int("hu-search-likelihood-rows", 16000, "max blueprint likelihood rows per river resolve")
 		huBlend      = flag.Float64("hu-search-blend", 0.5, "solver weight against the blueprint river strategy")
@@ -196,6 +199,9 @@ func main() {
 		huParallel   = flag.Int("hu-search-parallel", 8, "concurrent river resolves across the arena")
 		huSeat       = flag.Int("hu-search-seat", 0, "player index that gets river search; -1 for all")
 		headsUp      = flag.Bool("heads-up", false, "play single heads-up matches instead of 3-max tournaments")
+		equalHU      = flag.Bool("equal-hu", false, "split all chips equally in standalone HU")
+		huBank       = flag.String("inherited-hu", "", "replay first HU boundaries from a 3-max JSONL bank")
+		paired       = flag.Bool("paired", false, "play every seat rotation on each seed and retain grouped wins")
 		poolSocket   = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
 		preflopPath  = flag.String("preflop-model", "", "policy used for the preflop street only")
 		preflopSeat  = flag.Int("preflop-seat", 0, "player index that gets the preflop model")
@@ -206,6 +212,19 @@ func main() {
 		seedByID     = flag.Bool("seed-by-id", false, "derive the hand seed from the tournament id only, so worker count does not change the sample")
 	)
 	flag.Parse()
+	rotations := 3
+	if *headsUp {
+		rotations = 2
+	}
+	if *paired {
+		if *tournaments%rotations != 0 {
+			panic("paired arena requires complete groups")
+		}
+		*seedByID = true
+	}
+	if *equalHU && !*headsUp {
+		panic("--equal-hu requires --heads-up")
+	}
 	var paths []string
 	for _, p := range strings.Split(*playerList, ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -234,11 +253,21 @@ func main() {
 		}
 		defer modelPool.Close()
 	}
-	rules, e := poker.LoadRules("config/spin3x4-vr.json")
+	rules, e := poker.LoadRules(*rulesPath)
 	if e != nil {
 		panic(e)
 	}
 	rules.ExactBlindClock = true
+	var openings []poker.HandBoundary
+	if *huBank != "" {
+		if !*headsUp || *equalHU || *stackPoolA != "" {
+			panic("inherited HU needs --heads-up without stack overrides")
+		}
+		openings, e = loadHU(*huBank, rules)
+		if e != nil {
+			panic(e)
+		}
+	}
 	var stackPool []int
 	for _, part := range strings.Split(*stackPoolA, ",") {
 		part = strings.TrimSpace(part)
@@ -313,6 +342,16 @@ func main() {
 			defer b.Close()
 		}
 	}
+	var rollout *arenaRollout
+	if *rtsWTA != "" {
+		if *huIter != 0 || *preflopPath != "" || len(stackPool) > 0 || !*paired || modelPool == nil {
+			panic("RTS requires paired seats, standard stacks, one pool and no policy overrides")
+		}
+		rollout, e = newArenaRollout(*rtsWTA, rules, clients[0])
+		if e != nil {
+			panic(e)
+		}
+	}
 	var resolver *river.Resolver
 	if *huIter > 0 {
 		resolver, e = river.New(river.Config{Iterations: *huIter, MaxNodes: *huNodes,
@@ -328,6 +367,11 @@ func main() {
 		}
 	}
 	var wins, profit, hands [3]int64
+	var invested [3]int64
+	var grouped []int
+	if *paired {
+		grouped = make([]int, *tournaments/rotations)
+	}
 	var huTournaments, huWins, threeMaxWins int64
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -339,22 +383,54 @@ func main() {
 			rng := poker.RNG(poker.Seed(*seed, uint64(w)))
 			for id := range jobs {
 				tour := int64(w)<<32 | int64(id)
+				group := id
+				if *paired {
+					group /= rotations
+				}
+				table := [3]cfr.Agent(resolve)
+				if rollout != nil {
+					table[0] = rollout.agent(poker.Seed(*seed, uint64(group), 3))
+				}
+				handSeed := poker.Seed(*seed, uint64(w), uint64(id), 1)
+				if *seedByID {
+					tour = int64(id)
+					handSeed = poker.Seed(*seed, uint64(group), 1)
+					rng = poker.RNG(poker.Seed(*seed, uint64(group), 2))
+				}
+				stack := rules.StartingStack
+				if len(stackPool) > 0 {
+					stack = stackPool[rng.IntN(len(stackPool))]
+				}
 				if *headsUp {
-					state := poker.NewHeadsUp(rules, poker.Seed(*seed, uint64(w), uint64(id), 1), 500, 0)
+					huRules := rules
+					huRules.StartingStack = stack
+					first := stack
+					if *equalHU {
+						first = huRules.TotalChips() / 2
+					}
+					initial := [3]int{first, huRules.TotalChips() - first, 0}
+					state := poker.NewHeadsUp(huRules, handSeed, first, 0)
 					seatPlayer := [poker.Seats]int{id % 2, (id + 1) % 2, 2}
+					if len(openings) > 0 {
+						b := openings[group%len(openings)]
+						initial = b.Stacks
+						var err error
+						state, err = b.Redeal(rules, b.Button, handSeed)
+						if err != nil {
+							panic(err)
+						}
+						seatPlayer = huRotation(b, id)
+					}
+					before := initial
 					handCount := 0
 					var tourRows [][12]int
 					for state.Winner() == -1 && handCount < 1000 {
-						var before [poker.Seats]int
-						for seat := 0; seat < poker.Seats; seat++ {
-							before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
-						}
 						tourRows = append(tourRows, [12]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock,
 							state.Hand, state.BigBlind(), state.NextBigBlind(), state.HandsToLevel(), state.HandsPerLevel(), state.StartStack()})
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
-							slot, logp, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
+							slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng)
 							if er != nil {
 								panic(er)
 							}
@@ -375,16 +451,18 @@ func main() {
 							break
 						}
 						var er error
-						if _, state, er = state.FollowingTournamentHand(); er != nil {
+						var b poker.HandBoundary
+						if b, state, er = state.FollowingTournamentHand(); er != nil {
 							panic(er)
 						}
+						before = b.Stacks
 						handCount++
 					}
 					winner := state.Winner()
 					var p0 int64
-					for seat := 0; seat < 2; seat++ {
+					for seat := range initial {
 						if seatPlayer[seat] == 0 {
-							p0 = int64(state.Players[seat].Stack - 500)
+							p0 = int64(state.Players[seat].Stack - initial[seat])
 						}
 					}
 					win0 := 0
@@ -394,9 +472,16 @@ func main() {
 					rec.result(tour, float64(p0)/20, win0)
 					bounds.tournament(tourRows, seatPlayer, winner)
 					mu.Lock()
-					for seat := 0; seat < 2; seat++ {
+					if *paired {
+						grouped[group] += win0
+					}
+					for seat := range initial {
+						if initial[seat] == 0 {
+							continue
+						}
 						hands[seatPlayer[seat]] += int64(handCount)
-						profit[seatPlayer[seat]] += int64(state.Players[seat].Stack - 500)
+						invested[seatPlayer[seat]] += int64(initial[seat])
+						profit[seatPlayer[seat]] += int64(state.Players[seat].Stack - initial[seat])
 					}
 					if winner >= 0 {
 						wins[seatPlayer[winner]]++
@@ -404,17 +489,7 @@ func main() {
 					mu.Unlock()
 					continue
 				}
-				handSeed := poker.Seed(*seed, uint64(w), uint64(id), 1)
-				if *seedByID {
-					handSeed = poker.Seed(*seed, uint64(id), 1)
-				}
-				var boundary poker.HandBoundary
-				var state poker.State
-				if len(stackPool) > 0 {
-					boundary, state = poker.FirstTournamentHandWithStack(rules, handSeed, stackPool[rng.IntN(len(stackPool))])
-				} else {
-					boundary, state = poker.FirstTournamentHand(rules, handSeed)
-				}
+				boundary, state := poker.FirstTournamentHandWithStack(rules, handSeed, stack)
 				rot := id % 3
 				var seatPlayer [poker.Seats]int
 				for i := range paths {
@@ -424,21 +499,17 @@ func main() {
 				handCount := 0
 				var tourRows [][12]int
 				for boundary.Hand != 0 && handCount < 1000 {
-					if state.Active() == 2 {
+					if boundary.Active() == 2 {
 						reachedHU = true
 					}
-					var before [poker.Seats]int
-					for seat := 0; seat < poker.Seats; seat++ {
-						// Stack already excludes the posted blinds; Paid holds them.
-						before[seat] = state.Players[seat].Stack + state.Players[seat].Paid
-					}
-					live := state.Active()
+					before := boundary.Stacks
+					live := boundary.Active()
 					tourRows = append(tourRows, [12]int{before[0], before[1], before[2], state.Button, state.Level, state.Clock,
 						state.Hand, state.BigBlind(), state.NextBigBlind(), state.HandsToLevel(), state.HandsPerLevel(), state.StartStack()})
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()
-						slot, logp, er := chooseAgent(context.Background(), state, resolve[seatPlayer[actor]], rng)
+						slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng)
 						if er != nil {
 							panic(er)
 						}
@@ -466,7 +537,7 @@ func main() {
 				var p0 int64
 				for seat := 0; seat < poker.Seats; seat++ {
 					if seatPlayer[seat] == 0 {
-						p0 = int64(state.Players[seat].Stack - 500)
+						p0 = int64(state.Players[seat].Stack - stack)
 						break
 					}
 				}
@@ -477,11 +548,15 @@ func main() {
 				rec.result(tour, float64(p0)/20, win0)
 				bounds.tournament(tourRows, seatPlayer, winner)
 				mu.Lock()
+				if *paired {
+					grouped[group] += win0
+				}
 				for p := 0; p < 3; p++ {
 					hands[p] += int64(handCount)
+					invested[p] += int64(stack)
 					for seat := 0; seat < poker.Seats; seat++ {
 						if seatPlayer[seat] == p {
-							profit[p] += int64(state.Players[seat].Stack - 500)
+							profit[p] += int64(state.Players[seat].Stack - stack)
 							break
 						}
 					}
@@ -506,6 +581,10 @@ func main() {
 	}
 	close(jobs)
 	wg.Wait()
+	if wins[0]+wins[1]+wins[2] != int64(*tournaments) || profit[0]+profit[1]+profit[2] != 0 {
+		panic("incomplete tournament or nonzero chip balance")
+	}
+	roi := float64(profit[0]) / float64(invested[0])
 	if *headsUp {
 		huTournaments = int64(*tournaments)
 		huWins = wins[0]
@@ -535,7 +614,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "hu-search %+v\n", resolver.Stats())
 	}
 	result := map[string]any{
-		"label": *label, "lineup": *lineup, "players": players,
+		"rules_id": rules.ID,
+		"label":    *label, "lineup": *lineup, "players": players,
 		"tournaments": *tournaments, "hands": hands[0],
 		"wins": wins[0], "win_rate": rate(0), "three_max_wins": threeMaxWins,
 		"hu_tournaments": huTournaments, "hu_wins": huWins,
@@ -545,11 +625,17 @@ func main() {
 			}
 			return float64(huWins) / float64(huTournaments)
 		}(),
-		"profit_chips": profit[0], "roi": float64(profit[0]) / float64(*tournaments*500),
+		"profit_chips": profit[0], "roi": roi,
+		"seed": *seed, "paired": *paired, "group_wins": grouped, "rotations": rotations,
+		"heads_up": *headsUp, "equal_hu": *equalHU, "stack_pool": stackPool,
+		"hu_bank":     *huBank,
 		"bb_per_hand": bb(0),
 	}
 	if resolver != nil {
 		result["hu_search"] = resolver.Stats()
+	}
+	if rollout != nil {
+		result["rollout_wta"] = rollout.stats()
 	}
 	table := statsSnapshot(3)
 	for i := range table {
@@ -571,5 +657,5 @@ func main() {
 		}
 	}
 	fmt.Printf("label=%s lineup=%q tournaments=%d v2_wins=%d win_rate=%.4f bb_per_hand=%.6f roi=%.4f\n",
-		*label, *lineup, *tournaments, wins[0], rate(0), bb(0), float64(profit[0])/float64(*tournaments*500))
+		*label, *lineup, *tournaments, wins[0], rate(0), bb(0), roi)
 }

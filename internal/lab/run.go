@@ -14,18 +14,18 @@ import (
 	"sync"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	river "github.com/pokerbot-lab/poker-core/solver"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/neural"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/river"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/wire"
 	"pokerlab/internal/workertls"
-
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/keepalive"
 )
 
 type Options struct {

@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/ledger"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 )
 

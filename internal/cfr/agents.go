@@ -4,19 +4,19 @@ import (
 	"context"
 	"math"
 
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
+	corepolicy "github.com/pokerbot-lab/poker-core/policy"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
-type Agent func(context.Context, poker.State, []byte) (Distribution, error)
-type Table = [poker.Seats]Agent
+type Agent = corepolicy.Agent
+type Table = corepolicy.Table
+type BatchAgent = corepolicy.BatchAgent
 
-func Observation(s poker.State) ([]byte, error) {
-	return proto.Marshal(s.Observation())
-}
+func Observation(s poker.State) ([]byte, error) { return corepolicy.Observation(s) }
 
 func Network(b neural.Predictor, m *wire.Model) Agent {
 	return func(ctx context.Context, s poker.State, obs []byte) (Distribution, error) {
@@ -36,9 +36,8 @@ func Network(b neural.Predictor, m *wire.Model) Agent {
 	}
 }
 
-func Random(_ context.Context, s poker.State, _ []byte) (Distribution, error) {
-	_, mask := s.Grid()
-	return Uniform(mask), nil
+func Random(ctx context.Context, s poker.State, obs []byte) (Distribution, error) {
+	return corepolicy.Random(ctx, s, obs)
 }
 
 // Heuristics are deliberately independent of the learned policies. They

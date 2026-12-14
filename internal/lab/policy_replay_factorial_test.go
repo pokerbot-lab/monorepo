@@ -5,11 +5,11 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
 )
 
 func TestWeightedReplayOnlyChangesLossWeights(t *testing.T) {

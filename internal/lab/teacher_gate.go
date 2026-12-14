@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"log"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 const teacherGateMethod = "proposed-mixture-vs-incumbent:v1"

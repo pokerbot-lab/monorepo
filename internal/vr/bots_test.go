@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"pokerlab/internal/wire"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 )
 
 func TestScriptedBotsAlwaysChooseALegalAction(t *testing.T) {

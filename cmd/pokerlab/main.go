@@ -11,9 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/lab"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/workertls"
 )

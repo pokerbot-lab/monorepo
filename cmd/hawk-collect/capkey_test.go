@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
-	"pokerlab/internal/wire"
 )
 
 func observationBytes(t *testing.T, cards []uint32, stack int, history []int32) []byte {

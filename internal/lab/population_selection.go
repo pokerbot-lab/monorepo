@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/wire"
 )
 
 const populationCrossplayName = "population fixed cross-play 3-max"

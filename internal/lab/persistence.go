@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 // Preserve the serialized historical namespace for read-only audits.

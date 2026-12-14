@@ -7,12 +7,14 @@ import (
 	"slices"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"github.com/pokerbot-lab/poker-core/solver"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 type ForecastAuditConfig struct {
-	Forecast            ForecastConfig
+	Forecast            solver.ForecastConfig
 	Roots, LabelReplays int
 	Concurrent          int
 	MaxHands            int
@@ -35,9 +37,9 @@ type ForecastAudit struct {
 }
 
 type ForecastExample struct {
-	Root     int             `json:"root_index"`
-	Hand     int             `json:"hand"`
-	Forecast ClosingForecast `json:"forecast"`
+	Root     int                    `json:"root_index"`
+	Hand     int                    `json:"hand"`
+	Forecast solver.ClosingForecast `json:"forecast"`
 }
 
 type BrierAudit struct {
@@ -51,12 +53,12 @@ type forecastCase struct {
 	reason         string
 	hand           int
 	latency        time.Duration
-	forecast       ClosingForecast
+	forecast       solver.ClosingForecast
 	pWin           [2]float64
 }
 
 func (cfg ForecastAuditConfig) Validate() error {
-	if err := cfg.Forecast.validate(); err != nil {
+	if err := cfg.Forecast.Validate(); err != nil {
 		return err
 	}
 	if cfg.Roots < 1 || cfg.Roots > 16384 || cfg.LabelReplays < 2 || cfg.LabelReplays > 128 ||
@@ -99,7 +101,7 @@ func AuditForecast(ctx context.Context, rules poker.Rules, cfg ForecastAuditConf
 		x.facing = true
 		x.hand = state.Hand
 		t := time.Now()
-		x.forecast, x.reason, err = ForecastClosing(ctx, state, policy, cfg.Forecast)
+		x.forecast, x.reason, err = solver.ForecastClosing(ctx, state, policy, cfg.Forecast)
 		x.latency = time.Since(t)
 		if err != nil || x.reason != "" {
 			return err
@@ -182,7 +184,7 @@ func summarizeForecast(cases []forecastCase, replays int) ForecastAudit {
 		out.LikelihoodRows += x.forecast.LikelihoodRows
 		out.SimulatedGames += x.forecast.SimulatedGames
 		timings = append(timings, x.latency)
-		for i, p := range [2]ActionForecast{x.forecast.Fold, x.forecast.Call} {
+		for i, p := range [2]solver.ActionForecast{x.forecast.Fold, x.forecast.Call} {
 			a, b := brier(p.ChipShare, x.pWin[i]), brier(p.Rollout, x.pWin[i])
 			summaries[i].ChipShare += a
 			summaries[i].Rollout += b

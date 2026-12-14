@@ -9,14 +9,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/traverse"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/neural"
+	"pokerlab/internal/traverse"
+	"pokerlab/internal/wire"
 )
 
 type rootPlan struct {

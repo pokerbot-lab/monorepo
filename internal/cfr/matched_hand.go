@@ -1,7 +1,7 @@
 package cfr
 
 import (
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 const MatchedChip = "chip"

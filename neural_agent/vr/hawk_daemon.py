@@ -122,6 +122,10 @@ def handle(job):
         return {"ok": True}
     if cmd == "train":
         return run_train("neural_agent.vr.hawk_v2_train", job["args"], job.get("env"))
+    if cmd == "v25":
+        return run_train("neural_agent.vr.hawk_v25", job["args"])
+    if cmd == "imitate":
+        return run_train("neural_agent.vr.hawk_imitate", job["args"])
     if cmd == "critic":
         return run_train("neural_agent.vr.hawk_critic_train", job["args"], job.get("env"))
     if cmd == "exit":

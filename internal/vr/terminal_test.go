@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 )
 
 func TestExactTerminalReplaysProductionDealsWithoutChangingTrajectory(t *testing.T) {

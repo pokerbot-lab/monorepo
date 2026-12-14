@@ -5,8 +5,10 @@ import (
 	"math"
 	"testing"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"github.com/pokerbot-lab/poker-core/solver"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 func auditRules(t *testing.T) poker.Rules {
@@ -20,11 +22,11 @@ func auditRules(t *testing.T) poker.Rules {
 
 func TestScriptedResolverDoesNotTreatForcedHistoryAsEvidence(t *testing.T) {
 	ctx := context.Background()
-	s, err := Fixture(auditRules(t), 99, 1)
+	s, err := solver.Fixture(auditRules(t), 99, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver, err := New(Config{Iterations: 4, MaxNodes: 512, MaxLikelihood: 16000, Workers: 4, Blend: 1})
+	resolver, err := solver.New(solver.Config{Iterations: 4, MaxNodes: 512, MaxLikelihood: 16000, Workers: 4, Blend: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

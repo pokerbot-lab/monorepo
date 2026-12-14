@@ -10,12 +10,14 @@ import (
 	"sync"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	rollout "github.com/pokerbot-lab/poker-core/search"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 type AuditConfig struct {
-	Search                     Config
+	Search                     rollout.Config
 	Street, MaxHands, Workers  int
 	ForecastRoots, ArenaBlocks int
 	Seed                       uint64
@@ -54,7 +56,7 @@ type meter struct {
 	times []time.Duration
 }
 
-func (m *meter) record(r Result, t time.Duration) {
+func (m *meter) record(r rollout.Result, t time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Candidates++
@@ -119,32 +121,32 @@ func AuditWithHypotheses(ctx context.Context, rules poker.Rules, lineup cfr.Line
 		_, mask := s.Grid()
 		return s.Street == o.Street && s.Hand <= o.MaxHands && !s.ActorHasActed() && bits.OnesCount8(mask) > 1
 	}
-	doSearch := func(ctx context.Context, s poker.State, base cfr.Distribution, m *meter, domain uint64) (Result, error) {
+	doSearch := func(ctx context.Context, s poker.State, base cfr.Distribution, m *meter, domain uint64) (rollout.Result, error) {
 		t := time.Now()
 		view, err := s.SearchPublic()
 		if errors.Is(err, poker.ErrSearchOffGrid) {
-			r := Result{Policy: base, Best: -1, Fallback: "off_grid"}
+			r := rollout.Result{Policy: base, Best: -1, Fallback: "off_grid"}
 			m.record(r, time.Since(t))
 			return r, nil
 		}
 		if err != nil {
-			return Result{}, err
+			return rollout.Result{}, err
 		}
 		cfg := o.Search
 		cfg.Seed = poker.Seed(cfg.Seed, domain)
 		if cfg.Timeout > 0 {
 			cfg.Timeout -= time.Since(t)
 			if cfg.Timeout <= 0 {
-				r := Result{Policy: base, Best: -1, Fallback: "deadline"}
+				r := rollout.Result{Policy: base, Best: -1, Fallback: "deadline"}
 				m.record(r, time.Since(t))
 				return r, ctx.Err()
 			}
 		}
-		var r Result
+		var r rollout.Result
 		if len(hypotheses) == 0 {
-			r, err = Evaluate(ctx, view, base, policy, cfg)
+			r, err = rollout.Evaluate(ctx, view, base, policy, cfg)
 		} else {
-			r, err = EvaluateConsensus(ctx, view, base, policy, hypotheses, cfg)
+			r, err = rollout.EvaluateConsensus(ctx, view, base, policy, hypotheses, cfg)
 		}
 		if err == nil {
 			m.record(r, time.Since(t))
@@ -192,24 +194,24 @@ func AuditWithHypotheses(ctx context.Context, rules poker.Rules, lineup cfr.Line
 			f := func(ctx context.Context, s poker.State, obs []byte) (cfr.Distribution, error) {
 				return table[s.Actor](ctx, s, obs)
 			}
-			labelCfg := Config{Tournament: true, MaxDecisions: 1024}
+
 			grid, mask := root.Grid()
 			var score rootScore
 			for a := range grid {
 				if mask&(1<<a) == 0 {
 					continue
 				}
-				label, err := playBranch(ctx, root, grid[a], poker.Seed(key, 2), f, labelCfg)
-				if errors.Is(err, errDecisionBudget) {
+				label, complete, err := rollout.RolloutWin(ctx, root, grid[a], poker.Seed(key, 2), f, 1024)
+				if err == nil && !complete {
 					return nil // Skip all labels at this decision rather than select by action.
 				}
 				if err != nil {
 					return err
 				}
-				d := r.Chips[a] - label.win
+				d := r.Chips[a] - label
 				score.chip += d * d
 				if r.Tournament != nil {
-					d = r.Tournament[a] - label.win
+					d = r.Tournament[a] - label
 					score.roll += d * d
 				}
 				score.actions++

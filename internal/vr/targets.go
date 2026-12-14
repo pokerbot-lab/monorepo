@@ -5,11 +5,12 @@ import (
 	"math"
 	"math/bits"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	corepolicy "github.com/pokerbot-lab/poker-core/policy"
 )
 
 type Values [poker.ActionCount]float64
-type Distribution [poker.ActionCount]float64
+type Distribution = corepolicy.Distribution
 
 const actionMask uint8 = 1<<poker.ActionCount - 1
 
@@ -124,19 +125,7 @@ func behavior(p Distribution, mask uint8, epsilon float64) Distribution {
 	return p
 }
 
-func sample(p Distribution, u float64) int {
-	last := -1
-	for a, x := range p {
-		if x > 0 {
-			last = a
-			u -= x
-			if u < 0 {
-				return a
-			}
-		}
-	}
-	return last
-}
+func sample(p Distribution, u float64) int { return p.SampleUnit(u) }
 
 // Draw samples a validated legal policy using a caller-owned random stream.
 func Draw(p Distribution, legal uint8, u float64) (int, error) {

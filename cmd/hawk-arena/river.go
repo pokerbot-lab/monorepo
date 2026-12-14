@@ -6,11 +6,12 @@ import (
 	"math"
 	"math/rand/v2"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	river "github.com/pokerbot-lab/poker-core/solver"
 	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 )
 

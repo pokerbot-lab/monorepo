@@ -10,11 +10,11 @@ import (
 	"slices"
 	"sync"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
 )
 
 type HandCoverageProfile struct {

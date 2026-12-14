@@ -7,7 +7,7 @@
 | Компонент | Назначение |
 |---|---|
 | `cmd/pokerlab-vr`, `internal/vrrun` | Go-координатор, восстановление, экспорт и независимая арена |
-| `internal/poker`, `internal/vr`, [`config/spin3x4-vr.json`](config/spin3x4-vr.json) | Правила с точными часами блайндов, турниры, сбор траекторий и цели |
+| [`poker-core`](https://github.com/pokerbot-lab/poker-core), `internal/vr`, [`config/spin3x4-vr.json`](config/spin3x4-vr.json) | Правила с точными часами блайндов, турниры, сбор траекторий и цели |
 | `neural_agent/vr` | PyTorch-воркер: инференс, обучение и CPU-проверка |
 | [`compose.yaml`](compose.yaml) | PostgreSQL и MinIO для журнала, весов и replay; Prometheus и Grafana текущей лиги |
 
@@ -25,6 +25,22 @@
 Точный префлоп-расчёт v21 оставлен только для воспроизведения отрицательного офлайн-пилота. Лига продолжает обучение на v20. Как отдельно проверить цену колла, симметрию кресел и прогнозы `Q` — в [рецепте HU-пилота](docs/vr-selfplay.md#пилот-входов-hu-и-аудит-критика).
 
 ### Сборка и проверка
+
+Игровой движок, формирование наблюдений, диапазоны, WTA, поиск и решатель
+ривера поставляются модулем `github.com/pokerbot-lab/poker-core` из `go.mod`.
+Для загрузки закрытого модуля нужен доступ к репозиторию. Вариант для SSH:
+
+```bash
+export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/pokerbot-lab/*"
+git config --global url."git@github.com:pokerbot-lab/".insteadOf https://github.com/pokerbot-lab/
+go mod download
+```
+
+Для `docker compose build hawk-api` нужен SSH-агент и проверенный ключ
+`github.com` в `~/.ssh/known_hosts`. BuildKit монтирует их на шаг загрузки
+зависимостей. Локальный checkout библиотеки для штатной сборки не требуется.
+Для одновременной разработки двух модулей можно создать `go.work` в их
+родительской директории: `go work init ./pokerlab ./poker-core`.
 
 Из корня репозитория, Go 1.25+ и Python с совместимым PyTorch:
 

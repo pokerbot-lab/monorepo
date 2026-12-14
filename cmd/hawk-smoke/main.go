@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type stats struct{ nodes, leaves int }

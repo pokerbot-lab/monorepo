@@ -4,10 +4,10 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/wire"
 )
 
 func TestTrainingOpponentAssignmentPinsStylesWithoutNeuralModelIDs(t *testing.T) {

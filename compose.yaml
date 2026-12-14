@@ -68,6 +68,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      ssh:
+        - default
+      secrets:
+        - known_hosts
     image: pokerlab-hawk:local
     network_mode: host
     restart: unless-stopped
@@ -83,6 +87,10 @@ services:
       - "10"
       - --http
       - 127.0.0.1:8788
+
+secrets:
+  known_hosts:
+    file: ${HOME}/.ssh/known_hosts
 
 volumes:
   vr-postgres:

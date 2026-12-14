@@ -7,7 +7,7 @@ import (
 	"math/bits"
 	"math/rand/v2"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // PrefixChoice is audit metadata, never part of a player observation.

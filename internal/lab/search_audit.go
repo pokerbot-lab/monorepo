@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	rollout "github.com/pokerbot-lab/poker-core/search"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/search"
 	"pokerlab/internal/wire"
 )
@@ -59,7 +61,7 @@ func AuditSearch(ctx context.Context, o SearchAuditOptions) (SearchAuditReport, 
 	}
 	cfg := search.AuditConfig{Street: street, MaxHands: o.MaxHands, Workers: o.Workers,
 		ForecastRoots: o.ForecastRoots, ArenaBlocks: o.Blocks, Seed: o.Seed,
-		Search: search.Config{Worlds: o.Worlds, Workers: o.SearchWorkers, MaxLikelihood: o.MaxLikelihood,
+		Search: rollout.Config{Worlds: o.Worlds, Workers: o.SearchWorkers, MaxLikelihood: o.MaxLikelihood,
 			MaxDecisions: o.MaxDecisions, Tournament: o.Leaf == "tournament", Seed: poker.Seed(o.Seed, 803),
 			Timeout: o.DecisionTimeout, Blend: o.Blend}}
 	if err := cfg.Validate(); err != nil {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type LateRegretMode int32

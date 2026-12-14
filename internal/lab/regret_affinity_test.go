@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
 )
 

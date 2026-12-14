@@ -68,13 +68,13 @@ for round in $(seq 1 "$br_rounds"); do
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$br" "$train" \
       --iteration "$iteration" --reservoir "$br_reservoir" --epochs "$br_epochs" --batch "$br_batch" --microbatch "$br_batch" \
       --mode "$br_mode" --aggregate --awr-tau "$awr_tau" --awr-clip "$awr_clip" --spread-weight-min "$br_spread_min" --br-temperature "$mode_tau" \
-      --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta 0 \
+      --lr "$br_lr" --lr-head "$br_head_lr" --reference "$br" --kl-beta "$kl_beta" \
       --freeze-encoder --unfreeze-encoder --weight-decay 1e-5 --entropy-beta 0 --device cuda \
       --api "$api" --run "$run_name" --head br --line "br-I$round" "${freeze_arg[@]}"
   cp "$train/model-$br_epochs.pt" "$br"
 done
 
-tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-2048}"
+tournaments="${HAWK_BR_ARENA_TOURNAMENTS:-98304}"
 # 64 workers keeps every arena on the same seed stream as hawk-measure.sh;
 # the tournament seed mixes the worker index, so the worker count must match.
 workers="${HAWK_BR_ARENA_WORKERS:-64}"
@@ -94,7 +94,7 @@ if [[ -z $win ]]; then
   exit 1
 fi
 se=$(awk -v w="$win" -v n="$tournaments" 'BEGIN { printf "%.6f", sqrt(w * (1 - w) / n) }')
-hu_tournaments="${HAWK_BR_HU_MATCHES:-4096}"
+hu_tournaments="${HAWK_BR_HU_MATCHES:-98304}"
 hu_json="$work/br-hu-$iteration.json"
 hu_out=$("$work/bin/hawk-arena" --python "$py" --heads-up --challenger "$br" --opponent "$opponent" \
   --tournaments "$hu_tournaments" --workers "$workers" --json "$hu_json" --label br-hu \
@@ -103,7 +103,7 @@ echo "$hu_out" >&2
 hu=$(printf '%s\n' "$hu_out" | sed -n 's/.*win_rate=\([0-9.]*\).*/\1/p')
 printf '{"iteration":%d,"temperature":%s,"win_rate":%s,"stderr":%s,"roi":%s,"bb_per_hand":%s,"tournaments":%d,"hu_win_rate":%s,"hu_tournaments":%d}\n' \
   "$iteration" "$temperature" "$win" "$se" "${roi:-0}" "${bb:-0}" "$tournaments" "${hu:-0}" "$hu_tournaments" > "$work/br-gate-$iteration.json"
-if awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" -v h="${hu:-0}" -v hm="$hu_rate" 'BEGIN { exit !(w >= m && b > 0 && h >= hm) }'; then
+if (( tournaments >= 16384 && hu_tournaments >= 16384 )) && awk -v w="$win" -v m="$min_rate" -v b="${bb:-0}" -v h="${hu:-0}" -v hm="$hu_rate" 'BEGIN { exit !(w >= m && b > 0 && h >= hm) }'; then
   if [[ -f $arena_json ]]; then
     "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run="vr-hawk-v24", iteration=int(sys.argv[2])); open(p,"w").write(json.dumps(d))' "$arena_json" "$iteration"
     curl -fsS -X POST "http://127.0.0.1:8788/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$arena_json" >/dev/null || true

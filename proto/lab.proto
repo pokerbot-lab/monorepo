@@ -4,7 +4,7 @@ package pokerlab.v1;
 option go_package = "pokerlab/internal/wire";
 
 // Cards use 1..52, with 0 reserved for padding. Global and history fields
-// follow the versioned layout in internal/poker/observation.go.
+// follow the versioned layout in poker-core/game/observation.go.
 message Observation {
   repeated uint32 cards = 1;
   repeated int32 globals = 2;

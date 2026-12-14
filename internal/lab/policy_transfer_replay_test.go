@@ -7,12 +7,13 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/parquet-go/parquet-go"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
 	"pokerlab/internal/wire"
-
-	"github.com/parquet-go/parquet-go"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestTransferReplayChangesOnlyTargets(t *testing.T) {
@@ -21,7 +22,7 @@ func TestTransferReplayChangesOnlyTargets(t *testing.T) {
 	for i := range 1027 {
 		g := make([]int32, 32)
 		g[0], g[1], g[2] = int32(i%4), 3, int32(i)
-		obs, err := proto.Marshal(&wire.Observation{Globals: g, Legal: 7})
+		obs, err := proto.Marshal(&coreobs.Observation{Globals: g, Legal: 7})
 		if err != nil {
 			t.Fatal(err)
 		}

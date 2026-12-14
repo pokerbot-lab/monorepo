@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type RegretCohort struct {

@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
 )
 
 const policyStrataCount = 8 // 2 and 3 active seats, each at four streets

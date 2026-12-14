@@ -35,9 +35,7 @@ def mix_advantage(advantages, inputs, critic, blend):
 def observation_street(observation):
     """0 preflop, 1 flop, 2 turn, 3 river."""
     o = Observation.FromString(observation)
-    if not o.history:
-        return 0
-    return min(max(o.history[2::6]), 3)
+    return int(o.globals[0])
 
 
 def build_dataset(rows, aggregate=False):
@@ -96,6 +94,7 @@ class RegretBook:
 
 def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, mode="mirror", temperature=0.5, reference_model=None, awr_tau=0.05, awr_clip=0.15, reg_model=None, eta_reg=0.0, adv_scale=0.0, critic=None, critic_blend=0.0, parent_model=None, eta_step=0.0):
     total = ce = correct = eligible = n = 0
+    weight = 0.0
     entropy = 0.0
     with torch.no_grad():
         for k in range(0, len(obs), batch):
@@ -107,8 +106,8 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
             target_policy = target_model(*x).float()
             if mode == "mirror":
                 scale = a.std().clamp_min(1e-6) if adv_scale <= 0 else torch.tensor(adv_scale, device=dev)
-                if reg_model is not None and eta_reg > 0:
-                    reg_policy = reg_model(*x).float()
+                if (reg_model is not None and eta_reg > 0) or (parent_model is not None and eta_step > 0):
+                    reg_policy = reg_model(*x).float() if reg_model is not None else target_policy
                     parent_policy = parent_model(*x).float() if parent_model is not None else None
                     target = rnad_target(target_policy, a, legal, eta, scale, reg_policy, eta_reg,
                                          parent_policy, eta_step)
@@ -127,13 +126,15 @@ def evaluate(model, target_model, obs, adv, legal_weights, dev, eta, batch=512, 
                 target = br_target(a, legal, temperature)
             logp = p.clamp_min(1e-12).log().masked_fill(~legal, -torch.inf)
             ce += float(masked_cross_entropy(target, logp, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
-            correct += int((p.argmax(1) == target.argmax(1)).mul(legal_weights[k:k + batch].to(dev)).sum())
-            eligible += int(round(float(legal_weights[k:k + batch].sum())))
+            correct += float((p.argmax(1) == target.argmax(1)).mul(legal_weights[k:k + batch].to(dev)).sum())
+            eligible += len(p)
+            weight += float(legal_weights[k:k + batch].sum())
             total += float((p * a * legal).sum())
             entropy += float(policy_entropy(p, legal).mul(legal_weights[k:k + batch].to(dev)).sum())
             n += len(obs[k:k + batch])
-    return {"value": total / n, "entropy": entropy / n, "cross_entropy": ce / n,
-            "top1": correct / max(1, eligible), "eligible": eligible}
+    weight = max(1e-12, weight)
+    return {"value": total / n, "entropy": entropy / weight, "cross_entropy": ce / weight,
+            "top1": correct / weight, "eligible": eligible}
 
 
 def drift_report(model, base_model, obs, adv, legal_weights, dev, eta, reg_model, eta_reg,
@@ -360,7 +361,7 @@ def main(argv=None):
     opt = torch.optim.AdamW(groups, weight_decay=a.weight_decay)
     sched = None
     if a.lr_min > 0:
-        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, planned_steps * a.epochs), eta_min=a.lr_min)
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, planned_steps), eta_min=a.lr_min)
     a.out.mkdir(parents=True, exist_ok=True)
     history = []
     ingest(a.api, "/api/v1/ingest/stage", {
@@ -393,8 +394,8 @@ def main(argv=None):
                 if a.mode == "mirror":
                     with torch.no_grad():
                         target_policy = target_model(*x).float()
-                        if reg_model is not None and a.eta_reg > 0:
-                            reg_policy = reg_model(*x).float()
+                        if (reg_model is not None and a.eta_reg > 0) or (parent_model is not None and a.eta_step > 0):
+                            reg_policy = reg_model(*x).float() if reg_model is not None else target_policy
                             parent_policy = parent_model(*x).float() if parent_model is not None else None
                             target = rnad_target(target_policy, target_adv_mb, legal, a.eta, scale, reg_policy,
                                                  a.eta_reg, parent_policy, a.eta_step)

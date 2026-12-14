@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestTrajectoryPosteriorUsesObservedFocalActionAndKeepsRareSupport(t *testing.T) {

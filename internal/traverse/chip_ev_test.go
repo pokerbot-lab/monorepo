@@ -7,13 +7,14 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
 func chipTestJob(t *testing.T, g int) (*wire.TraverseJob, map[string]*wire.Model) {
@@ -57,7 +58,7 @@ func chipTestJob(t *testing.T, g int) (*wire.TraverseJob, map[string]*wire.Model
 }
 
 var chipTestPredict = neural.PredictFunc(func(_ context.Context, m *wire.Model, obs []byte) (neural.Vector, error) {
-	o := &wire.Observation{}
+	o := &coreobs.Observation{}
 	if err := proto.Unmarshal(obs, o); err != nil || o.Legal == 0 || !o.ExactBlindClock ||
 		m.Head != "policy" && m.Head != "advantage" {
 		return neural.Vector{}, fmt.Errorf("not a Chip EV action observation")
@@ -133,7 +134,7 @@ func TestBankedHandLeaseMatchesInlineAndPreservesEmptySlot(t *testing.T) {
 		t.Fatalf("invalid banked roots: %v / %v", inline, err)
 	}
 	for _, e := range want {
-		var o wire.Observation
+		var o coreobs.Observation
 		if proto.Unmarshal(e.Observation, &o) != nil || o.Globals[2] != 14 && o.Globals[2] != 16 {
 			t.Fatal("empty or foreign quota slot produced rows")
 		}

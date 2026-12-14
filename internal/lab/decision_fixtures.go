@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type decisionFixture struct {

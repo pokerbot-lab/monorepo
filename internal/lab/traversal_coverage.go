@@ -12,16 +12,17 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/wire"
-
-	"github.com/parquet-go/parquet-go"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -521,7 +522,7 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 		}
 		n, err := p.Read(batch)
 		for _, row := range batch[:n] {
-			var obs wire.Observation
+			var obs coreobs.Observation
 			if row.Iteration != int32(it) || len(row.Target) != poker.ActionCount ||
 				proto.Unmarshal(row.Observation, &obs) != nil || len(obs.Globals) < 10 ||
 				!obs.ExactBlindClock || obs.Legal == 0 || obs.Legal >= 1<<poker.ActionCount || len(obs.History)%6 != 0 {

@@ -14,16 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
 func pipe(t *testing.T, s *Server) wire.TraverserClient {

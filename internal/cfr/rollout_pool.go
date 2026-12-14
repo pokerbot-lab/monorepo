@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 const rolloutPerRoot = 32

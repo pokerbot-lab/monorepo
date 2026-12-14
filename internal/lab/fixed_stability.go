@@ -11,10 +11,11 @@ import (
 	"os"
 	"path/filepath"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
 )
 

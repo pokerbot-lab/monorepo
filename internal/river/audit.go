@@ -2,12 +2,13 @@ package river
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"github.com/pokerbot-lab/poker-core/solver"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 type AuditConfig struct {
@@ -138,70 +139,23 @@ func auditRange(ctx context.Context, s poker.State, focal int, policy, opponent 
 	if s.Actor == focal {
 		rival = 1
 	}
-	hands := handsOn(view.Board)
-	actions := evidence(view.Prefix, 0)
-	other := actions[:0]
-	for _, a := range actions {
-		if a.Player == rival {
-			other = append(other, a)
-		}
-	}
-	if len(hands)*len(other) > cfg.MaxLikelihood {
-		return nil, true, nil
-	}
-	forecast := func(player cfr.Agent) ([]float64, error) {
-		p, err := likelihood(ctx, player, nil, hands, other, cfg.Workers)
-		if errors.Is(err, errEmptyReach) {
-			return nil, nil // Score a zero-support forecast, do not discard it.
-		}
-		return p[rival], err
-	}
-	assumed, err := forecast(policy)
-	if err != nil {
-		return nil, false, err
-	}
-	actualModel, err := forecast(opponent)
-	if err != nil {
-		return nil, false, err
-	}
 	labels, err := s.RiverAuditHoles()
 	if err != nil {
 		return nil, false, err
 	}
-	h, o := findHand(hands, labels[focal]), findHand(hands, labels[1-focal])
-	if h < 0 || o < 0 || !compatible(hands[h], hands[o]) {
-		return nil, false, fmt.Errorf("invalid hidden labels for audit river")
+	forecast := func(agent cfr.Agent) (float64, bool, error) {
+		return solver.ConditionalReach(ctx, view, rival, labels[focal], labels[1-focal], agent, cfg.Workers, cfg.MaxLikelihood)
 	}
-	b := conditionalProb(hands, assumed, h, o)
-	k := conditionalProb(hands, actualModel, h, o)
+	b, skipped, err := forecast(policy)
+	if err != nil || skipped {
+		return nil, skipped, err
+	}
+	k, skipped, err := forecast(opponent)
+	if err != nil || skipped {
+		return nil, skipped, err
+	}
 	nll := func(p float64) float64 { return -math.Log(max(1e-12, p)) }
 	return &rangeScore{nll(b), nll(k), b == 0, k == 0}, false, nil
-}
-
-func findHand(hands []hand, cards [2]poker.Card) int {
-	cards[0], cards[1] = min(cards[0], cards[1]), max(cards[0], cards[1])
-	for i, h := range hands {
-		if h.cards == cards {
-			return i
-		}
-	}
-	return -1
-}
-
-func conditionalProb(hands []hand, probabilities []float64, focal, rival int) float64 {
-	if len(probabilities) == 0 || !compatible(hands[focal], hands[rival]) {
-		return 0
-	}
-	var total float64
-	for i, p := range probabilities {
-		if compatible(hands[focal], hands[i]) {
-			total += p
-		}
-	}
-	if total == 0 {
-		return 0
-	}
-	return probabilities[rival] / total
 }
 
 func settleAudit(ctx context.Context, s poker.State, table cfr.Table, seed uint64, counts *cfr.Counters) (*poker.HUAfterRiver, error) {

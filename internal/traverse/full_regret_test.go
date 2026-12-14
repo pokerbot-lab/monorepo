@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/wire"
 )
 
 func fullRegretJob(t *testing.T) *wire.TraverseJob {

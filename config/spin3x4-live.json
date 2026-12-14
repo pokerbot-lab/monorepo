@@ -1,0 +1,14 @@
+{
+  "id": "spin-gold-3max-4x-live-v1",
+  "starting_stack": 500,
+  "starting_players": 3,
+  "level_seconds": 120,
+  "hand_overhead_seconds": 5,
+  "action_seconds": 4,
+  "exact_blind_clock": true,
+  "levels": [
+    [10, 20], [15, 30], [20, 40], [30, 60], [40, 80], [50, 100],
+    [60, 120], [75, 150], [90, 180], [120, 240], [160, 320],
+    [240, 480], [375, 750]
+  ]
+}

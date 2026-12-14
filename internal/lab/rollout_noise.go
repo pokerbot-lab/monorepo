@@ -3,7 +3,7 @@ package lab
 import (
 	"math"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type RolloutNoiseReport struct {

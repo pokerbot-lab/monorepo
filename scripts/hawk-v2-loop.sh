@@ -55,7 +55,7 @@ arena_tournaments="${HAWK_ARENA_TOURNAMENTS:-1000}"
 start_cycle="${HAWK_START_CYCLE:-1}"
 arena_workers="${HAWK_ARENA_WORKERS:-128}"
 br_every="${HAWK_BR_EVERY:-10}"
-gate_arena_tournaments="${HAWK_ARENA_GATE_TOURNAMENTS:-4096}"
+gate_arena_tournaments="${HAWK_ARENA_GATE_TOURNAMENTS:-98304}"
 eta="${HAWK_ETA:-0.05}"
 eta_min="${HAWK_ETA_MIN:-0.001}"
 eta_reg="${HAWK_ETA_REG:-0.015}"
@@ -87,15 +87,15 @@ for i in $(seq "$start_cycle" "$cycles"); do
   rows="$work/rows/$i"; hold="$work/holdout/$i"; train="$work/train-$i"
   previous="$model"
   rm -rf "$rows" "$hold" "$train"
-  echo "=== cycle $i collect $hands tournament roots; replay window $keep_iterations; epochs 1" >&2
+  echo "=== cycle $i collect $hands tournament attempts; epochs $epochs" >&2
   args=("$work/bin/hawk-collect" --python "$py" --model "$model" --a2 "$a2" \
     --out "$rows" --hands "$hands" --workers "$workers" --iteration "$i" --seed 424242 --device cuda \
-    --api "$api" --run "$run_name")
+    --api "$api" --run "$run_name" --rollouts 4 --runouts "$runouts")
   if [[ -f $br && -f $work/br-ready ]]; then args+=(--br "$br"); fi
   args+=(--br-dir "$work/br-pool" --br-limit 3)
   args+=(--current-share "$current_share" --br-share "$br_share" --hof-share "$hof_share" --br-weights "$br_weights")
   if (( range_particles > 0 )); then
-    args+=(--range-particles "$range_particles" --rollouts 4 --runouts "$runouts")
+    args+=(--range-particles "$range_particles")
   fi
   if [[ -n $hof ]]; then args+=(--hof-dir "$hof" --hof-limit 2); fi
   if [[ -n ${HAWK_CRITIC:-} && -f ${HAWK_CRITIC:-} ]]; then
@@ -116,23 +116,18 @@ for i in $(seq "$start_cycle" "$cycles"); do
   curl -fsS -X POST "$api/api/v1/ingest/stage" -H 'Content-Type: application/json' \
     -d "{\"run\":\"$run_name\",\"iteration\":$i,\"stage\":\"holdout\",\"detail\":\"fresh holdout\",\"done\":0,\"total\":$hold_hands}" >/dev/null || true
   hold_args=(--python "$py" --model "$model" --a2 "$a2" --out "$hold" \
-    --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda)
+    --hands "$hold_hands" --workers "$hold_workers" --iteration "$i" --seed "$((424242 + i))" --device cuda --rollouts 4 --runouts "$runouts")
   if (( range_particles > 0 )); then
-    hold_args+=(--range-particles "$range_particles" --rollouts 4 --runouts "$runouts")
+    hold_args+=(--range-particles "$range_particles")
   fi
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 "$work/bin/hawk-collect" "${hold_args[@]}"
   if (( (i - start_cycle) % reg_every == 0 )); then cp -f "$model" "$reg"; fi
   prev_arg=()
-  if [[ -f "$work/train-$((i - 1))/model-1.pt" ]]; then
-    prev_arg+=(--previous "$work/train-$((i - 1))/model-1.pt")
-  fi
-  if [[ -f "$work/train-$((i - 2))/model-1.pt" ]]; then
-    prev_arg+=(--parent "$work/train-$((i - 2))/model-1.pt")
+  prev_arg+=(--previous "$previous")
+  if [[ -f "$work/train-$((i - 2))/model-$epochs.pt" ]]; then
+    prev_arg+=(--parent "$work/train-$((i - 2))/model-$epochs.pt")
   fi
   echo "=== cycle $i mirror ascent (eta=$eta eta_reg=$eta_reg eta_step=$eta_step)" >&2
-  # The reference fit trains on the current iteration's roots only, sampled
-  # with replacement. Navigating the whole rows/ tree mixed in old iterations
-  # through the quadratic age weights.
   env CUDA_VISIBLE_DEVICES=0 OPENBLAS_NUM_THREADS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     "$py" -B -m neural_agent.vr.hawk_v2_train "$rows" "$model" "$train" \
       --holdout "$hold" --iteration "$i" --reservoir 5000000 --epochs "$epochs" \
@@ -142,7 +137,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
       --entropy-beta 0.01 --entropy-threshold 0.1 --device cuda --api "$api" --run "$run_name" \
       --preflop-weight "$preflop_weight" --flop-weight "$flop_weight" \
       --adv-scale "${HAWK_ADV_SCALE:-0}" "${prev_arg[@]}" ${HAWK_AGGREGATE:+--aggregate}
-  model="$work/train-$i/model-1.pt"
+  model="$work/train-$i/model-$epochs.pt"
   entropy=$("$py" -B -c 'import json,sys; h=json.load(open(sys.argv[1])); print(h[-1].get("holdout",{}).get("entropy", ""))' "$train/history.json" 2>/dev/null || true)
   if [[ -n $entropy ]]; then
     if awk -v h="$entropy" -v f="$entropy_floor" 'BEGIN { exit !(h < f) }'; then
@@ -168,7 +163,7 @@ for i in $(seq "$start_cycle" "$cycles"); do
     local out="$work/arena-$i-$name.json"
     "$work/bin/hawk-arena" --python "$py" --players "$model,$first,$second" \
       --tournaments "$arena_count" --workers "$arena_workers" --json "$out" \
-      --label "$name" --lineup "$composition" --names "$player_names" >/dev/null 2>&1 || true
+      --label "$name" --lineup "$composition" --names "$player_names" --seed-by-id >/dev/null 2>&1
     if [[ -f $out ]]; then
       "$py" -B -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(run=sys.argv[2], iteration=int(sys.argv[3])); open(p,"w").write(json.dumps(d))' "$out" "$run_name" "$i"
       curl -fsS -X POST "$api/api/v1/ingest/arena" -H 'Content-Type: application/json' --data-binary "@$out" >/dev/null || true
@@ -184,7 +179,15 @@ for i in $(seq "$start_cycle" "$cycles"); do
   fi
   dynamic_result="$work/arena-$i-dynamic.json"
   if [[ -f $dynamic_result ]]; then
-    if "$py" -B -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("win_rate",0)>=0.5 else 1)' "$dynamic_result"; then
+    if "$py" -B - "$dynamic_result" <<'PY'
+import json, math, sys
+d = json.load(open(sys.argv[1]))
+n = d["tournaments"]
+p, q = [x["win_rate"] for x in d["players"][:2]]
+se = math.sqrt(max(0, p+q-(p-q)**2)/n)
+sys.exit(not (n >= 16384 and p-q > 1.96*se))
+PY
+    then
       cp "$model" "$leader"
     fi
   fi

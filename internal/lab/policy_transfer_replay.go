@@ -10,12 +10,13 @@ import (
 	"path/filepath"
 	"slices"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 type PolicyTransferTargets struct {
@@ -103,7 +104,7 @@ func relabelTransferReplay(ctx context.Context, dir string, paths []string, teac
 				return nil
 			}
 			if err := scanPolicyShard(ctx, path, func(x cfr.Example, _ int) error {
-				var o wire.Observation
+				var o coreobs.Observation
 				if err := proto.Unmarshal(x.Observation, &o); err != nil {
 					return err
 				}

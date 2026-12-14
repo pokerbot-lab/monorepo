@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // CollectHandBoundaries admits a candidate at the first decision of each

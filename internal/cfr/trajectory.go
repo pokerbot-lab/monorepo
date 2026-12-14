@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"pokerlab/internal/poker"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
 )
 

@@ -4,7 +4,7 @@
 
 ## Контракт решения `obs-v2:grid-v1`
 
-Источник истины — [Go `observationFor`](../internal/poker/observation.go), [сетка движка](../internal/poker/game.go) и [Python `collate`](../neural_agent/vr/observations.py). Одно наблюдение сериализовано protobuf. При объединении `B` наблюдений в батч получаются:
+Источник истины — [Go `observationFor`](https://github.com/pokerbot-lab/poker-core/blob/v0.1.1/game/observation.go), [сетка движка](https://github.com/pokerbot-lab/poker-core/blob/v0.1.1/game/game.go) и [Python `collate`](../neural_agent/vr/observations.py). Одно наблюдение сериализовано protobuf. При объединении `B` наблюдений в батч получаются:
 
 | Тензор | Размер, тип | Содержимое |
 |---|---|---|

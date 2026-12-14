@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestCommonActionRNGMatchesManualFirstDecision(t *testing.T) {

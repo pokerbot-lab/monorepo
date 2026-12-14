@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // Exhaust all hero branches directly. Opponent behavior is deterministic to

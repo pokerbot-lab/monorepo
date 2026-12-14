@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // Trajectory recorder for direct policy optimisation. Every decision of the

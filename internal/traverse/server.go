@@ -7,13 +7,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
 const Version = "pokerlab-traverser-v18"

@@ -17,14 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/grpc"
+
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrrun"
 	"pokerlab/internal/vrwire"
 	"pokerlab/internal/workertls"
-
-	"google.golang.org/grpc"
 )
 
 func main() {

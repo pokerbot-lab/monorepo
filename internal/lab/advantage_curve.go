@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 var advantageCurveSteps = [...]int{256, 1024, 4096}

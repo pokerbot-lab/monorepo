@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
+
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
-	"pokerlab/internal/wire"
 )
 
 const (

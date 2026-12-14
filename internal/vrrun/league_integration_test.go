@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/grpc"
+
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
-
-	"google.golang.org/grpc"
 )
 
 type cutAtAck struct {

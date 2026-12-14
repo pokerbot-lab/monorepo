@@ -4,8 +4,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 func TestTargetHandIncludesSparseOpeningSlice(t *testing.T) {

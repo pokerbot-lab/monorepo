@@ -7,12 +7,12 @@ import (
 	"reflect"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/grpc"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/grpc"
 )
 
 const auditBatchWait = time.Millisecond

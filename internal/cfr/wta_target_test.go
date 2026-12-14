@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wta"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wta "github.com/pokerbot-lab/poker-core/value"
 )
 
 // Installing the analytic WTA table must not change a single target: the

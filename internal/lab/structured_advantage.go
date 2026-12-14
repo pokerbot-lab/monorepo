@@ -12,9 +12,10 @@ import (
 	"path/filepath"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
 )
 

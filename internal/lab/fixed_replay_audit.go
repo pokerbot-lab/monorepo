@@ -11,14 +11,14 @@ import (
 	"math/bits"
 	"os"
 
+	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
-	"github.com/parquet-go/parquet-go"
-	"google.golang.org/protobuf/proto"
 )
 
 const regretTolerance = 1e-7

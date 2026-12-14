@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/ledger"
-	"pokerlab/internal/poker"
 )
 
 func TestDeployedV17Plans(t *testing.T) {

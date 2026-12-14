@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 )
 
 // Scripted opponents are public-information policies. They are deliberately

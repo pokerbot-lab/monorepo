@@ -5,7 +5,7 @@ package vr
 import (
 	"fmt"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 const Protocol = "pokerlab-vr-deep-pdcfr-3p-v1"

@@ -5,12 +5,12 @@ from .hawk_wta_train import FEATURES, FEATURES_VERSION, features
 
 class WtaFeatureTest(unittest.TestCase):
     def test_reference_vector(self):
-        """Locked against internal/wta/net_test.go."""
+        """Locked against poker-core/value/net_test.go."""
         row = [500, 300, 700, 2, 3, 30, 1, 20, 30, 2, 5, 500]
         want = [
-            0.2, 0.466666666667, 0.333333333333, 0.0, 0.0, 0.0, 1.0, 1.426777566187,
-            0.333333333333, 1.638126971759, 1.554151525271, 0.0, 0.0, 0.0, 0.0,
-            1.426777566187, 1.554151525271, 0.013333333333, 0.721788890048, 0.5,
+            0.2, 0.466666666667, 0.333333333333, 0.0, 0.0, 0.0, 1.0, 0.69314718056,
+            0.333333333333, 0.895879734614, 0.814524134505, 0.0, 0.0, 0.0, 0.0,
+            0.69314718056, 0.814524134505, 0.013333333333, 0.721788890048, 0.5,
             0.25, -0.25, 1.0, 0.2, 0.133333333333,
         ]
         got = features(row, 1, 1500)
@@ -31,7 +31,7 @@ class WtaFeatureTest(unittest.TestCase):
         self.assertAlmostEqual(btn[24], 800 / 1500)  # S2 is empty in HU
 
     def test_version(self):
-        self.assertEqual(FEATURES_VERSION, 2)
+        self.assertEqual(FEATURES_VERSION, 3)
 
 
 if __name__ == "__main__":

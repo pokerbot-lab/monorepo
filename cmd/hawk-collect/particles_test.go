@@ -5,7 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestSelectStratifiedPrefersHeavyParticles(t *testing.T) {
@@ -26,7 +26,14 @@ func TestSelectStratifiedPrefersHeavyParticles(t *testing.T) {
 	}
 }
 
-func TestSelectStratifiedDeduplicatesAndBounds(t *testing.T) {
+func TestSelectStratifiedPreservesMultiplicity(t *testing.T) {
+	out := selectStratified([]float64{math.Log(3), 0, math.Inf(-1), math.Inf(-1)}, 4, pokerRNG(11))
+	if len(out) != 4 || out[0] != 0 || out[1] != 0 || out[2] != 0 || out[3] != 1 {
+		t.Fatal(out)
+	}
+}
+
+func TestSelectStratifiedUniformAndBounds(t *testing.T) {
 	rng := pokerRNG(11)
 	logw := []float64{0, 0, 0, 0}
 	out := selectStratified(logw, 4, rng)

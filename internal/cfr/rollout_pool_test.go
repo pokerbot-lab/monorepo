@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestParallelContinuationLeavesActuallyOverlap(t *testing.T) {

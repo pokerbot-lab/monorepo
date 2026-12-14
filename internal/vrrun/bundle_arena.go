@@ -14,10 +14,10 @@ import (
 	"reflect"
 	"strings"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/vr"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/vr"
 )
 
 type BundleArenaOptions struct {

@@ -3,83 +3,21 @@ package cfr
 import (
 	"context"
 	"fmt"
-	"math"
-	"math/bits"
 	"math/rand/v2"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	corepolicy "github.com/pokerbot-lab/poker-core/policy"
 )
 
-type Distribution [poker.ActionCount]float64
-type Targets [poker.ActionCount]float32
+type Distribution = corepolicy.Distribution
+type Targets = corepolicy.Targets
 
-func Uniform(mask uint8) (p Distribution) {
-	n := bits.OnesCount8(mask)
-	for i := range p {
-		if mask&(1<<i) != 0 {
-			p[i] = 1 / float64(n)
-		}
-	}
-	return p
+func Uniform(mask uint8) Distribution { return corepolicy.Uniform(mask) }
+func FromNetwork(values [poker.ActionCount]float32, mask uint8, logits bool) Distribution {
+	return corepolicy.FromNetwork(values, mask, logits)
 }
-
-func FromNetwork(values [poker.ActionCount]float32, mask uint8, logits bool) (p Distribution) {
-	hi := math.Inf(-1)
-	for i, x := range values {
-		if mask&(1<<i) != 0 {
-			hi = max(hi, float64(x))
-		}
-	}
-	sum := 0.0
-	for i, x := range values {
-		if mask&(1<<i) != 0 {
-			if logits {
-				p[i] = math.Exp(float64(x) - hi)
-			} else {
-				p[i] = max(0, float64(x))
-			}
-			sum += p[i]
-		}
-	}
-	if sum == 0 {
-		return Uniform(mask)
-	}
-	for i := range p {
-		p[i] /= sum
-	}
-	return p
-}
-
-func (p Distribution) Sample(r *rand.Rand) int {
-	return p.sampleUnit(r.Float64())
-}
-
-func (p Distribution) sampleUnit(u float64) int {
-	last := -1
-	for i, x := range p {
-		if x > 0 {
-			last = i
-			u -= x
-			if u < 0 {
-				return i
-			}
-		}
-	}
-	return last
-}
-
-func Regrets(values Distribution, strategy Distribution, mask uint8) (float64, Targets) {
-	var mean float64
-	var out Targets
-	for i, v := range values {
-		mean += v * strategy[i]
-	}
-	for i, v := range values {
-		if mask&(1<<i) != 0 {
-			out[i] = float32(v - mean)
-		}
-	}
-	return mean, out
+func Regrets(values, strategy Distribution, mask uint8) (float64, Targets) {
+	return corepolicy.Regrets(values, strategy, mask)
 }
 
 // A node is either a leaf, a chance node (actor -1) or a decision.

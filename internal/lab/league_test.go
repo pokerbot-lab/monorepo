@@ -6,8 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
 )
 

@@ -4,8 +4,9 @@ import (
 	"context"
 	"math"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 var trajectorySpots = [...]string{"all", "3max_preflop", "3max_postflop", "hu_preflop", "hu_postflop",

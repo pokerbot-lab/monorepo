@@ -12,14 +12,14 @@ import (
 	"os/exec"
 	"slices"
 
-	"pokerlab/internal/ledger"
-	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/vr"
-	"pokerlab/internal/vrwire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/ledger"
+	"pokerlab/internal/objectstore"
+	"pokerlab/internal/vr"
+	"pokerlab/internal/vrwire"
 )
 
 type LeagueHoldoutOptions struct {

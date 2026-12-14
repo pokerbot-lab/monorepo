@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"hash"
 
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
-	"pokerlab/internal/wire"
 )
 
 // dedupKey is a coarse, deliberately lossy projection used only by the

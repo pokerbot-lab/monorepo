@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 func bankedTreeFixture(t *testing.T, n int) (*wire.TraverseJob, map[string]*wire.Model) {
@@ -99,7 +100,7 @@ func TestParallelBankedDepthAbortDoesNotCountOrPublishRows(t *testing.T) {
 	var calls atomic.Int64
 	p := neural.PredictFunc(func(ctx context.Context, m *wire.Model, obs []byte) (neural.Vector, error) {
 		calls.Add(1)
-		var o wire.Observation
+		var o coreobs.Observation
 		if err := proto.Unmarshal(obs, &o); err != nil {
 			return neural.Vector{}, err
 		}

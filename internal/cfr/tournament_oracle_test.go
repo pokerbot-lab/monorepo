@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // This fixture is conditional on a fixed deal stream. Independently enumerate

@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/neural"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/wire"
-
-	"github.com/parquet-go/parquet-go"
 )
 
 type PolicyScaleOptions struct {

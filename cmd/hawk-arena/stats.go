@@ -3,7 +3,7 @@ package main
 import (
 	"sync"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // Poker-stat instrumentation for arena diagnosis: where does a player leak

@@ -9,18 +9,19 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/wire"
 )
 
 func TestTraversalCoverageCountsTreesAndRowsSeparately(t *testing.T) {
 	row := func(hand, street, players int, actors ...int32) cfr.Example {
 		t.Helper()
-		obs := &wire.Observation{Globals: make([]int32, 10), Legal: 3, ExactBlindClock: true}
+		obs := &coreobs.Observation{Globals: make([]int32, 10), Legal: 3, ExactBlindClock: true}
 		obs.Globals[0], obs.Globals[1], obs.Globals[2] = int32(street), int32(players), int32(hand)
 		if hand == 8 {
 			obs.Globals[9] = 10

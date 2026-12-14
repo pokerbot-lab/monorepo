@@ -16,12 +16,12 @@ import (
 	"strconv"
 	"strings"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
-	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 const (

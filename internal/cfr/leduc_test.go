@@ -6,7 +6,7 @@ import (
 	"math/bits"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type leduc struct {

@@ -2,14 +2,13 @@ package cfr
 
 import (
 	"context"
-	"math"
-
 	"errors"
 	"fmt"
+	"math"
 	"math/bits"
-	"pokerlab/internal/wta"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wta "github.com/pokerbot-lab/poker-core/value"
 )
 
 const DefaultFullRegretMaxHands = 512
@@ -183,7 +182,7 @@ func HandRegretRootAt(ctx context.Context, rules poker.Rules, start poker.State,
 	if actions != nil {
 		tree = &actions.TreeOpponents
 	}
-	return walkSettledHand(ctx, start, seed, seat, iteration, table, target, rules.TotalChips(), fork, c, tree, rollout, runouts, emit)
+	return walkSettledHand(ctx, start, seed, seat, iteration, table, target, start.ChipsInPlay(), fork, c, tree, rollout, runouts, emit)
 }
 
 func walkSettledHand(ctx context.Context, s poker.State, seed uint64, seat, iteration int, table Table, target, chips int,
@@ -265,7 +264,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 	}
 	// A solved river replaces the whole remaining subtree: the solver already
 	// prices every action, so recursing would only add sampling noise and cost.
-	if w.river != nil && s.Street == 3 && w.chipDenominator > 0 {
+	if w.river != nil && s.Street == 3 && w.chipDenominator > 0 && wtaNet == nil && wtaTable == nil {
 		if vals, ok := w.river(s, w.seat); ok {
 			var q Distribution
 			base := 0.5 - float64(w.chipStart)/w.chipDenominator
@@ -295,7 +294,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 
 func treeOpponentSlot(p Distribution, key uint64) int {
 	u := float64(poker.Seed(key, 0)>>11) * (1.0 / (1 << 53))
-	return p.sampleUnit(u)
+	return p.SampleUnit(u)
 }
 
 // Keep closures and escaped branch arrays off the ordinary recursive path.
@@ -364,9 +363,6 @@ func liveTotal(s poker.State) int {
 }
 
 func (w terminalWalk) settledValue(final float64) float64 {
-	if wtaNet != nil {
-		return w.wtaDelta([][poker.Seats]int{{w.chipStart, 0, 0}}, final)
-	}
 	if wtaTable != nil {
 		return wtaTable.Delta(w.chipStart, int(math.Round(final)))
 	}
@@ -375,19 +371,12 @@ func (w terminalWalk) settledValue(final float64) float64 {
 
 // wtaDelta averages the network over the runout stacks and subtracts the win
 // probability of the hand start.
-func (w terminalWalk) wtaDelta(stacks [][poker.Seats]int, final float64) float64 {
+func (w terminalWalk) wtaDelta(end poker.State, stacks [][poker.Seats]int) float64 {
 	total := int(w.chipDenominator)
 	before := wtaNet.WinState(w.wtaStart, w.seat, total)
-	if len(stacks) == 0 {
-		return wtaNet.Win(wta.SnapshotFrom(w.wtaStart, [3]int{w.chipStart, 0, 0}, w.seat, total)) - before
-	}
 	var sum float64
 	for _, row := range stacks {
-		var v [3]int
-		for i := range v {
-			v[i] = row[i]
-		}
-		sum += wtaNet.Win(wta.SnapshotFrom(w.wtaStart, v, w.seat, total))
+		sum += wtaNet.AfterSettlement(end, row, w.seat)
 	}
 	return sum/float64(len(stacks)) - before
 }
@@ -398,14 +387,14 @@ func (w terminalWalk) child(ctx context.Context, s poker.State, move poker.Actio
 	var n poker.State
 	var err error
 	if w.chipDenominator > 0 && wtaNet != nil {
-		n, stacks, settled, err := s.NextInHandRunoutStacks(move, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
+		var stacks [][poker.Seats]int
+		var settled bool
+		n, stacks, settled, err = s.NextInHandRunoutStacks(move, w.runouts, poker.Seed(key, 991, uint64(w.rollout)))
 		if err == nil && settled {
 			stats.SettledHands++
-			return w.wtaDelta(stacks, 0), nil
+			return w.wtaDelta(n, stacks), nil
 		}
-		_ = n
-	}
-	if w.chipDenominator > 0 {
+	} else if w.chipDenominator > 0 {
 		var avg float64
 		var settled bool
 		if s.Street == 2 {

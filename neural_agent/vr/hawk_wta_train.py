@@ -18,7 +18,7 @@ import torch
 from torch import nn
 
 FEATURES = 25
-FEATURES_VERSION = 2
+FEATURES_VERSION = 3
 
 
 def icm(stacks, total):
@@ -41,7 +41,7 @@ def features(row, seat, total):
 
     `row` carries the pre-blind boundary: stacks, button, level, clock, hand,
     current BB, next BB, hands to the level, hands per level and the starting
-    stack. Mirrored exactly by internal/wta/net.go; the exported test vectors
+    stack. Mirrored exactly by poker-core/value/net.go; the exported test vectors
     keep the two implementations in sync.
     """
     stacks = [int(v) for v in row[:3]]
@@ -68,7 +68,7 @@ def features(row, seat, total):
     hero = stacks[seat]
     bbf = max(1.0, float(bb))
     share = lambda chips: (float(chips) / total) if chips > 0 else 0.0
-    lg4 = lambda chips: math.log1p(max(0, chips)) / 4.0
+    lg4 = lambda chips: math.log1p(max(0, chips) / bbf) / 4.0
     e = min(hero, max(v1, v2))
     min_opp = min(v1, v2) if live >= 3 else v1
     proxy = min(max(to_level, 1), 8)

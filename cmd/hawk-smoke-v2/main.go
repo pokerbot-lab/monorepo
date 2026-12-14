@@ -13,9 +13,10 @@ import (
 	"sync"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/batchbroker"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 )
 

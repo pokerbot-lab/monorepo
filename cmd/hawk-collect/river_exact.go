@@ -7,10 +7,11 @@ import (
 	"sync"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	river "github.com/pokerbot-lab/poker-core/solver"
 	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
 )
 

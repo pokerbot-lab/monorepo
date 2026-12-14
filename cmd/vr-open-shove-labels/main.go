@@ -10,9 +10,9 @@ import (
 	"log"
 	"os"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
 )
 
 func main() {

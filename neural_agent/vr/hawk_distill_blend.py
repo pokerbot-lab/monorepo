@@ -41,7 +41,7 @@ def evaluate(model, teachers, weights, obs, dev, batch=512):
                 target += w * teacher(*x).float()
             ce += float(masked_cross_entropy(target, p, legal).sum())
             correct += float((p.argmax(1) == target.argmax(1)).float().sum())
-            eligible += float(legal.float().sum())
+            eligible += len(p)
             n += len(x[0])
     return {"cross_entropy": ce / max(1, n), "top1": correct / max(1, eligible)}
 
@@ -70,7 +70,13 @@ def main(argv=None):
         raise SystemExit("teacher count and weights must match and sum to one")
     corpus = load_reservoir(a.rows, a.reservoir, a.seed)
     obs = dataset(corpus.rows)
-    hold = dataset(load_all(a.holdout)) if a.holdout else obs[:4096]
+    if a.holdout:
+        hold = dataset(load_all(a.holdout))
+    else:
+        count = min(4096, max(1, len(obs)//10))
+        hold, obs = obs[:count], obs[count:]
+        if not obs:
+            raise ValueError("no training rows after holdout split")
     model = torch.jit.load(str(a.model), map_location=dev)
     for q in model.parameters():
         q.requires_grad_(True)

@@ -4,11 +4,11 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/vr"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/vr"
 )
 
 func TestBundleArenaPairsEverySeatAndBatchOrder(t *testing.T) {

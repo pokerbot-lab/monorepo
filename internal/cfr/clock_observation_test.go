@@ -4,11 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
 func TestNetworkReadsTheCheckpointClockFormatAcrossTables(t *testing.T) {
@@ -26,7 +27,7 @@ func TestNetworkReadsTheCheckpointClockFormatAcrossTables(t *testing.T) {
 		for _, modelExact := range []bool{false, true} {
 			m := &wire.Model{Id: "frozen", Head: "policy", ExactBlindClock: modelExact}
 			predict := neural.PredictFunc(func(ctx context.Context, model *wire.Model, raw []byte) (neural.Vector, error) {
-				row := new(wire.Observation)
+				row := new(coreobs.Observation)
 				if err := proto.Unmarshal(raw, row); err != nil {
 					return neural.Vector{}, err
 				}

@@ -16,16 +16,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/wire"
-
-	"github.com/parquet-go/parquet-go"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/keepalive"
 )
 
 type RegretBenchOptions struct {

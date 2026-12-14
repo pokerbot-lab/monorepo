@@ -17,13 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minio/minio-go/v7"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"golang.org/x/sys/unix"
+
 	"pokerlab/internal/ledger"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
-
-	"github.com/minio/minio-go/v7"
-	"golang.org/x/sys/unix"
 )
 
 const (

@@ -3,10 +3,11 @@ package traverse
 import (
 	"testing"
 
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 func TestWideRegretReceiptsMatchActualObservedHands(t *testing.T) {
@@ -17,7 +18,7 @@ func TestWideRegretReceiptsMatchActualObservedHands(t *testing.T) {
 	}
 	var emitted [3]uint64
 	counts, err := ExecuteParallel(t.Context(), j, nil, 4, 2, func(e cfr.Example) error {
-		var obs wire.Observation
+		var obs coreobs.Observation
 		if err := proto.Unmarshal(e.Observation, &obs); err != nil {
 			return err
 		}

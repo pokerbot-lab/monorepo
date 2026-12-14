@@ -6,11 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/compress/zstd"
+	corepolicy "github.com/pokerbot-lab/poker-core/policy"
 )
 
 type Root func(context.Context, int, func(Example) error) error
@@ -143,34 +143,5 @@ func WriteShard(ctx context.Context, path string, budget *DatasetBudget, produce
 }
 
 func Parallel(ctx context.Context, n, workers int, run func(context.Context, int) error) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	var first error
-	var once sync.Once
-	for range min(n, workers) {
-		wg.Go(func() {
-			for j := range jobs {
-				if err := run(ctx, j); err != nil {
-					once.Do(func() { first = err; cancel() })
-					return
-				}
-			}
-		})
-	}
-produce:
-	for j := range n {
-		select {
-		case jobs <- j:
-		case <-ctx.Done():
-			break produce
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	if first != nil {
-		return first
-	}
-	return ctx.Err()
+	return corepolicy.Parallel(ctx, n, workers, run)
 }

@@ -3,8 +3,9 @@ package lab
 import (
 	"sync/atomic"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 )
 
 const trainingOpponentMethod = "training-opponent-overlay-v1"

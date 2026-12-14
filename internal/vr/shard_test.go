@@ -8,10 +8,9 @@ import (
 	"io"
 	"testing"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 )
 
 func TestLeagueShardSealsInheritedIdentitiesAndLearnerCounts(t *testing.T) {

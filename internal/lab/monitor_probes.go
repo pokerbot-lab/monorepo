@@ -9,12 +9,13 @@ import (
 	"math/bits"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	coreobs "github.com/pokerbot-lab/poker-core/observation"
+	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/traverse"
 	"pokerlab/internal/wire"
-
-	"google.golang.org/protobuf/proto"
 )
 
 const monitorTargetGap = 1e-6
@@ -66,7 +67,7 @@ func monitorBest(scores cfr.Distribution, legal uint8) (best int, gap float64) {
 }
 
 func monitorDecisionObservation(raw []byte) (players, street, toCall int, legal uint8, err error) {
-	var ob wire.Observation
+	var ob coreobs.Observation
 	if err := proto.Unmarshal(raw, &ob); err != nil {
 		return 0, 0, 0, 0, err
 	}

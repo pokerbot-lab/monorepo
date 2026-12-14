@@ -5,16 +5,18 @@ import (
 	"log"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"github.com/pokerbot-lab/poker-core/solver"
+
 	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/river"
 )
 
 type RiverReport struct {
-	Score    cfr.Score   `json:"score"`
-	Search   river.Stats `json:"search"`
-	Seconds  float64     `json:"seconds"`
-	Protocol string      `json:"protocol"`
+	Score    cfr.Score    `json:"score"`
+	Search   solver.Stats `json:"search"`
+	Seconds  float64      `json:"seconds"`
+	Protocol string       `json:"protocol"`
 }
 
 type RiverAuditReport struct {
@@ -23,19 +25,19 @@ type RiverAuditReport struct {
 	Opponent string  `json:"opponent"`
 }
 
-func (o Options) riverConfig() river.Config {
-	return river.Config{Iterations: o.RiverIterations, MaxNodes: o.RiverNodes, MaxLikelihood: o.RiverLikelihood,
+func (o Options) riverConfig() solver.Config {
+	return solver.Config{Iterations: o.RiverIterations, MaxNodes: o.RiverNodes, MaxLikelihood: o.RiverLikelihood,
 		Blend: o.RiverBlend, Workers: min(o.Workers, 32)}
 }
 
 func (r *run) riverArena(ctx context.Context, it int, policy cfr.Agent) (*RiverReport, error) {
-	resolver, err := river.New(r.options.riverConfig())
+	resolver, err := solver.New(r.options.riverConfig())
 	if err != nil {
 		return nil, err
 	}
 	a := resolver.ScriptedAgent(policy, func(s poker.State) bool { return s.Hand == 1 && !s.ActorHasActed() })
 	lineup := cfr.Lineup{Name: "scripted river / first decision vs tight", HeadsUp: true,
-		Opponent: [2]cfr.Agent{cfr.Heuristic("tight")}, Start: river.Fixture}
+		Opponent: [2]cfr.Agent{cfr.Heuristic("tight")}, Start: solver.Fixture}
 	var counts cfr.Counters
 	r.monitor.Stage(it, "river-arena", lineup.Name, "seed blocks", r.options.RiverSeeds, &counts)
 	t0 := time.Now()

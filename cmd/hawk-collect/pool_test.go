@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestPoolSamplesOpponentsIndependently(t *testing.T) {

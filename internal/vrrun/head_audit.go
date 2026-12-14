@@ -9,14 +9,14 @@ import (
 	"strings"
 	"sync/atomic"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
+	"golang.org/x/sync/errgroup"
+
 	"pokerlab/internal/ledger"
 	"pokerlab/internal/objectstore"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
-	"pokerlab/internal/wire"
-
-	"golang.org/x/sync/errgroup"
 )
 
 const HeadAuditProtocol = "pokerlab-vr-head-arena-v1"

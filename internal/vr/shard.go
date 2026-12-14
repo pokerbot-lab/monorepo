@@ -7,11 +7,10 @@ import (
 	"io"
 	"math"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/compress/zstd"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 	"google.golang.org/protobuf/proto"
 )
 

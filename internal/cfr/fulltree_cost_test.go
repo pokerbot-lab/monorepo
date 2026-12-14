@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // Cost probe for the full hand tree target (option A) against the sampling

@@ -7,9 +7,11 @@ import (
 	"os"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	"github.com/pokerbot-lab/poker-core/solver"
+
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/river"
 	"pokerlab/internal/wire"
 )
@@ -44,7 +46,7 @@ func AuditRiverForecast(ctx context.Context, opt RiverForecastOptions) (RiverFor
 		return out, fmt.Errorf("a source manifest, local Python and a valid sandbox lineup are required")
 	}
 	cfg := river.ForecastAuditConfig{Roots: opt.Roots, LabelReplays: opt.LabelReplays, Concurrent: opt.Workers, MaxHands: opt.MaxHands,
-		Forecast: river.ForecastConfig{Replays: opt.Replays, Workers: 32, MaxLikelihood: 16000, MaxDecisions: 256,
+		Forecast: solver.ForecastConfig{Replays: opt.Replays, Workers: 32, MaxLikelihood: 16000, MaxDecisions: 256,
 			Seed: poker.Seed(opt.Seed, 763), DecisionTimeout: opt.DecisionTimeout}}
 	if err := cfg.Validate(); err != nil {
 		return out, err

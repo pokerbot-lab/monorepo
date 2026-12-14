@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
 )
 
 var ErrHandLimit = errors.New("VR hand exceeded its decision limit")

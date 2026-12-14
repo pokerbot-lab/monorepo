@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type Collection struct {

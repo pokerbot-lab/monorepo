@@ -1,6 +1,6 @@
 package cfr
 
-import "pokerlab/internal/poker"
+import poker "github.com/pokerbot-lab/poker-core/game"
 
 // ActionHistogram counts transitions by active-player count (HU, 3-Max),
 // street and action (fold, check, call, three raises, all-in).

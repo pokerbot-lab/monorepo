@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 func TestOpponentEvidenceNeedsInformativeActionsFromTheRemainingSeat(t *testing.T) {

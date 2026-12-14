@@ -9,6 +9,7 @@ __pycache__/
 /.env.*
 !/.env.example
 /pokerlab-vr
+/hawk-arena
 /scratch*/
 /reports*/
 /playground-vr/

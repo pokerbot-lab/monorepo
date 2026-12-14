@@ -6,7 +6,7 @@ import (
 	"math"
 	"math/bits"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 const (

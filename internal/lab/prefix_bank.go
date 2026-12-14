@@ -13,13 +13,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/neural"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/wire"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"pokerlab/internal/cfr"
+	"pokerlab/internal/neural"
+	"pokerlab/internal/wire"
 )
 
 const PrefixBankRoots = 16384

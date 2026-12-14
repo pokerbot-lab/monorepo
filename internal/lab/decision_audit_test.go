@@ -3,10 +3,10 @@ package lab
 import (
 	"testing"
 
-	"pokerlab/internal/cfr"
-	"pokerlab/internal/poker"
-
+	poker "github.com/pokerbot-lab/poker-core/game"
 	"google.golang.org/protobuf/proto"
+
+	"pokerlab/internal/cfr"
 )
 
 func TestDecisionFixtureReferences(t *testing.T) {

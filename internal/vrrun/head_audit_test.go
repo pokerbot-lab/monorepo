@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/ledger"
-	"pokerlab/internal/poker"
 	"pokerlab/internal/vr"
 	"pokerlab/internal/vrwire"
 )

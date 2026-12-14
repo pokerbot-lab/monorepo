@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 type botStats struct {

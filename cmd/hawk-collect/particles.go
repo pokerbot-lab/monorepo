@@ -4,7 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // trueRivals returns the opponent cards of the deal that actually happened.
@@ -57,19 +57,15 @@ func selectStratified(logw []float64, n int, rng *rand.Rand) []int {
 	step := total / float64(n)
 	u := rng.Float64() * step
 	out := make([]int, 0, n)
-	seen := make(map[int]bool, n)
 	idx := 0
 	cumulative := weights[0]
 	for k := 0; k < n; k++ {
 		target := u + float64(k)*step
-		for target > cumulative && idx < len(weights)-1 {
+		for target >= cumulative && idx < len(weights)-1 {
 			idx++
 			cumulative += weights[idx]
 		}
-		if !seen[idx] {
-			seen[idx] = true
-			out = append(out, idx)
-		}
+		out = append(out, idx)
 	}
 	return out
 }

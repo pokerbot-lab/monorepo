@@ -24,16 +24,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	poker "github.com/pokerbot-lab/poker-core/game"
+	wire "github.com/pokerbot-lab/poker-core/observation"
+	river "github.com/pokerbot-lab/poker-core/solver"
+	wta "github.com/pokerbot-lab/poker-core/value"
 	"google.golang.org/protobuf/proto"
+
 	"pokerlab/internal/batchbroker"
 	"pokerlab/internal/cfr"
 	"pokerlab/internal/hawkpool"
 	"pokerlab/internal/hawkstore"
-	"pokerlab/internal/poker"
-	"pokerlab/internal/river"
 	"pokerlab/internal/vr"
-	"pokerlab/internal/wire"
-	"pokerlab/internal/wta"
 )
 
 type oracle struct {
@@ -685,7 +686,6 @@ func collect(ctx context.Context, cfg collectConfig) error {
 						st.rows.Add(1)
 					}
 				}
-				return nil
 			})
 			if err != nil {
 				firstOnce.Do(func() { firstErr = err })
@@ -862,7 +862,7 @@ func prefixLogLikelihood(ctx context.Context, view poker.SearchView, table cfr.T
 		if err != nil {
 			return 0, err
 		}
-		prob := p[step.Slot]
+		prob := step.Probability(p)
 		if !(prob > 0) {
 			return math.Inf(-1), nil
 		}
@@ -1143,16 +1143,11 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 						continue
 					}
 					k := cfg.rangeParticles
-					if k > 16 {
-						k = 16
-					}
 					rivalsList := make([][poker.Seats][2]poker.Card, k)
 					logw := make([]float64, k)
 					// Particle zero is the deal that actually happened, as in the
 					// reference particle filter.
-					rivalsList[0] = trueRivals(startState, view)
-					prng0 := poker.RNG(poker.Seed(seed, 41, 0))
-					_ = prng0
+					rivalsList[0] = trueRivals(post, view)
 					for pi := 0; pi < k; pi++ {
 						if pi > 0 {
 							rivalsList[pi] = sampleRivals(view, poker.RNG(poker.Seed(seed, 41, uint64(pi))))
@@ -1166,14 +1161,14 @@ func collectRange(ctx context.Context, cfg collectConfig) error {
 					selected := selectStratified(logw, cfg.rollouts, poker.RNG(poker.Seed(seed, 43, uint64(seat))))
 					selectedN.Add(int64(len(selected)))
 					worlds := 0
-					for _, idx := range selected {
-						world, err := view.World(rivalsList[idx], poker.Seed(seed, 51, uint64(idx)))
+					for draw, idx := range selected {
+						world, err := view.World(rivalsList[idx], poker.Seed(seed, 51, uint64(draw)))
 						if err != nil {
 							worldErrN.Add(1)
 							continue
 						}
 						var rows []cfr.Example
-						est, err := cfr.HandRegretRootAt(ctx, cfg.rules, world, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, idx, cfg.runouts,
+						est, err := cfr.HandRegretRootAt(ctx, cfg.rules, world, seed, seat, cfg.iteration, target, table, serialFork, counts, &actions, draw, cfg.runouts,
 							func(e cfr.Example) error {
 								rows = append(rows, e)
 								return nil
@@ -1338,6 +1333,11 @@ func main() {
 		successful    = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 		selfPlay      = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
 		rangeParts    = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
+		decisionRoots = flag.Int("decision-roots", 0, "training decisions plus tour-disjoint validation")
+		population    = flag.String("population", "", "frozen population archive for mixed tables")
+		generation    = flag.Int("population-generation", 0, "frozen parent generation (0 or 1)")
+		rulesPath     = flag.String("rules", "config/spin3x4-vr.json", "tournament rules and blind schedule")
+		bootstrap     = flag.Int("bootstrap-tours", 0, "record teacher decisions and WTA boundaries")
 		riverExact    = flag.Int("river-exact", 0, "collect solved HU river targets instead of rollouts")
 		riverIters    = flag.Int("river-iterations", 64, "CFR+ passes per solved river target")
 		riverNodesN   = flag.Int("river-nodes", 256, "river tree node cap for solved targets")
@@ -1384,7 +1384,7 @@ func main() {
 		}
 		defer modelPool.Close()
 	}
-	rules, err := poker.LoadRules("config/spin3x4-vr.json")
+	rules, err := poker.LoadRules(*rulesPath)
 	if err != nil {
 		panic(err)
 	}
@@ -1420,8 +1420,10 @@ func main() {
 		cfr.SetWTA(wtaTable)
 		fmt.Fprintf(os.Stderr, "hawk-collect: WTA terminal values from %s\n", *wtaPath)
 	}
+	var net *wta.Net
 	if *wtaNetPath != "" {
-		net, nerr := wta.LoadNet(*wtaNetPath)
+		var nerr error
+		net, nerr = wta.LoadNet(*wtaNetPath)
 		if nerr != nil {
 			panic(nerr)
 		}
@@ -1500,6 +1502,46 @@ func main() {
 	bots := []*agent{{name: "nit-strict", bot: 1}, {name: "station-anypair", bot: 2}, {name: "maniac-push", bot: 3}, {name: "tag-20", bot: 6}}
 	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2",
 		currentShare: *currentShare, brShare: *brShare, hofShare: *hofShare, brWeights: weights}
+	d := decisionCollector{rules: rules, pool: p, net: net, seed: *seed, workers: *workers, particles: *rangeParts, runouts: *runouts, depth: *riverDepth}
+	if *population != "" {
+		if modelPool == nil || p.fixedV2 || (*bootstrap == 0 && *decisionRoots == 0) {
+			panic("population requires shared daemon and mixed decision or bootstrap mode")
+		}
+		if *generation < 0 || *generation > 1 {
+			panic("invalid population generation")
+		}
+		d.generation = *generation
+		profile, _, _ := d.populationProfile()
+		d.population = map[string]*agent{"self": current, profile[1]: baseline}
+		if *model == *a2 {
+			d.population[profile[1]] = current
+		}
+		for _, name := range profile[2:] {
+			a, err := makeAgent(filepath.Join(*population, name+".pt"), name)
+			if err != nil {
+				panic(err)
+			}
+			d.population[name] = a
+		}
+	}
+	if *bootstrap != 0 {
+		if *bootstrap < 1 || *decisionRoots != 0 || (!p.fixedV2 && d.population == nil) {
+			panic("invalid bootstrap configuration")
+		}
+		if err := d.bootstrap(context.Background(), *out, *bootstrap); err != nil {
+			panic(err)
+		}
+		return
+	}
+	if *decisionRoots != 0 {
+		if (!p.fixedV2 && d.population == nil) || *decisionRoots < 100 || *rangeParts < 2 || *runouts < 1 || *riverDepth < 1 || net == nil || len(stackPool) > 0 || quota != nil {
+			panic("decision roots require v2 or population, >=100 decisions, >=2 particles, positive runouts/depth and WTA; uses 500-stack and internal quotas")
+		}
+		if err := d.collect(context.Background(), *out, *decisionRoots); err != nil {
+			panic(err)
+		}
+		return
+	}
 	api := newAPIClient(*apiURL, *runID)
 	tm := newTelemetry()
 	if *criticPath != "" {

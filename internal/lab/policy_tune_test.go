@@ -4,7 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"pokerlab/internal/poker"
+	poker "github.com/pokerbot-lab/poker-core/game"
+
 	"pokerlab/internal/wire"
 )
 
