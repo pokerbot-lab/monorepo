@@ -42,7 +42,7 @@ func leducNode(_ context.Context, s leduc) (Node[leduc], error) {
 		}
 	}
 	if s.holes[0] < 0 || s.holes[1] < 0 || (s.street == 1 && s.board < 0) {
-		mask := uint8(63)
+		mask := uint16(63)
 		for _, c := range s.holes {
 			if c >= 0 {
 				mask &^= 1 << c
@@ -62,7 +62,7 @@ func leducNode(_ context.Context, s leduc) (Node[leduc], error) {
 		}}, nil
 	}
 	toCall := max(s.streetPaid[0], s.streetPaid[1]) - s.streetPaid[s.actor]
-	mask := uint8(2)
+	mask := uint16(2)
 	if toCall > 0 {
 		mask |= 1
 	}
@@ -71,7 +71,7 @@ func leducNode(_ context.Context, s leduc) (Node[leduc], error) {
 	}
 	// A fixed nonuniform strategy only using observable information.
 	rank := s.holes[s.actor] / 2
-	p := FromNetwork([6]float32{float32(5 - rank), 3, float32(2 + rank)}, mask, false)
+	p := FromNetwork([poker.ActionCount]float32{float32(5 - rank), 3, float32(2 + rank)}, mask, false)
 	return Node[leduc]{Actor: s.actor, Legal: mask, Probability: p, Child: func(i int) (leduc, error) {
 		next := s
 		next.acted++
@@ -107,7 +107,7 @@ func TestExternalSamplingTwoStreetLeduc(t *testing.T) {
 			return n.Value
 		}
 		var v float64
-		for i := range bits.Len8(n.Legal) {
+		for i := range bits.Len16(n.Legal) {
 			if n.Legal&(1<<i) != 0 {
 				child, _ := n.Child(i)
 				v += n.Probability[i] * exact(child)

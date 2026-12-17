@@ -9,8 +9,10 @@ def collate(observations, device, *, relative_actors=None, history_capacity=None
     cards, globals_, histories, masks = [], [], [], []
     for data in observations:
         row = Observation.FromString(data)
-        if (not row.exact_blind_clock or len(row.cards) != 7 or len(row.globals) != 32
-                or not 0 < row.legal < 64 or len(row.history) % 6):
+        actions = len(row.globals) - 26
+        if (not row.exact_blind_clock or len(row.cards) != 7 or actions not in (6, 10)
+                or (globals_ and len(globals_[0]) != len(row.globals))
+                or not 0 < row.legal < 1 << actions or len(row.history) % 6):
             raise ValueError("invalid VR observation schema")
         if (min(row.cards[:2]) <= 0 or max(row.cards) > 52 or min(row.globals) < 0
                 or not 0 <= row.globals[0] < 4 or row.globals[1] not in (2, 3)
@@ -35,7 +37,7 @@ def collate(observations, device, *, relative_actors=None, history_capacity=None
             raise ValueError("invalid VR action history")
         events[i, :len(history)] = history
         padding[i, :len(history)] = False
-    legal = np.asarray(masks, dtype=np.uint8)[:, None] & (1 << np.arange(6, dtype=np.uint8))
+    legal = np.asarray(masks, dtype=np.uint16)[:, None] & (1 << np.arange(actions, dtype=np.uint16))
     arrays = [np.asarray(cards, dtype=np.int64), np.asarray(globals_, dtype=np.float32), events, padding, legal != 0]
     if relative_actors is not None:
         actors = np.asarray(relative_actors, dtype=np.int64)

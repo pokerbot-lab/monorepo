@@ -81,7 +81,7 @@ type CohortStabilityGroup struct {
 type cohortProbeRow struct {
 	observation []byte
 	line, group int
-	mask        uint8
+	mask        uint16
 	reference   [poker.ActionCount]float32
 	single      [poker.ActionCount]float32
 	split       [2][poker.ActionCount]float32
@@ -338,7 +338,7 @@ func cohortWilson95(matches, roots int) *[2]float64 {
 	return &[2]float64{max(0, center-half), min(1, center+half)}
 }
 
-func probeUniqueBest(v neural.Vector, mask uint8) (int, float64) {
+func probeUniqueBest(v neural.Vector, mask uint16) (int, float64) {
 	best, gap := probeBest(v, mask)
 	if gap <= 0 {
 		return -1, gap
@@ -346,7 +346,7 @@ func probeUniqueBest(v neural.Vector, mask uint8) (int, float64) {
 	return best, gap
 }
 
-func probeBest(v [poker.ActionCount]float32, mask uint8) (int, float64) {
+func probeBest(v [poker.ActionCount]float32, mask uint16) (int, float64) {
 	best, a, b := -1, math.Inf(-1), math.Inf(-1)
 	for i, x := range v {
 		if mask&(1<<i) != 0 {
@@ -396,7 +396,7 @@ func cohortProbes(ctx context.Context, o CohortStabilityOptions, rules poker.Rul
 				return false
 			}
 			_, legal := s.Grid()
-			return bits.OnesCount8(legal) >= 2
+			return bits.OnesCount16(legal) >= 2
 		})
 		if err != nil {
 			return err
@@ -471,7 +471,7 @@ func cohortProbes(ctx context.Context, o CohortStabilityOptions, rules poker.Rul
 			row.noise = rolloutNoiseRow{shared: meanSiblingVariance(shared[:o.Rollouts], mask),
 				separate:    meanSiblingVariance(separate[:o.Rollouts], mask),
 				sharedNodes: sharedCounts.Nodes.Load(), separateNodes: separateCounts.Nodes.Load(),
-				drawsPerArm: o.Rollouts * bits.OnesCount8(mask)}
+				drawsPerArm: o.Rollouts * bits.OnesCount16(mask)}
 		}
 		bank[i] = row
 		return nil

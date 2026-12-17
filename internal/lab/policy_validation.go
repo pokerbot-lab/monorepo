@@ -74,8 +74,8 @@ func (a *policyLoss) add(b policyLoss) {
 	a.tv += b.tv
 }
 
-func policyDecisionLoss(p, q cfr.Distribution, legal uint8) policyLoss {
-	out := policyLoss{n: 1, uniformCE: math.Log(float64(bits.OnesCount8(legal)))}
+func policyDecisionLoss(p, q cfr.Distribution, legal uint16) policyLoss {
+	out := policyLoss{n: 1, uniformCE: math.Log(float64(bits.OnesCount16(legal)))}
 	for a, target := range p {
 		if target > 0 {
 			out.entropy -= target * math.Log(target)

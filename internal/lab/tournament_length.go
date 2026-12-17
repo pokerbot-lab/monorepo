@@ -84,7 +84,7 @@ func tournamentLength(ctx context.Context, start poker.State, seed uint64, seat 
 			_, legal := s.Grid()
 			v := &visits[len(visits)-1]
 			v.decisions++
-			if bits.OnesCount8(legal) > 1 {
+			if bits.OnesCount16(legal) > 1 {
 				v.multi++
 			}
 		}

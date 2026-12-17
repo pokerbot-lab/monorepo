@@ -258,8 +258,8 @@ func (l *FixedReplayLine) observe(row cfr.Example, iteration int, rules poker.Ru
 	if obs.ExactBlindClock != rules.ExactBlindClock {
 		return fmt.Errorf("unexpected clock schema in regret example")
 	}
-	if row.Iteration != int32(iteration) || len(row.Target) != poker.ActionCount || len(obs.Globals) < 6 ||
-		obs.Legal == 0 || obs.Legal >= 1<<poker.ActionCount || obs.Globals[1] < 2 || obs.Globals[1] > 3 || obs.Globals[2] < 1 {
+	if row.Iteration != int32(iteration) || !validTargetWidth(len(row.Target)) || len(obs.Globals) < 6 ||
+		obs.Legal == 0 || obs.Legal >= 1<<len(row.Target) || obs.Globals[1] < 2 || obs.Globals[1] > 3 || obs.Globals[2] < 1 {
 		return fmt.Errorf("invalid fresh regret example")
 	}
 	if l.FullRegret != nil && l.ObservationSample < 20_000 {
@@ -285,7 +285,9 @@ func (l *FixedReplayLine) observe(row cfr.Example, iteration int, rules poker.Ru
 			low, high = min(low, x), max(high, x)
 		}
 	}
-	_, gap := probeBest([poker.ActionCount]float32(row.Target), uint8(obs.Legal))
+	var target [poker.ActionCount]float32
+	copy(target[:], row.Target)
+	_, gap := probeBest(target, uint16(obs.Legal))
 	band, mode := cfr.RegretHandBand(int(obs.Globals[2])), obs.Globals[1]-2
 	l.maxHand = max(l.maxHand, uint64(obs.Globals[2]))
 	if l.FullRegret != nil || l.ChipRegret != nil || l.MatchedHand != nil {

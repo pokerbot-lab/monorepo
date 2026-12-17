@@ -34,7 +34,7 @@ type rolloutNoiseRow struct {
 // Bits are tournament wins for legal siblings in one replication.
 // Average the sample variance of X(a)-X(b) over all distinct legal pairs.
 // The independent unit for the final interval is a root, not a sibling pair.
-func meanSiblingVariance(draws []uint8, legal uint8) float64 {
+func meanSiblingVariance(draws []uint8, legal uint16) float64 {
 	n := float64(len(draws))
 	var sum float64
 	var pairs int

@@ -27,12 +27,14 @@ type PolicyTransferTargets struct {
 
 type transferBatcher func(context.Context, *wire.Model, [][]byte) ([]neural.Vector, error)
 
+func validTargetWidth(n int) bool { return n == 6 || n == poker.ActionCount }
+
 // Use the same regret matching as ordinary inference, not softmax of
 // Advantage values. Only the label changes; the behavior trajectories
 // and their order are fixed by the input shards.
-func transferTarget(mask uint8, x cfr.Example, v neural.Vector) (cfr.Targets, float64, error) {
+func transferTarget(mask uint16, x cfr.Example, v neural.Vector) (cfr.Targets, float64, error) {
 	var target cfr.Targets
-	if mask == 0 || mask >= 1<<poker.ActionCount || len(x.Target) != len(target) || x.Iteration != 1 {
+	if mask == 0 || !validTargetWidth(len(x.Target)) || mask >= 1<<len(x.Target) || x.Iteration != 1 {
 		return target, 0, fmt.Errorf("invalid source Strategy label")
 	}
 	for _, x := range v {
@@ -70,7 +72,7 @@ func relabelTransferReplay(ctx context.Context, dir string, paths []string, teac
 		err := cfr.WriteShard(ctx, dst, budget, func(emit func(cfr.Example) error) error {
 			rows := make([]cfr.Example, 0, batch)
 			obs := make([][]byte, 0, batch)
-			masks := make([]uint8, 0, batch)
+			masks := make([]uint16, 0, batch)
 			flush := func() error {
 				if len(rows) == 0 {
 					return nil
@@ -88,7 +90,7 @@ func relabelTransferReplay(ctx context.Context, dir string, paths []string, teac
 					if err != nil {
 						return err
 					}
-					x.Target = t[:]
+					x.Target = t[:len(x.Target)]
 					if err := emit(x); err != nil {
 						return err
 					}
@@ -112,7 +114,7 @@ func relabelTransferReplay(ctx context.Context, dir string, paths []string, teac
 					return fmt.Errorf("invalid Strategy legal mask")
 				}
 				x.Observation, x.Target = slices.Clone(x.Observation), slices.Clone(x.Target)
-				rows, obs, masks = append(rows, x), append(obs, x.Observation), append(masks, uint8(o.Legal))
+				rows, obs, masks = append(rows, x), append(obs, x.Observation), append(masks, uint16(o.Legal))
 				if len(rows) == batch {
 					return flush()
 				}

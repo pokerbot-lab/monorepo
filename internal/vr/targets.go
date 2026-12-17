@@ -12,11 +12,11 @@ import (
 type Values [poker.ActionCount]float64
 type Distribution = corepolicy.Distribution
 
-const actionMask uint8 = 1<<poker.ActionCount - 1
+const actionMask uint16 = 1<<poker.ActionCount - 1
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-func checkValues(v Values, mask uint8) error {
+func checkValues(v Values, mask uint16) error {
 	if mask == 0 || mask & ^actionMask != 0 {
 		return fmt.Errorf("invalid action mask %06b", mask)
 	}
@@ -28,7 +28,7 @@ func checkValues(v Values, mask uint8) error {
 	return nil
 }
 
-func checkDistribution(p Distribution, mask uint8) error {
+func checkDistribution(p Distribution, mask uint16) error {
 	if mask == 0 || mask & ^actionMask != 0 {
 		return fmt.Errorf("invalid action mask %06b", mask)
 	}
@@ -55,7 +55,7 @@ func discount(iteration int, alpha float64) (float64, error) {
 // CumulativeTarget is used for both the R regression target (fresh
 // estimated advantages) and predictive play (the previous r output).
 // Negative targets survive regression; only the past R contribution clips.
-func CumulativeTarget(previous, increment Values, mask uint8, iteration int, alpha float64) (Values, error) {
+func CumulativeTarget(previous, increment Values, mask uint16, iteration int, alpha float64) (Values, error) {
 	d, err := discount(iteration, alpha)
 	if err != nil {
 		return Values{}, err
@@ -77,7 +77,7 @@ func CumulativeTarget(previous, increment Values, mask uint8, iteration int, alp
 
 // RegretMatching falls back to the maximum signed score before clipping.
 // Equal maxima split the mass, so zero-valued initial heads play uniformly.
-func RegretMatching(scores Values, mask uint8) (Distribution, error) {
+func RegretMatching(scores Values, mask uint16) (Distribution, error) {
 	var p Distribution
 	if err := checkValues(scores, mask); err != nil {
 		return p, err
@@ -115,8 +115,8 @@ func RegretMatching(scores Values, mask uint8) (Distribution, error) {
 	return p, nil
 }
 
-func behavior(p Distribution, mask uint8, epsilon float64) Distribution {
-	uniform := epsilon / float64(bits.OnesCount8(mask))
+func behavior(p Distribution, mask uint16, epsilon float64) Distribution {
+	uniform := epsilon / float64(bits.OnesCount16(mask))
 	for a := range p {
 		if mask&(1<<a) != 0 {
 			p[a] = (1-epsilon)*p[a] + uniform
@@ -128,7 +128,7 @@ func behavior(p Distribution, mask uint8, epsilon float64) Distribution {
 func sample(p Distribution, u float64) int { return p.SampleUnit(u) }
 
 // Draw samples a validated legal policy using a caller-owned random stream.
-func Draw(p Distribution, legal uint8, u float64) (int, error) {
+func Draw(p Distribution, legal uint16, u float64) (int, error) {
 	if err := checkDistribution(p, legal); err != nil {
 		return -1, err
 	}
@@ -140,11 +140,11 @@ func Draw(p Distribution, legal uint8, u float64) (int, error) {
 
 // CorrectedValues backs up one sampled outcome. The baseline for each action
 // is evaluated before sampling, including for actions never visited.
-func CorrectedValues(base Values, sigma, xi Distribution, mask uint8, chosen int, child float64) (Values, float64, error) {
+func CorrectedValues(base Values, sigma, xi Distribution, mask uint16, chosen int, child float64) (Values, float64, error) {
 	return correctedValues(base, sigma, xi, mask, chosen, child, 0)
 }
 
-func correctedValues(base Values, sigma, xi Distribution, mask uint8, chosen int, child, importanceCap float64) (Values, float64, error) {
+func correctedValues(base Values, sigma, xi Distribution, mask uint16, chosen int, child, importanceCap float64) (Values, float64, error) {
 	if err := checkValues(base, mask); err != nil {
 		return Values{}, 0, err
 	}
@@ -183,7 +183,7 @@ func correctedValues(base Values, sigma, xi Distribution, mask uint8, chosen int
 
 // CriticTarget evaluates the next actor's policy using the critic from the
 // same beneficiary's perspective. No continuation can cross a settled hand.
-func CriticTarget(reward float64, done bool, nextPolicy Distribution, nextQ Values, nextMask uint8) (float64, error) {
+func CriticTarget(reward float64, done bool, nextPolicy Distribution, nextQ Values, nextMask uint16) (float64, error) {
 	if !finite(reward) {
 		return 0, fmt.Errorf("non-finite reward")
 	}

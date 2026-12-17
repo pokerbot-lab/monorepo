@@ -17,7 +17,7 @@ func ActionBucket(slot, toCall int) int {
 	case slot == 1 && toCall == 0:
 		return 1
 	default:
-		return slot + 1 // 1 (call) -> 2; 2..5 (raises) -> 3..6.
+		return slot + 1 // 1 (call) -> 2; raise indices shift by one.
 	}
 }
 

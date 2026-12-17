@@ -215,7 +215,7 @@ func AuditHeads(ctx context.Context, b *Broker, dsn, bucket string, opt HeadAudi
 			if err != nil {
 				return vr.Distribution{}, err
 			}
-			return vr.RegretMatching(scores, uint8(obs.Legal))
+			return vr.RegretMatching(scores, uint16(obs.Legal))
 		}
 	}
 	opponent := fixedGrid

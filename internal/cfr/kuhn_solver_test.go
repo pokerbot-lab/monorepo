@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"testing"
+
+	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
 // Kuhn has six information sets per player. Exhaustively enumerating
@@ -25,7 +27,7 @@ func TestTabularKuhnExactBestResponse(t *testing.T) {
 		for i := range strategy {
 			for j := range strategy[i] {
 				reg := regret[i][j]
-				strategy[i][j] = FromNetwork([6]float32{float32(reg[0]), float32(reg[1])}, 3, false)
+				strategy[i][j] = FromNetwork([poker.ActionCount]float32{float32(reg[0]), float32(reg[1])}, 3, false)
 			}
 		}
 		var walk func(kuhn, [2]float64) float64

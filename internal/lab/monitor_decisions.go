@@ -119,7 +119,7 @@ func decisionSuiteHash(r DecisionAuditReport) ([32]byte, bool) {
 	return sha256.Sum256(data), true
 }
 
-func decisionAuditMask(f DecisionCase) (mask uint8, ok bool) {
+func decisionAuditMask(f DecisionCase) (mask uint16, ok bool) {
 	for _, a := range f.Actions {
 		if a.Slot < 0 || a.Slot >= poker.ActionCount || mask&(1<<a.Slot) != 0 ||
 			!(a.GapPP >= 0 && a.GapPP <= 100) || a.Slot == f.Best && a.GapPP != 0 {

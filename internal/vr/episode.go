@@ -32,7 +32,7 @@ func PredictivePolicy(cumulative, instant Advantage, iteration int, alpha float6
 		if err != nil {
 			return Distribution{}, err
 		}
-		mask := uint8(obs.GetLegal())
+		mask := uint16(obs.GetLegal())
 		scores, err := CumulativeTarget(r, prediction, mask, iteration, alpha)
 		if err != nil {
 			return Distribution{}, err
@@ -64,7 +64,7 @@ func (s Start) validRoster() bool {
 	if s.Traverser < 0 || s.Traverser >= poker.Seats || s.Roster[s.Traverser] == 0 || s.Roster[s.Traverser] > 3 {
 		return false
 	}
-	var mask uint8
+	var mask uint16
 	for seat, id := range s.Roster {
 		if id > 5 || (id == 0) != (s.Boundary.Stacks[seat] == 0) || id > 0 && mask&(1<<id) != 0 ||
 			s.Bots[seat] > ScriptedBots || s.Bots[seat] != 0 && id != 4 {
@@ -208,7 +208,7 @@ func sampleEpisode(ctx context.Context, rules poker.Rules, start Start, seed uin
 			return Episode{}, err
 		}
 		s := steps[i]
-		mask := uint8(s.observation.Legal)
+		mask := uint16(s.observation.Legal)
 		q, mean, err := CorrectedValues(s.q, s.sigma, s.xi, mask, s.action, child)
 		if err != nil {
 			return Episode{}, err

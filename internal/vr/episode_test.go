@@ -129,7 +129,7 @@ func TestImportanceCapChangesLabelsWithoutChangingTrajectoryOrBackup(t *testing.
 		child, j, cappedDescendant := raw.Payoff[start.Traverser], len(raw.Advantage)-1, false
 		for i := len(raw.Critic) - 1; i >= 0; i-- {
 			row := raw.Critic[i]
-			mask := uint8(row.Current.View.Legal)
+			mask := uint16(row.Current.View.Legal)
 			sigma, _ := policy(t.Context(), row.Current.View)
 			xi := sigma
 			if row.Current.RelativeActor == 0 {

@@ -276,7 +276,7 @@ func (w terminalWalk) visit(ctx context.Context, s poker.State, depth int, key u
 			return w.record(s, legal, p, q, stats, emit)
 		}
 	}
-	if allowFork && bits.OnesCount8(legal) > 1 {
+	if allowFork && bits.OnesCount16(legal) > 1 {
 		return w.split(ctx, s, depth, key, grid, legal, p, stats, emit)
 	}
 	var q Distribution
@@ -299,7 +299,7 @@ func treeOpponentSlot(p Distribution, key uint64) int {
 
 // Keep closures and escaped branch arrays off the ordinary recursive path.
 func (w terminalWalk) split(ctx context.Context, s poker.State, depth int, key uint64,
-	grid [poker.ActionCount]poker.Action, legal uint8, p Distribution, stats *FullRegretStats, emit func(Example) error,
+	grid [poker.ActionCount]poker.Action, legal uint16, p Distribution, stats *FullRegretStats, emit func(Example) error,
 ) (float64, error) {
 	var q Distribution
 	var actions [poker.ActionCount]int
@@ -337,7 +337,7 @@ func (w terminalWalk) split(ctx context.Context, s poker.State, depth int, key u
 	return w.record(s, legal, p, q, stats, emit)
 }
 
-func (w terminalWalk) record(s poker.State, legal uint8, p, q Distribution,
+func (w terminalWalk) record(s poker.State, legal uint16, p, q Distribution,
 	stats *FullRegretStats, emit func(Example) error,
 ) (float64, error) {
 	mean, target := Regrets(q, p, legal)

@@ -66,7 +66,7 @@ func TestTraversalCoverageCountsTreesAndRowsSeparately(t *testing.T) {
 	if x := got[8]; x.Attempts != 2 || x.DecisionTrees != 1 || x.Streets != [4]uint64{1, 0, 0, 0} {
 		t.Fatalf("wrong eighth hand coverage: %+v", x)
 	}
-	if branches[1][0] != [7]uint64{2, 1, 1} || branches[1][1] != [7]uint64{2, 2} {
+	if branches[1][0] != [poker.ActionCount+1]uint64{2, 1, 1} || branches[1][1] != [poker.ActionCount+1]uint64{2, 2} {
 		t.Fatalf("legal branch counts or check/call buckets differ: %v", branches)
 	}
 	if _, err := decodeCoverageShard(t.Context(), payload.Bytes(), 10, []int{8, 8, 1, 1}, receipt, &branches); err == nil {

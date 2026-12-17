@@ -107,7 +107,7 @@ func (g *rolloutGroup) resolve(eval func(context.Context) (float64, error)) (val
 type reduction struct {
 	children [poker.ActionCount]valueRef
 	policy   Distribution
-	legal    uint8
+	legal    uint16
 	out      *deferredValue
 	record   func(Targets) error
 }

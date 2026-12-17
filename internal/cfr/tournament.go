@@ -32,7 +32,7 @@ func act(ctx context.Context, s poker.State, table Table, r *rand.Rand, c *Count
 // action. In particular, no private cards or opponent policy are exposed.
 type ObservedAction struct {
 	Seat, Street, Players int
-	Legal                 uint8
+	Legal                 uint16
 	Slot                  int
 	ToCall                int
 	Probabilities         Distribution
@@ -400,7 +400,7 @@ type Snapshot struct {
 type StrategyDecision struct {
 	Observation []byte
 	Target      Distribution
-	Legal       uint8
+	Legal       uint16
 	Active      int
 	Street      int
 }

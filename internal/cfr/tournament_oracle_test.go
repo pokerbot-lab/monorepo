@@ -18,7 +18,7 @@ type shortTournamentOracle struct {
 	cuts, hu          bool
 }
 
-func (o *shortTournamentOracle) weights(s poker.State, mask uint8) (w [poker.ActionCount]int, total int) {
+func (o *shortTournamentOracle) weights(s poker.State, mask uint16) (w [poker.ActionCount]int, total int) {
 	if s.Hand == 1 || !o.mixedAfterHandOne {
 		a := 1
 		if s.Hand > 1 && mask&(1<<5) != 0 {

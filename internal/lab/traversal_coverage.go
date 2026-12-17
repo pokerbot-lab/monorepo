@@ -523,9 +523,9 @@ func decodeCoverageShard(ctx context.Context, data []byte, it int, sequence []in
 		n, err := p.Read(batch)
 		for _, row := range batch[:n] {
 			var obs coreobs.Observation
-			if row.Iteration != int32(it) || len(row.Target) != poker.ActionCount ||
+			if row.Iteration != int32(it) || !validTargetWidth(len(row.Target)) ||
 				proto.Unmarshal(row.Observation, &obs) != nil || len(obs.Globals) < 10 ||
-				!obs.ExactBlindClock || obs.Legal == 0 || obs.Legal >= 1<<poker.ActionCount || len(obs.History)%6 != 0 {
+				!obs.ExactBlindClock || obs.Legal == 0 || obs.Legal >= 1<<len(row.Target) || len(obs.History)%6 != 0 {
 				return nil, fmt.Errorf("invalid decision observation")
 			}
 			h, street, players, toCall := int(obs.Globals[2]), int(obs.Globals[0]), int(obs.Globals[1]), int(obs.Globals[9])

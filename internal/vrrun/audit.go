@@ -55,7 +55,7 @@ func referenceArchive(ctx context.Context, dsn, bucket string, id SnapshotID) (S
 func fixedGrid(_ context.Context, o *wire.Observation) (vr.Distribution, error) {
 	// Stationary non-neural reference, versioned and only used in evaluation.
 	// Call/check with most of the mass, sometimes fold or use smaller raises.
-	return vr.RegretMatching(vr.Values{2, 6, 2, 1, .5, .25}, uint8(o.GetLegal()))
+	return vr.RegretMatching(vr.Values{2, 6, 2, 1, .5, .25}, uint16(o.GetLegal()))
 }
 
 func inheritedBank(ctx context.Context, rules poker.Rules, seed uint64) ([]poker.HandBoundary, error) {

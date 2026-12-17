@@ -42,7 +42,7 @@ type oracle struct {
 	in                  *bufio.Writer
 	out                 *bufio.Scanner
 	mu                  sync.Mutex
-	cache               map[string][6]float32
+	cache               map[string][poker.ActionCount]float32
 	hits, sent, batches int
 }
 
@@ -74,7 +74,7 @@ func newOracle(python, model, device string) (inferenceServer, error) {
 	}
 	s := bufio.NewScanner(out)
 	s.Buffer(make([]byte, 1<<20), 64<<20)
-	return &oracle{cmd: cmd, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: make(map[string][6]float32)}, nil
+	return &oracle{cmd: cmd, in: bufio.NewWriterSize(in, 1<<20), out: s, cache: make(map[string][poker.ActionCount]float32)}, nil
 }
 
 func (o *oracle) Close() {
@@ -118,8 +118,8 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 		return nil, fmt.Errorf("policy server closed")
 	}
 	var res struct {
-		Rows  [][6]float32 `json:"rows"`
-		Error string       `json:"error"`
+		Rows  [][poker.ActionCount]float32 `json:"rows"`
+		Error string                       `json:"error"`
 	}
 	if e := json.Unmarshal(o.out.Bytes(), &res); e != nil {
 		return nil, e
@@ -1320,6 +1320,7 @@ func main() {
 		opponents     = flag.String("opponents", "mixed", "opponent pool: mixed (65/25/10) or v2 (both opponents are --a2)")
 		hands         = flag.Int("hands", 50000, "number of tournament roots")
 		workers       = flag.Int("workers", 512, "concurrent roots")
+		priceLanes    = flag.Int("price-lanes", 0, "concurrent world evaluations (0: same as workers)")
 		iteration     = flag.Int("iteration", 1, "iteration number written into every row")
 		seed          = flag.Uint64("seed", 424242, "master seed")
 		capRows       = flag.Int("cap", 10, "maximum rows per info-state")
@@ -1334,8 +1335,11 @@ func main() {
 		selfPlay      = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
 		rangeParts    = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
 		decisionRoots = flag.Int("decision-roots", 0, "training decisions plus tour-disjoint validation")
+		reuseRows     = flag.String("reuse-decisions", "", "verified complete shards from an identical decision run")
 		population    = flag.String("population", "", "frozen population archive for mixed tables")
-		generation    = flag.Int("population-generation", 0, "frozen parent generation (0 or 1)")
+		generation    = flag.Int("population-generation", 0, "frozen parent generation (0..3)")
+		retainBR2     = flag.Bool("retain-br2", false, "use BR2 if BR3 failed promotion in generation 3")
+		retainBR1     = flag.Bool("retain-br1", false, "use BR1 if BR2 failed promotion in generation 2")
 		rulesPath     = flag.String("rules", "config/spin3x4-vr.json", "tournament rules and blind schedule")
 		bootstrap     = flag.Int("bootstrap-tours", 0, "record teacher decisions and WTA boundaries")
 		riverExact    = flag.Int("river-exact", 0, "collect solved HU river targets instead of rollouts")
@@ -1507,10 +1511,13 @@ func main() {
 		if modelPool == nil || p.fixedV2 || (*bootstrap == 0 && *decisionRoots == 0) {
 			panic("population requires shared daemon and mixed decision or bootstrap mode")
 		}
-		if *generation < 0 || *generation > 1 {
+		if *generation < 0 || *generation > 3 || (*retainBR1 && *generation != 2) ||
+			(*retainBR2 && *generation != 3) || (*generation == 3 && !rules.Grid10) {
 			panic("invalid population generation")
 		}
 		d.generation = *generation
+		d.retainBR1 = *retainBR1
+		d.retainBR2 = *retainBR2
 		profile, _, _ := d.populationProfile()
 		d.population = map[string]*agent{"self": current, profile[1]: baseline}
 		if *model == *a2 {
@@ -1534,6 +1541,11 @@ func main() {
 		return
 	}
 	if *decisionRoots != 0 {
+		if *priceLanes < 0 || *priceLanes > 4096 {
+			panic("price-lanes must be in 0..4096")
+		}
+		d.priceLanes = *priceLanes
+		d.reuseRows = *reuseRows
 		if (!p.fixedV2 && d.population == nil) || *decisionRoots < 100 || *rangeParts < 2 || *runouts < 1 || *riverDepth < 1 || net == nil || len(stackPool) > 0 || quota != nil {
 			panic("decision roots require v2 or population, >=100 decisions, >=2 particles, positive runouts/depth and WTA; uses 500-stack and internal quotas")
 		}

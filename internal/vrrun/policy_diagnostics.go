@@ -36,7 +36,7 @@ var probeFormats = [...]string{"standalone-hu", "inherited-hu", "3-max"}
 
 type probePosition struct {
 	data []byte
-	mask uint8
+	mask uint16
 }
 
 type probeBank struct {
@@ -97,7 +97,7 @@ func buildProbeBank(ctx context.Context, rules poker.Rules) (*probeBank, error) 
 				}
 				_, _ = digest.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(data))))
 				_, _ = digest.Write(data)
-				bank.groups[format][street] = append(bank.groups[format][street], probePosition{data, uint8(obs.Legal)})
+				bank.groups[format][street] = append(bank.groups[format][street], probePosition{data, uint16(obs.Legal)})
 			}
 		}
 	}
@@ -127,8 +127,8 @@ type policyProbeGroup struct {
 	TVInstantSum     float64                `json:"tv_instant_sum"`
 }
 
-func (g *policyProbeGroup) observe(mask uint8, rawR, rawr, predictive vr.Values) error {
-	n := bits.OnesCount8(mask)
+func (g *policyProbeGroup) observe(mask uint16, rawR, rawr, predictive vr.Values) error {
+	n := bits.OnesCount16(mask)
 	if n < 2 || mask>>poker.ActionCount != 0 {
 		return fmt.Errorf("invalid action mask in VR policy probe")
 	}

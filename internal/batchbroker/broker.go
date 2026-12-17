@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/pokerbot-lab/poker-core/abstraction"
 )
 
 var ErrBrokerClosed = errors.New("batchbroker: closed")
@@ -19,7 +21,7 @@ type Request struct {
 }
 
 type Response struct {
-	Values [6]float32
+	Values [abstraction.ActionCount]float32
 }
 
 type BatchOracle interface {

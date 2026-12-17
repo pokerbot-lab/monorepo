@@ -11,17 +11,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"sync"
+
+	"github.com/pokerbot-lab/poker-core/abstraction"
 
 	"pokerlab/internal/batchbroker"
 )
 
 // Pool is one connection to the shared hawk-daemon.
 type Pool struct {
-	mu   sync.Mutex
-	conn net.Conn
-	r    *bufio.Reader
-	seq  int
+	mu     sync.Mutex
+	conn   net.Conn
+	r      *bufio.Reader
+	seq    int
+	packed bool
 }
 
 type request struct {
@@ -45,7 +49,7 @@ func Dial(socket string) (*Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Pool{conn: conn, r: bufio.NewReaderSize(conn, 1<<20)}, nil
+	return &Pool{conn: conn, r: bufio.NewReaderSize(conn, 1<<20), packed: os.Getenv("HAWK_POOL_PACKED") == "1"}, nil
 }
 
 func (p *Pool) do(req request, resp *response) error {
@@ -99,18 +103,18 @@ type Oracle struct {
 	pool  *Pool
 	model string
 	mu    sync.Mutex
-	cache map[string][6]float32
+	cache map[string][abstraction.ActionCount]float32
 }
 
 // Oracle returns a cached inference view of model.
 func (p *Pool) Oracle(model string) *Oracle {
-	return &Oracle{pool: p, model: model, cache: map[string][6]float32{}}
+	return &Oracle{pool: p, model: model, cache: map[string][abstraction.ActionCount]float32{}}
 }
 
 // Close drops this model from the daemon's resident set.
 func (o *Oracle) Close() {
 	o.mu.Lock()
-	o.cache = map[string][6]float32{}
+	o.cache = map[string][abstraction.ActionCount]float32{}
 	o.mu.Unlock()
 }
 
@@ -120,27 +124,54 @@ func (o *Oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if len(o.cache) >= cacheLimit {
-		o.cache = make(map[string][6]float32, cacheLimit)
+		o.cache = make(map[string][abstraction.ActionCount]float32, cacheLimit)
 	}
-	miss := make([]int, 0, len(reqs))
+	// Several particles can share a public observation (especially the
+	// hero's hand on the river). Resolve each distinct miss only once.
+	miss := make(map[string]int, len(reqs))
+	indices := make([]int, len(reqs))
 	obs := make([]string, 0, len(reqs))
 	for i, r := range reqs {
-		key := base64.StdEncoding.EncodeToString(r.Observation)
+		var key string
+		if o.pool.packed {
+			key = string(r.Observation)
+		} else {
+			key = base64.StdEncoding.EncodeToString(r.Observation)
+		}
 		if v, ok := o.cache[key]; ok {
 			out[i].Values = v
+			indices[i] = -1
 			continue
 		}
-		miss = append(miss, i)
+		if j, ok := miss[key]; ok {
+			indices[i] = j
+			continue
+		}
+		indices[i] = len(obs)
+		miss[key] = len(obs)
 		obs = append(obs, key)
 	}
 	if len(obs) == 0 {
 		return out, nil
 	}
-	const maxBatch = 1024
+	maxBatch := 1024
+	if o.pool.packed {
+		maxBatch = 512
+	}
 	for start := 0; start < len(obs); start += maxBatch {
 		end := start + maxBatch
 		if end > len(obs) {
 			end = len(obs)
+		}
+		if o.pool.packed {
+			values, err := o.pool.inferPacked(o.model, obs[start:end])
+			if err != nil {
+				return nil, err
+			}
+			for j, v := range values {
+				o.cache[obs[start+j]] = v
+			}
+			continue
 		}
 		var resp response
 		if err := o.pool.do(request{Cmd: "infer", Model: o.model, Obs: obs[start:end]}, &resp); err != nil {
@@ -150,10 +181,17 @@ func (o *Oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 			return nil, fmt.Errorf("hawk daemon returned %d rows for %d observations", len(resp.Rows), end-start)
 		}
 		for j := start; j < end; j++ {
-			var values [6]float32
+			var values [abstraction.ActionCount]float32
+			if n := len(resp.Rows[j-start]); n != abstraction.LegacyActions && n != len(values) {
+				return nil, fmt.Errorf("unexpected policy width: %d", n)
+			}
 			copy(values[:], resp.Rows[j-start])
-			out[miss[j]].Values = values
-			o.cache[base64.StdEncoding.EncodeToString(reqs[miss[j]].Observation)] = values
+			o.cache[obs[j]] = values
+		}
+	}
+	for i, j := range indices {
+		if j >= 0 {
+			out[i].Values = o.cache[obs[j]]
 		}
 	}
 	return out, nil

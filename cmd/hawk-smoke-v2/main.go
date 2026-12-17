@@ -25,7 +25,7 @@ type oracle struct {
 	in                  *bufio.Writer
 	out                 *bufio.Scanner
 	mu                  sync.Mutex
-	cache               map[string][6]float32
+	cache               map[string][poker.ActionCount]float32
 	hits, sent, batches int
 }
 
@@ -45,7 +45,7 @@ func newOracle(python, model string) (*oracle, error) {
 	}
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 1<<20), 64<<20)
-	return &oracle{cmd: cmd, in: bufio.NewWriter(in), out: scanner, cache: make(map[string][6]float32)}, nil
+	return &oracle{cmd: cmd, in: bufio.NewWriter(in), out: scanner, cache: make(map[string][poker.ActionCount]float32)}, nil
 }
 
 func (o *oracle) Close() { _ = o.in.Flush(); _ = o.cmd.Process.Kill(); _ = o.cmd.Wait() }
@@ -86,8 +86,8 @@ func (o *oracle) InferBatch(ctx context.Context, reqs []batchbroker.Request) ([]
 		return nil, fmt.Errorf("policy server closed")
 	}
 	var res struct {
-		Rows  [][6]float32 `json:"rows"`
-		Error string       `json:"error"`
+		Rows  [][poker.ActionCount]float32 `json:"rows"`
+		Error string                       `json:"error"`
 	}
 	if err := json.Unmarshal(o.out.Bytes(), &res); err != nil {
 		return nil, err

@@ -18,6 +18,23 @@ var populationNames = [...]string{"self", "Main0", "BR0", "R2", "R1", "BR87", "f
 var generationOne = [...]string{"self", "Main1", "BR1", "BR0", "R2", "R1", "BR87", "Main0", "full97", "train40"}
 
 func (d decisionCollector) populationProfile() ([]string, []int, int) {
+	if d.generation == 3 {
+		// 25% self, 25% parent, 30% latest accepted BR and two 10% archives.
+		if d.retainBR2 {
+			return []string{"self", "Main3", "BR2", "BR1", "BR0", "R2", "R1", "BR87", "Main2", "Main1", "Main0", "full97", "train40"},
+				[]int{25, 50, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98}, 100
+		}
+		return []string{"self", "Main3", "BR3", "BR2", "BR1", "BR0", "R2", "R1", "BR87", "Main2", "Main1", "Main0", "full97", "train40"},
+			[]int{75, 150, 240, 245, 250, 255, 260, 265, 270, 276, 282, 288, 294}, 300
+	}
+	if d.generation == 2 {
+		if d.retainBR1 {
+			return []string{"self", "Main2", "BR1", "BR0", "R2", "R1", "BR87", "Main1", "Main0", "full97", "train40"},
+				[]int{50, 100, 160, 165, 170, 175, 180, 185, 190, 195}, 200
+		}
+		return []string{"self", "Main2", "BR2", "BR1", "BR0", "R2", "R1", "BR87", "Main1", "Main0", "full97", "train40"},
+			[]int{50, 100, 160, 164, 168, 172, 176, 180, 185, 190, 195}, 200
+	}
 	if d.generation == 1 {
 		// Keep 25/25/30 for self/parent/latest BR. Split each 10% archive
 		// bucket evenly, including both members of the previous generation.

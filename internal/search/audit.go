@@ -119,7 +119,7 @@ func AuditWithHypotheses(ctx context.Context, rules poker.Rules, lineup cfr.Line
 	}
 	eligible := func(s poker.State) bool {
 		_, mask := s.Grid()
-		return s.Street == o.Street && s.Hand <= o.MaxHands && !s.ActorHasActed() && bits.OnesCount8(mask) > 1
+		return s.Street == o.Street && s.Hand <= o.MaxHands && !s.ActorHasActed() && bits.OnesCount16(mask) > 1
 	}
 	doSearch := func(ctx context.Context, s poker.State, base cfr.Distribution, m *meter, domain uint64) (rollout.Result, error) {
 		t := time.Now()

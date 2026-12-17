@@ -12,11 +12,11 @@ import (
 type Distribution = corepolicy.Distribution
 type Targets = corepolicy.Targets
 
-func Uniform(mask uint8) Distribution { return corepolicy.Uniform(mask) }
-func FromNetwork(values [poker.ActionCount]float32, mask uint8, logits bool) Distribution {
+func Uniform(mask uint16) Distribution { return corepolicy.Uniform(mask) }
+func FromNetwork(values [poker.ActionCount]float32, mask uint16, logits bool) Distribution {
 	return corepolicy.FromNetwork(values, mask, logits)
 }
-func Regrets(values, strategy Distribution, mask uint8) (float64, Targets) {
+func Regrets(values, strategy Distribution, mask uint16) (float64, Targets) {
 	return corepolicy.Regrets(values, strategy, mask)
 }
 
@@ -27,7 +27,7 @@ type Node[S any] struct {
 	Leaf        bool
 	Value       float64
 	Actor       int
-	Legal       uint8
+	Legal       uint16
 	Probability Distribution
 	Child       func(int) (S, error)
 	resolve     func(context.Context) (float64, error) // A leaf with an independent continuation RNG.

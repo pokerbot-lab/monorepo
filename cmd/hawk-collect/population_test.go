@@ -9,6 +9,55 @@ import (
 	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
+func TestMain4Population(t *testing.T) {
+	for _, retain := range []bool{true, false} {
+		names, cuts, n := (decisionCollector{generation: 3, retainBR2: retain}).populationProfile()
+		mass := map[string]int{}
+		start := 0
+		for i, end := range append(cuts, n) {
+			mass[names[i]] = end - start
+			start = end
+		}
+		latest, archives := "BR3", 6
+		if retain {
+			latest, archives = "BR2", 5
+		}
+		if len(mass) != len(names) || len(names) != len(cuts)+1 || mass["self"] != n/4 ||
+			mass["Main3"] != n/4 || mass[latest] != 3*n/10 || (retain && mass["BR3"] != 0) ||
+			mass["Main2"] != n/50 || mass["BR0"]*archives != n/10 {
+			t.Fatal(mass)
+		}
+	}
+}
+
+func TestMain3Population(t *testing.T) {
+	for _, retain := range []bool{false, true} {
+		d := decisionCollector{generation: 2, retainBR1: retain}
+		names, cuts, total := d.populationProfile()
+		weights := map[string]int{}
+		start := 0
+		for i, end := range append(cuts, total) {
+			weights[names[i]] = end - start
+			start = end
+		}
+		want := map[string]int{"self": 50, "Main2": 50, "Main1": 5, "Main0": 5, "full97": 5, "train40": 5}
+		if retain {
+			want["BR1"] = 60
+			for _, n := range []string{"BR0", "BR87", "R1", "R2"} {
+				want[n] = 5
+			}
+		} else {
+			want["BR2"] = 60
+			for _, n := range []string{"BR1", "BR0", "BR87", "R1", "R2"} {
+				want[n] = 4
+			}
+		}
+		if !reflect.DeepEqual(weights, want) {
+			t.Fatal(weights)
+		}
+	}
+}
+
 func TestGenerationOnePopulation(t *testing.T) {
 	d := decisionCollector{generation: 1, population: map[string]*agent{}}
 	want := map[string]float64{"self": .25, "Main1": .25, "BR1": .30, "BR0": .025, "R1": .025, "R2": .025, "BR87": .025, "Main0": 1. / 30, "full97": 1. / 30, "train40": 1. / 30}

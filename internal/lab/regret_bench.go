@@ -507,7 +507,7 @@ func fingerprintRegrets(ctx context.Context, paths []string) (RegretFingerprint,
 				}
 				n, err := p.Read(rows)
 				for _, row := range rows[:n] {
-					if len(row.Target) != poker.ActionCount {
+					if !validTargetWidth(len(row.Target)) {
 						return fmt.Errorf("invalid traversal target in %s", filepath.Base(path))
 					}
 					binary.LittleEndian.PutUint32(header[:4], uint32(len(row.Observation)))
@@ -517,7 +517,7 @@ func fingerprintRegrets(ctx context.Context, paths []string) (RegretFingerprint,
 					for a, v := range row.Target {
 						binary.LittleEndian.PutUint32(bits[4*a:], math.Float32bits(v))
 					}
-					targets.Write(bits[:])
+					targets.Write(bits[:4*len(row.Target)])
 					report.Rows++
 				}
 				if errors.Is(err, io.EOF) {

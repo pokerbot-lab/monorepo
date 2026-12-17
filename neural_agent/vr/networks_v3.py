@@ -150,7 +150,7 @@ class V3TableEncoder(nn.Module):
         bb = g[:, 7:8].clamp_min(1)
         total = g[:, 15:16].clamp_min(1)
         extra_chips = torch.log1p(torch.index_select(g, 1, self.chip_fields) / bb)
-        table_input = torch.cat((torch.log1p(g) / 5, extra_chips), dim=1)
+        table_input = torch.cat((torch.log1p(g[:, :32]) / 5, extra_chips), dim=1)
         if self.derived:
             table_input = torch.cat((table_input, derived_features(g)), dim=1)
         table_token = self.table(table_input) + self.seat(actor) + context
@@ -159,8 +159,8 @@ class V3TableEncoder(nn.Module):
         actor_seat = seats.gather(1, actor.reshape(-1, 1, 1).expand(-1, 1, 4)).squeeze(1)
         stack, paid = actor_seat[:, :1], actor_seat[:, 2:3]
         zero = torch.zeros_like(stack)
-        to = torch.cat((zero, zero, g[:, 28:32]), dim=1).masked_fill(~legal, 0)
-        add = torch.cat((zero, g[:, 9:10], (g[:, 28:32] - paid).clamp_min(0)), dim=1).masked_fill(~legal, 0)
+        to = torch.cat((zero, zero, g[:, 28:]), dim=1).masked_fill(~legal, 0)
+        add = torch.cat((zero, g[:, 9:10], (g[:, 28:] - paid).clamp_min(0)), dim=1).masked_fill(~legal, 0)
         fraction = add / (g[:, 8:9] + add).clamp_min(1)
         if self.derived:
             # The reference action token also carries the pot fraction of the
@@ -179,7 +179,7 @@ class V3TableEncoder(nn.Module):
                 torch.log1p(add / bb), torch.log1p(to / bb), fraction,
                 add / total, (stack - add).clamp_min(0) / total, legal.to(g.dtype),
             ), dim=-1)
-        action_tokens = self.action(features) + self.slot(torch.arange(6, device=g.device))
+        action_tokens = self.action(features) + self.slot(torch.arange(legal.size(1), device=g.device))
 
         positions = torch.arange(events.shape[1], dtype=torch.float32, device=g.device)[:, None] * self.frequencies
         positions = torch.stack((torch.sin(positions), torch.cos(positions)), dim=-1).flatten(1)
@@ -188,9 +188,12 @@ class V3TableEncoder(nn.Module):
                    + positions)
         tokens = torch.cat((table_token[:, None], action_tokens, card_tokens, history), dim=1)
         first = torch.zeros((g.shape[0], 1), dtype=torch.bool, device=g.device)
-        mask = torch.cat((first, ~legal, missing, padding), dim=1)
+        # Extra sizes query the entire original context but do not perturb
+        # legacy keys/values. Their amounts are encoded in the query tokens.
+        keys = torch.cat((legal[:, :6], torch.zeros_like(legal[:, 6:])), dim=1)
+        mask = torch.cat((first, ~keys, missing, padding), dim=1)
         encoded = self.encoder(tokens, mask)
-        return encoded[:, 1:7] + encoded[:, :1]
+        return encoded[:, 1:1+legal.size(1)] + encoded[:, :1]
 
 
 class V3FeaturePolicyHead(nn.Module):

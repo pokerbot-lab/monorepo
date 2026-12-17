@@ -15,7 +15,7 @@ import (
 // earlier decisions, opponent policies and the target draw are unchanged.
 type PrefixChoice struct {
 	Slot     int     `json:"slot"`
-	Legal    uint8   `json:"legal_mask"`
+	Legal    uint16  `json:"legal_mask"`
 	Base     float64 `json:"policy_probability"`
 	Proposal float64 `json:"proposal_probability"`
 	Uniform  float64 `json:"uniform_probability"`
@@ -126,7 +126,7 @@ func reachRegretHandObserved(ctx context.Context, s poker.State, seat, target in
 				return s, err
 			}
 			grid, mask := s.Grid()
-			if bits.OnesCount8(mask) >= 2 {
+			if bits.OnesCount16(mask) >= 2 {
 				base, err := table[seat](ctx, s, nil)
 				if err != nil {
 					return s, err
@@ -157,7 +157,7 @@ func reachRegretHandObserved(ctx context.Context, s poker.State, seat, target in
 	return s, nil
 }
 
-func prefixProposal(base Distribution, mask uint8, epsilon float64) (q, u Distribution, err error) {
+func prefixProposal(base Distribution, mask uint16, epsilon float64) (q, u Distribution, err error) {
 	u = Uniform(mask)
 	var total float64
 	for a, p := range base {

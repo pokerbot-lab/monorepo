@@ -77,7 +77,13 @@ def tensors(rows, dev, tau):
     obs, p, q, var, ess = zip(*rows)
     p, q, var, ess = [torch.tensor(v, dtype=torch.float32, device=dev) for v in (p, q, var, ess)]
     masks = torch.tensor([Observation.FromString(o).legal for o in obs], device=dev)
-    legal = masks[:, None].bitwise_and(1 << torch.arange(6, device=dev)) != 0
+    actions = len(Observation.FromString(obs[0]).globals)-26
+    if actions not in (6, 10) or any(v.shape != p.shape for v in (q, var)) or p.size(1) not in (actions, 10):
+        raise ValueError("decision grid mismatch")
+    if any(torch.count_nonzero(v[:, actions:]) for v in (p, q, var)):
+        raise ValueError("unexpected values outside observation grid")
+    p, q, var = (v[:, :actions] for v in (p, q, var))
+    legal = masks[:, None].bitwise_and(1 << torch.arange(actions, device=dev)) != 0
     if (not torch.isfinite(torch.cat((p, q, var, ess[:, None]), 1)).all()
             or (p < 0).any() or (p[~legal] != 0).any() or (q < 0).any() or (q > 1).any()
             or (var < 0).any() or not torch.allclose(p.sum(1), torch.ones_like(ess), atol=1e-6)):

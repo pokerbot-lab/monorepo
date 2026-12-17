@@ -22,7 +22,7 @@ var evidencePrior = [4]float64{.5, .25, .125, .125} // uniform, tight, pushfold,
 type actionContext struct {
 	players  int
 	postflop bool
-	legal    uint8
+	legal    uint16
 }
 
 func evidenceContext(a ObservedAction) actionContext {
@@ -96,7 +96,7 @@ func FitOpponentProfiles(ctx context.Context, rules poker.Rules, seed uint64, ro
 			for !s.Terminal() && s.Players[focal].Finish == 0 {
 				var err error
 				s, err = actObserved(ctx, s, table, rng, counts, func(a ObservedAction) {
-					if a.Seat != focal || bits.OnesCount8(a.Legal) < 2 {
+					if a.Seat != focal || bits.OnesCount16(a.Legal) < 2 {
 						return
 					}
 					key := evidenceContext(a)
@@ -128,7 +128,7 @@ type opponentEvidence struct {
 }
 
 func (g *opponentEvidence) observe(a ObservedAction) {
-	k := bits.OnesCount8(a.Legal)
+	k := bits.OnesCount16(a.Legal)
 	if k < 2 {
 		return // A forced action contains no evidence about style.
 	}

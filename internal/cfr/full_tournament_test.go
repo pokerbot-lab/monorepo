@@ -28,7 +28,7 @@ func TestFullTournamentRegretMatchesTerminalActionTree(t *testing.T) {
 		}
 		return next
 	}
-	pick := func(s poker.State, mask uint8) int {
+	pick := func(s poker.State, mask uint16) int {
 		if s.Hand > 1 && mask&(1<<5) != 0 {
 			return 5
 		}
@@ -89,7 +89,7 @@ func TestFullTournamentRegretMatchesTerminalActionTree(t *testing.T) {
 			want = append(want, Example{Observation: ob, Target: target, Iteration: 4})
 			wantStats.ExamplesByHand[RegretHandBand(s.Hand)]++
 			wantStats.MaxLabelHand = max(wantStats.MaxLabelHand, uint64(s.Hand))
-			expectedExtraLeaves += uint64(bits.OnesCount8(legal) - 1)
+			expectedExtraLeaves += uint64(bits.OnesCount16(legal) - 1)
 			if s.Active() == 2 {
 				hu++
 			}

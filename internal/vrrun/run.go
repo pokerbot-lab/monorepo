@@ -558,7 +558,7 @@ func (s store) withWorker(ctx context.Context, w *Worker, rules poker.Rules, p P
 		// Inference is routed after the collection context has been created.
 	} else if t == 1 {
 		policy = func(_ context.Context, o *wire.Observation) (vr.Distribution, error) {
-			return vr.RegretMatching(vr.Values{}, uint8(o.GetLegal()))
+			return vr.RegretMatching(vr.Values{}, uint16(o.GetLegal()))
 		}
 	} else {
 		policy, baseline = streamInference(collectCtx, w, rt.InferenceBatch, rt.Workers, r.Alpha)

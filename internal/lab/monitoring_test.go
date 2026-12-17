@@ -80,8 +80,8 @@ func TestMonitorActionMassMetrics(t *testing.T) {
 	sampled.add(3, 1, 10, 0b11, cfr.Distribution{1: 1})
 	groups := expected.groups("expected")
 	g := groups[0]
-	if len(groups) != 1 || g.Decisions != 2 || g.Actions != [7]float64{.25, .75, .5, .5} ||
-		g.Opportunities != [7]uint64{1, 1, 1, 2} || g.Format != "3max" || g.Street != "preflop" {
+	if len(groups) != 1 || g.Decisions != 2 || g.Actions != [len(monitorActions)]float64{.25, .75, .5, .5} ||
+		g.Opportunities != [len(monitorActions)]uint64{1, 1, 1, 2} || g.Format != "3max" || g.Street != "preflop" {
 		t.Fatalf("check, call and min-raise were not separated: %+v", groups)
 	}
 	if a := sampled.groups("sampled")[0]; a.Actions[2] != 1 || a.Source != "sampled" {
@@ -109,9 +109,9 @@ func TestMonitorActionMassMetrics(t *testing.T) {
 func TestActionHistoryKeepsCommittedGenerationsAndNetworks(t *testing.T) {
 	m := NewMonitor("run-ui", 19, nil)
 	preflop := MonitorActionGroup{Format: "3max", Street: "preflop", Source: "expected", Decisions: 2,
-		Actions: [7]float64{0.5, 1, 0.5}, Opportunities: [7]uint64{2, 1, 1}}
+		Actions: [len(monitorActions)]float64{0.5, 1, 0.5}, Opportunities: [len(monitorActions)]uint64{2, 1, 1}}
 	river := MonitorActionGroup{Format: "hu", Street: "river", Source: "sampled", Decisions: 1,
-		Actions: [7]float64{0, 0, 1}}
+		Actions: [len(monitorActions)]float64{0, 0, 1}}
 	m.Add(Generation{Iteration: 10, Population: &PopulationReport{Monitoring: []ModelObservation{
 		{Line: "line-00", Head: "advantage", Actions: []MonitorActionGroup{preflop}},
 	}}})

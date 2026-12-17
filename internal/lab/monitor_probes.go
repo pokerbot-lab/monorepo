@@ -25,7 +25,7 @@ const monitorMaxRegretRows = 192
 // sampled frequencies are from separate played trajectories, not tree edges.
 type monitorActionSet [2][4]MonitorActionGroup
 
-func (s *monitorActionSet) add(players, street, toCall int, legal uint8, p cfr.Distribution) {
+func (s *monitorActionSet) add(players, street, toCall int, legal uint16, p cfr.Distribution) {
 	g := &s[players-2][street]
 	g.Decisions++
 	for slot, mass := range p {
@@ -50,7 +50,7 @@ func (s *monitorActionSet) groups(source string) []MonitorActionGroup {
 	return out
 }
 
-func monitorBest(scores cfr.Distribution, legal uint8) (best int, gap float64) {
+func monitorBest(scores cfr.Distribution, legal uint16) (best int, gap float64) {
 	best = -1
 	hi, second := math.Inf(-1), math.Inf(-1)
 	for i, v := range scores {
@@ -66,7 +66,7 @@ func monitorBest(scores cfr.Distribution, legal uint8) (best int, gap float64) {
 	return best, hi - second
 }
 
-func monitorDecisionObservation(raw []byte) (players, street, toCall int, legal uint8, err error) {
+func monitorDecisionObservation(raw []byte) (players, street, toCall int, legal uint16, err error) {
 	var ob coreobs.Observation
 	if err := proto.Unmarshal(raw, &ob); err != nil {
 		return 0, 0, 0, 0, err
@@ -75,7 +75,7 @@ func monitorDecisionObservation(raw []byte) (players, street, toCall int, legal 
 		ob.Globals[9] < 0 || ob.Legal == 0 || ob.Legal >= 1<<poker.ActionCount {
 		return 0, 0, 0, 0, fmt.Errorf("invalid probe observation")
 	}
-	return int(ob.Globals[1]), int(ob.Globals[0]), int(ob.Globals[9]), uint8(ob.Legal), nil
+	return int(ob.Globals[1]), int(ob.Globals[0]), int(ob.Globals[9]), uint16(ob.Legal), nil
 }
 
 func (r *run) monitorTable(models [poker.Seats]*wire.Model) cfr.Table {
@@ -173,7 +173,7 @@ func (r *run) monitorDecisionHeads(ctx context.Context, it, slot int, m *Populat
 						quality.Observations++
 						want, gap := monitorBest(d.Target, legal)
 						predicted, _ := monitorBest(p, legal)
-						if bits.OnesCount8(legal) > 1 && gap > monitorTargetGap {
+						if bits.OnesCount16(legal) > 1 && gap > monitorTargetGap {
 							quality.Eligible++
 							if predicted == want {
 								quality.Correct++
@@ -273,7 +273,7 @@ func (r *run) monitorAdvantageAccuracy(ctx context.Context, it, slot int, member
 				scores[i].mse += d * d
 			}
 		}
-		n := bits.OnesCount8(legal)
+		n := bits.OnesCount16(legal)
 		scores[i].mse /= float64(n)
 		best, gap := monitorBest(target, legal)
 		got, _ := monitorBest(predicted, legal)

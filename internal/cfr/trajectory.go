@@ -19,7 +19,7 @@ const (
 type TraceDecision struct {
 	Teacher, Student, Control Distribution
 	Street, Players           int
-	Legal                     uint8
+	Legal                     uint16
 	Opening, FacingBet        bool
 	Supported                 bool
 }

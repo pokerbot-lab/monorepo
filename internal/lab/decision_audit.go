@@ -183,7 +183,7 @@ func decisionReference(ctx context.Context, f decisionFixture, blocks int, seed 
 			}
 		}
 	}
-	out.Best = bits.TrailingZeros8(mask)
+	out.Best = bits.TrailingZeros16(mask)
 	for slot := range grid {
 		if mask&(1<<slot) != 0 && wins[slot] > wins[out.Best] {
 			out.Best = slot
@@ -204,7 +204,7 @@ func decisionReference(ctx context.Context, f decisionFixture, blocks int, seed 
 	return out, nil
 }
 
-func checkAuditProbabilities(prob []float64, mask uint8) error {
+func checkAuditProbabilities(prob []float64, mask uint16) error {
 	var sum float64
 	for i, p := range prob {
 		if !(p >= 0 && p <= 1) || mask&(1<<i) == 0 && p != 0 {
@@ -296,7 +296,7 @@ func fillDecisionReference(ctx context.Context, out *DecisionAuditReport, fixtur
 	var comparisons int
 	for _, f := range fixtures {
 		_, mask := f.state.Grid()
-		n := bits.OnesCount8(mask)
+		n := bits.OnesCount16(mask)
 		comparisons += n * (n - 1) / 2
 	}
 	out.Gap95PP = decisionGapRadius(out.Blocks, comparisons)

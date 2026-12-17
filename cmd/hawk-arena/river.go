@@ -20,7 +20,7 @@ import (
 // queries.
 // networkDistribution accepts both exported policies: Hawk models emit a
 // masked softmax, while league checkpoints emit raw logits.
-func networkDistribution(values [poker.ActionCount]float32, legal uint8) cfr.Distribution {
+func networkDistribution(values [poker.ActionCount]float32, legal uint16) cfr.Distribution {
 	logits := false
 	sum := 0.0
 	for i, v := range values {

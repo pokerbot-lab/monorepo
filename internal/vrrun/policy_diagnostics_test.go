@@ -47,7 +47,7 @@ func TestFixedPolicyProbeBank(t *testing.T) {
 					seats = 3
 				}
 				if obs.Globals[0] != int32(street) || obs.Globals[1] != int32(seats) ||
-					!obs.ExactBlindClock || uint32(pos.mask) != obs.Legal || bits.OnesCount8(pos.mask) < 2 {
+					!obs.ExactBlindClock || uint32(pos.mask) != obs.Legal || bits.OnesCount16(pos.mask) < 2 {
 					t.Fatalf("incorrect %s probe position: %v", probeFormats[format], &obs)
 				}
 			}

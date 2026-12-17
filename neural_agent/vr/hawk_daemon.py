@@ -32,8 +32,9 @@ INFER_LOCK = threading.Lock()
 
 
 class Pool:
-    def __init__(self, device, limit=16):
+    def __init__(self, device, limit=16, max_batch=0):
         self.device = device
+        self.max_batch = max_batch
         self.limit = max(1, limit)
         self.models = OrderedDict()
         self.lock = threading.Lock()
@@ -62,9 +63,26 @@ class Pool:
     def infer(self, path, observations):
         model = self.get(path)
         x = collate(observations, self.device)
+        return self.predict(model, x).tolist()
+
+    def predict(self, model, x):
+        # Frozen archive opponents keep their original action space. The first
+        # six slots and 32 globals are identical; history includes exact raises.
+        legacy = x[-1].size(1) == 10 and not getattr(model, "grid10", False)
+        if legacy:
+            x = x[0], x[1][:, :32].contiguous(), x[2], x[3], x[4][:, :6].contiguous()
         with INFER_LOCK, torch.inference_mode():
-            rows = model(*x).float().cpu()
-        return rows.tolist()
+            n = x[-1].size(0)
+            if self.max_batch and n > self.max_batch:
+                rows = torch.cat([model(*(t[i:i+self.max_batch] for t in x)).float().cpu()
+                                  for i in range(0, n, self.max_batch)])
+            else:
+                rows = model(*x).float().cpu()
+            if rows.shape != x[-1].shape:
+                raise ValueError("policy output does not match action grid")
+            if legacy:
+                rows = torch.nn.functional.pad(rows, (0, 4))
+        return rows
 
     def stats(self):
         with self.lock:
@@ -133,23 +151,51 @@ def handle(job):
     raise ValueError(f"unknown command {cmd!r}")
 
 
+def packed_inputs(reader, job, device):
+    """Accept only the fixed obs-v2 ABI. Copy the entire batch to CUDA once."""
+    n, t, a = job["n"], job["t"], job["a"]
+    if sys.byteorder != "little" or not (1 <= n <= 512 and 0 <= t <= 512 and a in (6, 10)):
+        raise ValueError("invalid packed observation dimensions")
+    size = n*(7*8 + t*6*8 + (26+a)*4 + t + a)
+    if job["bytes"] != size:
+        raise ValueError("packed input length mismatch")
+    buf = bytearray(size)
+    if reader.readinto(buf) != size:
+        raise EOFError("short packed input")
+    raw = torch.frombuffer(buf, dtype=torch.uint8).to(device)
+    cards, events, g, padding, legal = raw.split([n*56, n*t*48, n*(26+a)*4, n*t, n*a])
+    return (cards.view(torch.int64).view(n, 7), g.view(torch.float32).view(n, 26+a),
+            events.view(torch.int64).view(n, t, 6), padding.view(torch.bool).view(n, t),
+            legal.view(torch.bool).view(n, a))
+
+
 def serve(conn):
     reader = conn.makefile("rb")
     for line in reader:
         if not line.strip():
             continue
         closing = False
+        job, payload = {}, b""
         try:
             job = json.loads(line)
-            body = handle(job)
+            if job["cmd"] == "infer_packed":
+                x = packed_inputs(reader, job, POOL.device)
+                rows = POOL.predict(POOL.get(job["model"]), x)
+                payload = rows.numpy().tobytes()
+                body = {"bytes": len(payload)}
+                del x, rows
+            else:
+                body = handle(job)
         except Exception as exc:  # keep the daemon alive on a bad job
             traceback.print_exc()
-            job = job if isinstance(locals().get("job"), dict) else {}
+            if not isinstance(job, dict):
+                job = {}
+            closing = job.get("cmd") == "infer_packed"
             body = {"error": f"{type(exc).__name__}: {exc}"}
         closing = bool(body.pop("closing", False))
         out = {"id": job.get("id")} if isinstance(job, dict) else {"id": None}
         out.update(body)
-        conn.sendall((json.dumps(out, separators=(",", ":")) + "\n").encode())
+        conn.sendall((json.dumps(out, separators=(",", ":")) + "\n").encode() + payload)
         if closing:
             break
     conn.close()
@@ -162,7 +208,10 @@ def main():
     p.add_argument("--models", type=int, default=16, help="resident model limit")
     a = p.parse_args()
     global POOL
-    POOL = Pool(configure_device(a.device, 2), a.models)
+    device = configure_device(a.device, 2)
+    if device.type == "cuda" and "HAWK_CUDA_FRACTION" in os.environ:
+        torch.cuda.set_per_process_memory_fraction(float(os.environ["HAWK_CUDA_FRACTION"]), device.index)
+    POOL = Pool(device, a.models, int(os.environ.get("HAWK_MAX_BATCH", "0")))
     path = Path(a.socket)
     if path.exists():
         path.unlink()

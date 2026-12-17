@@ -44,9 +44,10 @@ func TestSoloTeacherRelabelsButDoesNotDriveStrategy(t *testing.T) {
 	if len(got) == 0 || len(got) != len(baseline) || !proto.Equal(counts, oldCounts) {
 		t.Fatalf("a label changed the traversal: %d vs %d rows", len(got), len(baseline))
 	}
+	want := cfr.Targets{1: 1}
 	for i, row := range got {
 		if !bytes.Equal(row.Observation, baseline[i].Observation) || row.Iteration != baseline[i].Iteration ||
-			!reflect.DeepEqual(row.Target, []float32{0, 1, 0, 0, 0, 0}) {
+			!reflect.DeepEqual(row.Target, want[:]) {
 			t.Fatalf("bad solo label or observation order at row %d", i)
 		}
 	}

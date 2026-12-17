@@ -59,6 +59,8 @@ github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZb
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pokerbot-lab/poker-core v0.1.1 h1:GQQwW3JsPp8Eb2B6eyLy2nuMTO8NB9uyVRn+gAWwbkI=
 github.com/pokerbot-lab/poker-core v0.1.1/go.mod h1:meYHMnbczY1yQ0CY8huEXQXTP6SMHg8P9Dts7UuW0WE=
+github.com/pokerbot-lab/poker-core v0.2.0 h1:OCfr7A4qNQAwKHJPMhmeMF2TIj5VTTJArXtFd6X+aXA=
+github.com/pokerbot-lab/poker-core v0.2.0/go.mod h1:meYHMnbczY1yQ0CY8huEXQXTP6SMHg8P9Dts7UuW0WE=
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
 github.com/rogpeppe/go-internal v1.16.0/go.mod h1:DrUVZyrJU+txYW5/1kwtXQSMFio52ZOxX7yM1VHvnxs=
 github.com/rs/xid v1.6.0 h1:fV591PaemRlL6JfRxGDEPl69wICngIQ3shQtzfy2gxU=

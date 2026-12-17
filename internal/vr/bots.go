@@ -39,7 +39,7 @@ func ScriptedBot(ctx context.Context, kind uint8, obs *wire.Observation) (Distri
 	if obs == nil || obs.GetLegal() == 0 || obs.GetLegal() > uint32(actionMask) || kind < 1 || kind > ScriptedBots {
 		return Distribution{}, fmt.Errorf("invalid scripted opponent")
 	}
-	legal := uint8(obs.GetLegal())
+	legal := uint16(obs.GetLegal())
 	g := obs.GetGlobals()
 	if len(g) < 28 || len(obs.GetCards()) < 2 {
 		return Distribution{}, fmt.Errorf("incomplete scripted opponent observation")
@@ -161,7 +161,7 @@ func one(slot uint8) Distribution {
 	return d
 }
 
-func fallback(legal uint8) Distribution {
+func fallback(legal uint16) Distribution {
 	for slot := uint8(0); slot < poker.ActionCount; slot++ {
 		if legal&(1<<slot) != 0 {
 			return one(slot)

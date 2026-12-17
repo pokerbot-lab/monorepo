@@ -13,7 +13,8 @@ import (
 	"pokerlab/internal/wire"
 )
 
-var monitorActions = [...]string{"fold", "check", "call", "min_raise", "half_pot", "pot", "all_in"}
+var monitorActions = [...]string{"fold", "check", "call", "min_raise", "half_pot", "pot", "all_in",
+	"third_pot", "two_thirds_pot", "three_quarters_or_open_2_5bb", "one_and_half_pot"}
 var monitorStreets = [...]string{"preflop", "flop", "turn", "river"}
 
 type monitorAccuracy struct {
@@ -26,12 +27,12 @@ type monitorAccuracy struct {
 }
 
 type MonitorActionGroup struct {
-	Format        string     `json:"format"`
-	Street        string     `json:"street"`
-	Source        string     `json:"source"`
-	Decisions     uint64     `json:"decisions"`
-	Actions       [7]float64 `json:"actions"` // Probability mass or actual counts.
-	Opportunities [7]uint64  `json:"opportunities"`
+	Format        string                       `json:"format"`
+	Street        string                       `json:"street"`
+	Source        string                       `json:"source"`
+	Decisions     uint64                       `json:"decisions"`
+	Actions       [len(monitorActions)]float64 `json:"actions"` // Probability mass or actual counts.
+	Opportunities [len(monitorActions)]uint64  `json:"opportunities"`
 }
 
 type ModelObservation struct {

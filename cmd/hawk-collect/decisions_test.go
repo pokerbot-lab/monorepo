@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 
 	poker "github.com/pokerbot-lab/poker-core/game"
@@ -63,12 +67,66 @@ func TestRootPricesUseObservedHandAndOpponent(t *testing.T) {
 	table := cfr.Table{policy, policy, policy}
 	table[s.Actor] = hero
 	d := decisionCollector{net: &wta.Net{}, particles: 8, runouts: 24, depth: 6}
-	row, err := d.price(context.Background(), decision{s, 13, 97, cfr.Distribution{0, 1}, table, [2]string{}})
+	rows := make([]decisionRow, 1)
+	err = d.priceBatch(context.Background(), []decision{{s, 13, 97, cfr.Distribution{0, 1}, table, [2]string{}}}, rows)
+	row := rows[0]
 	if err != nil || row.ESS != 8 {
 		t.Fatal(row, err)
 	}
 	want := float64(s.Players[s.Actor].Stack+s.Pot()) / 1500
 	if math.Abs(row.Q[5]-want) > 1e-9 || math.Abs(row.Q[2]-want) > 1e-9 {
 		t.Fatal(row, want)
+	}
+}
+
+func TestWorldScheduleAndResume(t *testing.T) {
+	r, err := poker.LoadRules("../../config/spin3x4-live.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Grid10 = true
+	policy := func(_ context.Context, s poker.State, _ []byte) (cfr.Distribution, error) {
+		_, m := s.Grid()
+		return cfr.Uniform(m), nil
+	}
+	var roots []decision
+	for i := 0; i < 4; i++ {
+		s := poker.NewHeadsUp(r, uint64(i+42), 750, 0)
+		for s.Street < i {
+			s, err = s.NextInHand(poker.Action{Kind: poker.CheckCall})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, _ := policy(t.Context(), s, nil)
+		roots = append(roots, decision{s, uint64(i), uint64(91 + i), p, cfr.Table{policy, policy, policy}, [2]string{"self", ""}})
+	}
+	d := decisionCollector{net: &wta.Net{}, workers: 1, particles: 8, runouts: 4, depth: 4}
+	want, got := make([]decisionRow, len(roots)), make([]decisionRow, len(roots))
+	for i := range roots {
+		if err := d.priceBatch(t.Context(), roots[i:i+1], want[i:i+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	b, err := json.Marshal(want[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "decisions-000000.jsonl"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := readCheckpoints(dir, d.particles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got[1] = cache[rowKey{want[1].Tour, string(want[1].Obs), want[1].Rivals}]
+	roots[1].table = cfr.Table{} // verified rows must not be recomputed
+	d.workers = 16
+	if err := d.priceBatch(t.Context(), roots, got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("scheduling or checkpoint changed labels")
 	}
 }

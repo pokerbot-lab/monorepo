@@ -35,7 +35,7 @@ func streamInference(ctx context.Context, w *Worker, batch, queue int, alpha flo
 			if err != nil {
 				return vr.Distribution{}, err
 			}
-			return vr.RegretMatching(v, uint8(obs.Legal))
+			return vr.RegretMatching(v, uint16(obs.Legal))
 		},
 		func(ctx context.Context, o poker.BaselineView) (vr.Values, error) {
 			return infer(ctx, "Q", o.View, o.RelativeActor)
@@ -56,7 +56,7 @@ func leagueInference(ctx context.Context, w *Worker, batch, queue int, alpha flo
 			if err != nil {
 				return vr.Distribution{}, err
 			}
-			return vr.RegretMatching(v, uint8(obs.Legal))
+			return vr.RegretMatching(v, uint16(obs.Legal))
 		}, func(ctx context.Context, lineup int32, o poker.BaselineView) (vr.Values, error) {
 			return infer(ctx, "Q", o.View, o.RelativeActor, 0, lineup)
 		}
