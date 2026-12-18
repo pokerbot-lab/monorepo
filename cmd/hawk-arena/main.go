@@ -202,6 +202,7 @@ func main() {
 		equalHU      = flag.Bool("equal-hu", false, "split all chips equally in standalone HU")
 		huBank       = flag.String("inherited-hu", "", "replay first HU boundaries from a 3-max JSONL bank")
 		paired       = flag.Bool("paired", false, "play every seat rotation on each seed and retain grouped wins")
+		argmaxMask   = flag.Uint("argmax-mask", 0, "player bits using greedy legal actions before seat rotation (1, 2, 4)")
 		poolSocket   = flag.String("pool-socket", "", "hawk-daemon socket serving every model from one process")
 		preflopPath  = flag.String("preflop-model", "", "policy used for the preflop street only")
 		preflopSeat  = flag.Int("preflop-seat", 0, "player index that gets the preflop model")
@@ -215,6 +216,9 @@ func main() {
 	rotations := 3
 	if *headsUp {
 		rotations = 2
+	}
+	if *argmaxMask > 7 {
+		panic("invalid argmax player mask")
 	}
 	if *paired {
 		if *tournaments%rotations != 0 {
@@ -430,7 +434,7 @@ func main() {
 						trace := make([]traceAction, 0, 8)
 						for !state.Terminal() {
 							actor, street, toCall := state.Actor, state.Street, state.ToCall()
-							slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng)
+							slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng, *argmaxMask&(1<<seatPlayer[actor]) != 0)
 							if er != nil {
 								panic(er)
 							}
@@ -509,7 +513,7 @@ func main() {
 					trace := make([]traceAction, 0, 8)
 					for !state.Terminal() {
 						actor, street, toCall := state.Actor, state.Street, state.ToCall()
-						slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng)
+						slot, logp, er := chooseAgent(context.Background(), state, table[seatPlayer[actor]], rng, *argmaxMask&(1<<seatPlayer[actor]) != 0)
 						if er != nil {
 							panic(er)
 						}
@@ -626,7 +630,7 @@ func main() {
 			return float64(huWins) / float64(huTournaments)
 		}(),
 		"profit_chips": profit[0], "roi": roi,
-		"seed": *seed, "paired": *paired, "group_wins": grouped, "rotations": rotations,
+		"seed": *seed, "paired": *paired, "group_wins": grouped, "rotations": rotations, "argmax_mask": *argmaxMask,
 		"heads_up": *headsUp, "equal_hu": *equalHU, "stack_pool": stackPool,
 		"hu_bank":     *huBank,
 		"bb_per_hand": bb(0),

@@ -6,7 +6,7 @@ from statistics import mean, stdev
 import sys
 
 
-def compare(old, new):
+def compare(old, new, *, minimum=98304):
     for key in ("seed", "rotations", "tournaments", "heads_up", "equal_hu", "stack_pool", "hu_bank"):
         if old[key] != new[key]:
             raise ValueError(f"incompatible arenas: {key}")
@@ -14,7 +14,7 @@ def compare(old, new):
         raise ValueError("different opponents")
     r = old["rotations"]
     for d in (old, new):
-        if (not d["paired"] or d["tournaments"] < 98304 or len(d["group_wins"])*r != d["tournaments"]
+        if (not d["paired"] or d["tournaments"] < max(16384, minimum) or len(d["group_wins"])*r != d["tournaments"]
                 or sum(d["group_wins"]) != d["wins"] or sum(p["profit_chips"] for p in d["players"]) != 0):
             raise ValueError("invalid arena budget, rotations or chip balance")
     diffs = [100*(b-a)/r for a, b in zip(old["group_wins"], new["group_wins"], strict=True)]

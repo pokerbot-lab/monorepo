@@ -254,7 +254,6 @@ func (p *pool) sampleBR(rng *rand.Rand) int {
 // the traverser seat; both opponent seats are independent draws:
 // 60% current, 25% BR, 10% Hall of Fame, 5% scripted bot.
 func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
-	p.defaultShares()
 	t := cfr.Table{p.current.cfrAgent(), p.current.cfrAgent(), p.current.cfrAgent()}
 	seats := make([]int, 0, poker.Seats-1)
 	for s := 0; s < poker.Seats; s++ {
@@ -270,6 +269,7 @@ func (p *pool) table(traverser int, rng *rand.Rand) cfr.Table {
 		p.fixedDraws.Add(1)
 		return t
 	}
+	p.defaultShares()
 	brCount := 0
 	currentEdge := p.currentShare
 	brEdge := currentEdge + p.brShare
@@ -1334,11 +1334,12 @@ func main() {
 		successful    = flag.Bool("successful-roots", false, "count only completed target-hand roots against --hands")
 		selfPlay      = flag.Bool("self-play", false, "record every teacher decision in full tournaments")
 		rangeParts    = flag.Int("range-particles", 0, "postflop opponent-card particles per target hand")
+		br6           = flag.Bool("br6", false, "fixed argmax opponent; 70% greedy BR behavior with raw training priors")
 		decisionRoots = flag.Int("decision-roots", 0, "training decisions plus tour-disjoint validation")
 		reuseRows     = flag.String("reuse-decisions", "", "verified complete shards from an identical decision run")
 		population    = flag.String("population", "", "frozen population archive for mixed tables")
-		generation    = flag.Int("population-generation", 0, "frozen parent generation (0..3)")
-		retainBR2     = flag.Bool("retain-br2", false, "use BR2 if BR3 failed promotion in generation 3")
+		generation    = flag.Int("population-generation", 0, "frozen parent generation (0..4)")
+		retainBR2     = flag.Bool("retain-br2", false, "retain BR2 in generation 3 or 4")
 		retainBR1     = flag.Bool("retain-br1", false, "use BR1 if BR2 failed promotion in generation 2")
 		rulesPath     = flag.String("rules", "config/spin3x4-vr.json", "tournament rules and blind schedule")
 		bootstrap     = flag.Int("bootstrap-tours", 0, "record teacher decisions and WTA boundaries")
@@ -1507,12 +1508,18 @@ func main() {
 	p := &pool{current: current, a2: baseline, br: brAgents, hof: hof, bots: bots, fixedV2: *opponents == "v2",
 		currentShare: *currentShare, brShare: *brShare, hofShare: *hofShare, brWeights: weights}
 	d := decisionCollector{rules: rules, pool: p, net: net, seed: *seed, workers: *workers, particles: *rangeParts, runouts: *runouts, depth: *riverDepth}
+	if *br6 {
+		if !rules.Grid10 || !p.fixedV2 || *population != "" || (*bootstrap == 0 && *decisionRoots == 0) || *reuseRows != "" {
+			panic("BR6 requires fresh Grid10 bootstrap or decision collection against fixed v2")
+		}
+		d.br6 = true
+	}
 	if *population != "" {
 		if modelPool == nil || p.fixedV2 || (*bootstrap == 0 && *decisionRoots == 0) {
 			panic("population requires shared daemon and mixed decision or bootstrap mode")
 		}
-		if *generation < 0 || *generation > 3 || (*retainBR1 && *generation != 2) ||
-			(*retainBR2 && *generation != 3) || (*generation == 3 && !rules.Grid10) {
+		if *generation < 0 || *generation > 4 || (*retainBR1 && *generation != 2) ||
+			(*retainBR2 && *generation < 3) || (*generation >= 3 && !rules.Grid10) {
 			panic("invalid population generation")
 		}
 		d.generation = *generation

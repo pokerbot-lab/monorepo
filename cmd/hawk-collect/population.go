@@ -18,6 +18,14 @@ var populationNames = [...]string{"self", "Main0", "BR0", "R2", "R1", "BR87", "f
 var generationOne = [...]string{"self", "Main1", "BR1", "BR0", "R2", "R1", "BR87", "Main0", "full97", "train40"}
 
 func (d decisionCollector) populationProfile() ([]string, []int, int) {
+	if d.generation == 4 {
+		if d.retainBR2 {
+			return []string{"self", "Main4", "BR2", "BR1", "BR0", "R2", "R1", "BR87", "Main3", "Main2", "Main1", "Main0", "full97", "train40"},
+				[]int{75, 150, 240, 246, 252, 258, 264, 270, 275, 280, 285, 290, 295}, 300
+		}
+		return []string{"self", "Main4", "BR5", "BR2", "BR1", "BR0", "R2", "R1", "BR87", "Main3", "Main2", "Main1", "Main0", "full97", "train40"},
+			[]int{75, 150, 240, 245, 250, 255, 260, 265, 270, 275, 280, 285, 290, 295}, 300
+	}
 	if d.generation == 3 {
 		// 25% self, 25% parent, 30% latest accepted BR and two 10% archives.
 		if d.retainBR2 {
@@ -48,7 +56,17 @@ func (d decisionCollector) populationProfile() ([]string, []int, int) {
 func (d decisionCollector) lineup(hero int, rng *rand.Rand) (cfr.Table, [3]string) {
 	var names [3]string
 	if d.population == nil {
-		return d.pool.table(hero, rng), names
+		table := d.pool.table(hero, rng)
+		if d.br6 {
+			for seat, agent := range table {
+				share := 1.0
+				if seat == hero {
+					share = heroGreedy
+				}
+				table[seat] = greedyAgent(agent, share)
+			}
+		}
+		return table, names
 	}
 	var t cfr.Table
 	profile, cuts, total := d.populationProfile()
@@ -93,7 +111,7 @@ func (d decisionCollector) teacherGame(ctx context.Context, id int) (teacherTour
 		v := b.Stacks
 		row.Boundaries = append(row.Boundaries, [12]int{v[0], v[1], v[2], b.Button, s.Level, b.Clock, b.Hand, s.BigBlind(), s.NextBigBlind(), s.HandsToLevel(), s.HandsPerLevel(), s.StartStack()})
 		for !s.Terminal() {
-			p, err := table[s.Actor](ctx, s, nil)
+			p, play, err := d.behavior(ctx, s, hero, table)
 			if err != nil {
 				return row, err
 			}
@@ -106,7 +124,7 @@ func (d decisionCollector) teacherGame(ctx context.Context, id int) (teacherTour
 				row.P = append(row.P, p)
 			}
 			grid, _ := s.Grid()
-			s, err = s.NextInHand(grid[p.Sample(rng)])
+			s, err = s.NextInHand(grid[play.Sample(rng)])
 			if err != nil {
 				return row, err
 			}
@@ -144,6 +162,11 @@ func (d decisionCollector) bootstrap(ctx context.Context, path string, n int) er
 			return err
 		}
 		for _, r := range rows {
+			if d.br6 {
+				// WTA needs boundaries, seat mapping and winner only.
+				count += len(r.Obs)
+				r.Obs, r.P = nil, nil
+			}
 			if err = enc.Encode(r); err != nil {
 				return err
 			}

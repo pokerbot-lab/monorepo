@@ -7,6 +7,7 @@ import unittest
 import torch
 
 from .hawk_imitate import main, read_teacher
+from .hawk_main5 import select, RULES
 from .hawk_population_gate import opponents, promote
 from .hawk_v28 import accepted_response
 from .hawk_v25_gate import compare
@@ -15,6 +16,39 @@ from .test_hawk_v25 import observation
 
 
 class PopulationTest(unittest.TestCase):
+    def test_short_br5_gate_and_main5_archive(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root/"main-4"
+            b = src/"br-5"
+            candidate = b/"round-3/train/model.pt"
+            candidate.parent.mkdir(parents=True)
+            candidate.write_bytes(b"weights")
+            (src/"BR5.pt").write_bytes(b"weights")
+            for passed in (True, False):
+                scores = {}
+                for mode, r, seed in (("three", 3, 50000000), ("hu", 2, 50100000)):
+                    rows = []
+                    for tag, model in (("BR2", root/"generation-3/BR2.pt"), ("BR5", candidate)):
+                        groups = [1 + int(tag == "BR5" and (passed or r == 3))]*(24576//r)
+                        row = dict(seed=seed, rotations=r, rules_id=RULES, paired=True,
+                                   heads_up=r == 2, equal_hu=False, stack_pool=None, hu_bank="",
+                                   tournaments=24576, group_wins=groups, wins=sum(groups),
+                                   win_rate=sum(groups)/24576, players=[dict(path=str(p), profit_chips=0)
+                                   for p in (model, src/"Main4.pt", src/"Main4.pt")])
+                        (b/f"{tag}-{mode}.json").write_text(json.dumps(row))
+                        rows.append(row)
+                    with self.assertRaises(ValueError):
+                        compare(*rows)
+                    scores[mode] = compare(*rows, minimum=24576)
+                (b/"gate.json").write_text(json.dumps(dict(promote=passed, arenas=scores)))
+                br = select(root)
+                self.assertEqual(br, "BR5" if passed else "BR2")
+                core, history = opponents(4, not passed)
+                self.assertEqual(core, ("Main4", br))
+                self.assertNotIn(br, history)
+                self.assertEqual("BR2" in history, passed)
+
     def test_main3_waits_for_verified_br_results(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td)

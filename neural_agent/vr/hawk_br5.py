@@ -70,12 +70,13 @@ def run(w):
     train(w, "BR2", response=True, grid10=True, br4=True, resume=True, wide_br5=True)
 
 
-def resume(w):
+def resume(w, final_round=False):
     out = w/"br-5"
-    if not (out/"wta.json").is_file() or not (out/"round-1/rows").is_dir():
+    rows = out/("round-3/rows" if final_round else "round-1/rows")
+    if not (out/"wta.json").is_file() or not rows.is_dir():
         raise ValueError("missing BR5 checkpoint")
     train(w, "BR2", response=True, grid10=True, br4=True, resume=True,
-          wide_br5=True, restart_br5=True)
+          wide_br5=True, restart_br5=True, final_round=final_round)
 
 
 if __name__ == "__main__":
@@ -84,4 +85,7 @@ if __name__ == "__main__":
                    cwd=w.parent/"generation-3", check=True)
     subprocess.run(["sha256sum", "--quiet", "-c", w/"inputs.sha256",
                     w/"packed.sha256", w/"round-3/candidate.sha256"], check=True)
-    {"prepare": prepare, "run": run, "resume": resume}[sys.argv[1]](w)
+    if sys.argv[1] == "finish":
+        resume(w, final_round=True)
+    else:
+        {"prepare": prepare, "run": run, "resume": resume}[sys.argv[1]](w)

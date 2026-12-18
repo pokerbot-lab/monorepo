@@ -15,6 +15,68 @@ import (
 	"pokerlab/internal/cfr"
 )
 
+func TestBR6BehaviorAndReplay(t *testing.T) {
+	r, err := poker.LoadRules("../../config/spin3x4-vr.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Grid10 = true
+	s := poker.NewHeadsUp(r, 321, 750, 0)
+	d := decisionCollector{br6: true, pool: &pool{fixedV2: true, current: &agent{bot: 2}, a2: &agent{bot: 2}}}
+	ctx := t.Context()
+	table, _ := d.lineup(s.Actor, poker.RNG(1))
+	raw, play, err := d.behavior(ctx, s, s.Actor, table)
+	want, _ := d.pool.current.distribution(ctx, s)
+	continuation, _ := table[s.Actor](ctx, s, nil)
+	if err != nil || raw != want || play != greedyMix(want, .7) || continuation != play {
+		t.Fatal(raw, play, continuation, err)
+	}
+	table, _ = d.lineup(1-s.Actor, poker.RNG(2))
+	opp, _ := table[s.Actor](ctx, s, nil)
+	if opp != greedyMix(want, 1) {
+		t.Fatal(opp)
+	}
+	p := cfr.Distribution{1: .2, 6: .4, 9: .4}
+	m := greedyMix(p, .7)
+	if math.Abs(m[6]-.82) > 1e-12 || math.Abs(m[9]-.12) > 1e-12 || greedyMix(p, 1)[6] != 1 {
+		t.Fatal(m)
+	}
+}
+
+func TestBR6RejectsHiddenHandsInconsistentWithGreedyHistory(t *testing.T) {
+	r, err := poker.LoadRules("../../config/spin3x4-vr.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Grid10 = true
+	s := poker.NewHeadsUp(r, 321, 750, 0)
+	opp := s.Actor
+	hole := s.Hole(opp)
+	s, err = s.Next(poker.Action{Kind: poker.CheckCall})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.SearchPublic()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table cfr.Table
+	table[opp] = greedyAgent(func(_ context.Context, state poker.State, _ []byte) (cfr.Distribution, error) {
+		if state.Hole(opp) == hole {
+			return cfr.Distribution{.4, .6}, nil
+		}
+		return cfr.Distribution{.6, .4}, nil
+	}, 1)
+	actual := trueRivals(s, view)
+	if lw, err := prefixLogLikelihood(t.Context(), view, table, s.Actor, actual); err != nil || lw != 0 {
+		t.Fatal(lw, err)
+	}
+	other := sampleRivals(view, poker.RNG(17))
+	if lw, err := prefixLogLikelihood(t.Context(), view, table, s.Actor, other); err != nil || !math.IsInf(lw, -1) {
+		t.Fatal(lw, err)
+	}
+}
+
 func TestAverageWorldsKeepsProfitableCall(t *testing.T) {
 	row := decisionRow{P: cfr.Distribution{.5, .5}}
 	err := averageWorlds(&row, 3, []float64{math.Log(.3), math.Log(.7)}, []cfr.Distribution{{.4, .7}, {.4, .3}})

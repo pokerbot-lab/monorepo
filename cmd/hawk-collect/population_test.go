@@ -9,6 +9,23 @@ import (
 	poker "github.com/pokerbot-lab/poker-core/game"
 )
 
+func TestMain5Population(t *testing.T) {
+	for _, retain := range []bool{true, false} {
+		names, cuts, n := (decisionCollector{generation: 4, retainBR2: retain}).populationProfile()
+		mass := map[string]int{}
+		start := 0
+		for i, end := range append(cuts, n) {
+			mass[names[i]] = end - start
+			start = end
+		}
+		if len(mass) != len(names) || mass["Main4"] != 75 || mass["self"] != 75 || mass["Main3"] != 5 ||
+			(retain && (mass["BR2"] != 90 || mass["BR5"] != 0 || mass["BR1"] != 6)) ||
+			(!retain && (mass["BR5"] != 90 || mass["BR2"] != 5)) {
+			t.Fatal(mass)
+		}
+	}
+}
+
 func TestMain4Population(t *testing.T) {
 	for _, retain := range []bool{true, false} {
 		names, cuts, n := (decisionCollector{generation: 3, retainBR2: retain}).populationProfile()

@@ -112,7 +112,7 @@ func riverAgent(resolver *river.Resolver, client *brokerClient, tokens chan stru
 
 // chooseAgent samples an action from a cfr.Agent and renormalizes over the
 // legal grid, mirroring choose() for the broker path.
-func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand) (int, float64, error) {
+func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand, greedy bool) (int, float64, error) {
 	d, err := a(ctx, s, nil)
 	if err != nil {
 		return 0, 0, err
@@ -132,9 +132,24 @@ func chooseAgent(ctx context.Context, s poker.State, a cfr.Agent, rng *rand.Rand
 	for i := range d {
 		d[i] /= total
 	}
-	slot, derr := vr.Draw(vr.Distribution(d), legal, rng.Float64())
+	u := rng.Float64() // keep the same random stream for subsequent decisions
+	if greedy {
+		return greedySlot(d), 0, nil
+	}
+	slot, derr := vr.Draw(vr.Distribution(d), legal, u)
 	if derr != nil {
 		return 0, 0, derr
 	}
 	return slot, math.Log(d[slot]), nil
+}
+
+// Input is already masked and normalized. Break ties by lowest slot.
+func greedySlot(d cfr.Distribution) int {
+	best := 0
+	for i, p := range d {
+		if p > d[best] {
+			best = i
+		}
+	}
+	return best
 }

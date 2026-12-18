@@ -7,6 +7,10 @@ from .hawk_v25_gate import compare
 
 
 def opponents(generation, retain_previous=False):
+    if generation == 4:
+        _, archive = opponents(3, True)
+        return ("Main4", "BR2" if retain_previous else "BR5"), (
+            ("Main3",) if retain_previous else ("Main3", "BR2")) + archive
     if generation == 3:
         _, archive = opponents(2)
         return ("Main3", "BR2" if retain_previous else "BR3"), (
@@ -45,7 +49,7 @@ def main(directory, generation=0, retain_previous=False):
                         for tag in ("parent", "student")]
             if old["seed"] in seeds or old["heads_up"] != (mode == "hu"):
                 raise ValueError(f"invalid pairing: {key}")
-            expected = "spin-gold-3max-4x-live-v1" + ("-grid10" if generation == 3 else "")
+            expected = "spin-gold-3max-4x-live-v1" + ("-grid10" if generation >= 3 else "")
             if generation and any(x["rules_id"] != expected for x in (old, new)):
                 raise ValueError(f"wrong blind schedule: {key}")
             seeds.add(old["seed"])

@@ -22,6 +22,7 @@ import (
 )
 
 type decisionCollector struct {
+	br6                                bool
 	priceLanes                         int
 	reuseRows                          string
 	retainBR1                          bool
@@ -77,7 +78,7 @@ func (d decisionCollector) trajectory(ctx context.Context, id int) ([]decision, 
 	}
 	var out []decision
 	for !s.Terminal() && s.Players[seat].Finish == 0 {
-		p, err := table[s.Actor](ctx, s, nil)
+		p, play, err := d.behavior(ctx, s, seat, table)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +86,7 @@ func (d decisionCollector) trajectory(ctx context.Context, id int) ([]decision, 
 			out = append(out, decision{s, seed, poker.Seed(seed, 91, uint64(len(out))), p, table, rivals})
 		}
 		grid, _ := s.Grid()
-		s, err = s.Next(grid[p.Sample(rng)])
+		s, err = s.Next(grid[play.Sample(rng)])
 		if err != nil {
 			return nil, err
 		}

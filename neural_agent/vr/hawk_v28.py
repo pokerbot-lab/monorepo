@@ -30,7 +30,9 @@ def accepted_response(src):
 
 
 def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_br5=False,
-          restart_br5=False):
+          restart_br5=False, final_round=False, main5=False):
+    if final_round and not restart_br5:
+        raise ValueError("final round restart requires BR5")
     if restart_br5 and not (wide_br5 and resume):
         raise ValueError("expected BR5 resume")
     if wide_br5 and not br4:
@@ -38,7 +40,12 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
     if br4 and not (response and grid10):
         raise ValueError("BR4 requires a grid10 response run")
     generation = 3 if grid10 and (not response or br4) else 2
-    if not os.environ.get("HAWK_POOL_SOCKET") or br not in (f"BR{generation-1}", f"BR{generation}"):
+    if main5:
+        if not grid10 or response or resume:
+            raise ValueError("expected fresh Grid10 Main5")
+        generation = 4
+    allowed = ("BR2", "BR5") if main5 else (f"BR{generation-1}", f"BR{generation}")
+    if not os.environ.get("HAWK_POOL_SOCKET") or br not in allowed:
         raise ValueError("expected shared daemon and accepted BR")
     if grid10:
         rules = json.loads((w / "rules.json").read_text())
@@ -51,9 +58,11 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
     parent = w / f"Main{number}.pt" if response else g / f"Main{generation}.pt"
     if wide_br5:
         number = 5
-    retain = br != f"BR{generation}"
+    retain = br == "BR2" if main5 else br != f"BR{generation}"
     out = w / f"br-{number}" if response else w
     seed_base = (291000 if response else 290000) if grid10 else (281000 if response else 280000)
+    if main5:
+        seed_base = 293000
     if response:
         if (not grid10 or br4) and not json.loads((w / "assessment/gate.json").read_text())["promote"]:
             raise ValueError(f"{parent.stem} not accepted")
@@ -65,7 +74,7 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
     if response:
         population = ["--opponents", "v2", "--a2", parent]
     elif retain:
-        population.append(f"--retain-br{generation-1}")
+        population.append(f"--retain-{br.lower()}")
 
     def run(label, *args):
         print("===", datetime.now().astimezone().isoformat(timespec="seconds"), label)
@@ -94,13 +103,19 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
             "--seed", str(seed_base+1), "--out", teacher)
         run("wta", sys.executable, "-B", "-m", "neural_agent.vr.hawk_wta_train",
             teacher, out / "table.json", "--net-out", out / "wta.json")
-    for i in range(1, 4):
+    first = 3 if final_round else 1
+    if final_round:
+        checks.extend(out/f"round-{i}/candidate.sha256" for i in (1, 2))
+        subprocess.run(["sha256sum", "-c", *checks], check=True)
+        student = out/"round-2/train/model.pt"
+    for i in range(first, 4):
         folder = out / f"round-{i}"
-        restart = reuse and i == 1
+        restart = reuse and i == first
         if not restart:
             folder.mkdir()
         rows = folder / ("rows"+suffix if restart else "rows")
-        extra = ["--price-lanes", "1344" if restart_br5 else "1536"] if packed else []
+        reduced = restart_br5 or main5
+        extra = ["--price-lanes", "1344" if reduced else "1536"] if packed else []
         if restart:
             extra.extend(["--reuse-decisions", folder/("rows-fast" if packed and not restart_br5 else "rows")])
         run(f"round-{i}/collect" + (suffix if restart else ""), *collect, *extra,
@@ -111,16 +126,18 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
             subprocess.run(["sha256sum", "-c", *checks], check=True)
         run(f"round-{i}/fit", sys.executable, "-B", "-m", "neural_agent.vr.hawk_v25",
             student, folder / "train", "--rows", rows, "--roots", "80000",
-            "--steps", "2400", "--batch", "168" if restart_br5 else "192",
-            "--anchor-batch", "56" if restart_br5 else "64",
+            "--steps", "2400", "--batch", "168" if reduced else "192",
+            "--anchor-batch", "56" if reduced else "64",
             "--anchor", "0.01", "--seed", str(seed_base+110+i))
         student = folder / "train/model.pt"
         with (folder / "candidate.sha256").open("x") as f:
             subprocess.run(["sha256sum", student], check=True, stdout=f)
 
+    budget = 24576 if final_round else 98304
+
     def arena(label, model, a, b, mode, seed):
         run(label, arena_bin, *common, "--players",
-            f"{model},{a},{b}", "--paired", "--tournaments", "98304",
+            f"{model},{a},{b}", "--paired", "--tournaments", str(budget),
             "--seed", str(seed), "--label", Path(label).name, "--json", out / f"{label}.json",
             *(["--heads-up"] if mode == "hu" else []))
 
@@ -133,12 +150,12 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
                 label = f"{tag}-{mode}"
                 arena(label, model, parent, parent, mode, seed)
                 rows.append(json.loads((out / f"{label}.json").read_text()))
-            scores[mode] = compare(*rows)
+            scores[mode] = compare(*rows, minimum=budget)
         subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=g, check=True)
         subprocess.run(["sha256sum", "-c", *checks, parent.with_suffix(".sha256"),
                         out / "round-3/candidate.sha256"], check=True)
         passed = all(v["ci95_pp"][0] > 0 for v in scores.values())
-        report = dict(promote=passed, arenas=scores)
+        report = dict(promote=passed, arenas=scores, tournaments_per_arena=budget)
         with (out / "gate.json").open("x") as f:
             json.dump(report, f, indent=2)
         print(json.dumps(report))
@@ -149,6 +166,10 @@ def train(w, br, *, response=False, grid10=False, br4=False, resume=False, wide_
         return
 
     assessment = w / "assessment"
+    if main5:
+        subprocess.run(["sha256sum", "-c", *checks, w/"round-3/candidate.sha256"], check=True)
+        print("Main5 candidate ready for assessment")
+        return
     assessment.mkdir()
     core, history = opponents(generation, retain)
     seed = 43000000 if grid10 else 38000000
